@@ -2,6 +2,7 @@ package com.yet1other.bit
 
 import androidx.compose.ui.window.ComposeUIViewController
 import com.arkivanov.essenty.lifecycle.ApplicationLifecycle
+import com.yet1other.bit.transport.ble.appleBleRadio
 import com.yet1other.bit.ui.App
 import platform.Foundation.NSCoder
 import platform.UIKit.UIViewController
@@ -11,7 +12,13 @@ import platform.UIKit.UIViewController
  * (ApplicationLifecycle, ComposeUIViewController); the graph, root and state live in `AppRoot` (nativeMain).
  */
 class IosApp {
-    private val appRoot = AppRoot(ApplicationLifecycle())
+    private val appRoot = AppRoot(ApplicationLifecycle(), appleBleRadio())
+
+    /** `application(_:didFinishLaunchingWithOptions:)` */
+    fun start() = appRoot.start()
+
+    /** `.onOpenURL` (debug links of raw-mode builds; ignored otherwise). */
+    fun openUrl(url: String) = appRoot.openUrl(url)
 
     /** `application(_:shouldSaveSecureApplicationState:)` */
     fun saveState(coder: NSCoder) = appRoot.saveState(coder)

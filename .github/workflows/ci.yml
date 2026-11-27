@@ -30,6 +30,8 @@ jobs:
         run: ./gradlew testAndroidHostTest --continue
       - name: Debug APK
         run: ./gradlew :androidApp:assembleDebug
+      - name: Release APK has no raw mode (ADR-027)
+        run: ./gradlew :androidApp:verifyReleaseApkHasNoRawMode
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debug-apk
@@ -61,6 +63,13 @@ jobs:
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
       - name: Simulator tests
         run: ./gradlew iosSimulatorArm64Test --continue
+      - name: Release framework has no raw mode (ADR-027)
+        run: |
+          ./gradlew :sharedUI:verifyReleaseFrameworkHasNoRawMode
+          if CONFIGURATION=Release ./gradlew help -Pbitmessage.rawMode=true; then
+            echo "A Release configuration accepted raw mode" >&2
+            exit 1
+          fi
       - name: Simulator build of the app
         run: >
           xcodebuild -project app/iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug

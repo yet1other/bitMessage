@@ -8,14 +8,22 @@ import com.arkivanov.mvikotlin.core.utils.isAssertOnMainThreadEnabled
 import com.yet1other.bit.database.AppDatabase
 import com.yet1other.bit.database.driver.DatabaseDriverFactory
 import com.yet1other.bit.database.driver.DriverResult
-import com.yet1other.bit.domain.note.NoteRepository
+import com.yet1other.bit.domain.chat.ChatRepository
 import com.yet1other.bit.feature.root.RootComponent
+import com.yet1other.bit.messaging.session.SessionLayerFactory
+import com.yet1other.bit.transport.radio.BleRadio
+import com.yet1other.bit.transport.radio.RadioDeviceRef
+import com.yet1other.bit.transport.radio.RadioEvent
+import com.yet1other.bit.transport.radio.WriteResult
+import com.yet1other.bit.vault.SecretStore
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.DependencyGraph
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.createGraph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -25,15 +33,42 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-/** The real graph with every module's contributions, over an in-memory database instead of the Android one. */
+/** A radio that never sees anything: enough to build the real graph on the JVM. */
+private object SilentRadio : BleRadio {
+    override val events: Flow<RadioEvent> = emptyFlow()
+    override fun startScan() = Unit
+    override fun stopScan() = Unit
+    override fun startAdvertising() = Unit
+    override fun stopAdvertising() = Unit
+    override fun connect(ref: RadioDeviceRef.Remote) = Unit
+    override fun disconnect(ref: RadioDeviceRef) = Unit
+    override suspend fun write(ref: RadioDeviceRef, segment: ByteArray) = WriteResult.Disconnected
+}
+
+/** The real graph with every module's contributions, over in-memory platform parts. */
 @DependencyGraph(AppScope::class)
 internal interface TestAppGraph : AppGraph {
-    val noteRepository: NoteRepository
+    val chatRepository: ChatRepository
 
     @Provides
     fun databaseDriverFactory(): DatabaseDriverFactory = DatabaseDriverFactory {
         DriverResult.Ok(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.synchronous().create(it) })
     }
+
+    @Provides
+    fun radio(): BleRadio = SilentRadio
+
+    @Provides
+    fun secrets(): SecretStore = object : SecretStore {
+        private val values = HashMap<String, String>()
+        override suspend fun get(key: String) = values[key]
+        override suspend fun put(key: String, value: String) {
+            values[key] = value
+        }
+    }
+
+    @Provides
+    fun sessions(): SessionLayerFactory = SessionLayerFactory.Unavailable
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,9 +90,15 @@ class AppGraphTest {
     }
 
     @Test
-    fun notesGoThroughTheWholeDataLayer() = runTest {
-        graph.noteRepository.add("  from the graph ")
+    fun aMessageGoesThroughTheWholeDataLayerAndStaysQueuedWithoutASessionLayer() = runTest {
+        // A chat exists once a peer was seen; here the graph's messaging makes it directly.
+        val chat = graph.messaging.chatWith(com.yet1other.bit.transport.PeerId(0x3F2A000000000001))
 
-        assertEquals(listOf("from the graph"), graph.noteRepository.notes.first().map { it.text })
+        graph.chatRepository.sendText(com.yet1other.bit.domain.chat.ChatId(chat), "  hello ")
+
+        val message = graph.chatRepository.messages(com.yet1other.bit.domain.chat.ChatId(chat)).first().single()
+        assertEquals("hello", message.text)
+        assertEquals(com.yet1other.bit.domain.chat.DeliveryStatus.Queued, message.status)
+        assertEquals("3F2A", graph.chatRepository.chats().first().single().peerCode)
     }
 }

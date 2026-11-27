@@ -4,5 +4,19 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>BitMessage sends and receives messages over Bluetooth with phones nearby, without the internet.</string>
+	<!-- Debug links of the device tests (bitmessage://debug/...); release builds ignore them (ADR-027). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bitmessage</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

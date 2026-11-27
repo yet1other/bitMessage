@@ -26,6 +26,10 @@ kotlin {
     }
 
     sourceSets {
+        iosMain.dependencies {
+            // IosApp creates the platform radio (Blue Falcon) and hands it to AppRoot.
+            implementation(projects.core.transport)
+        }
         commonMain.dependencies {
             api(projects.sharedLogic)
             implementation(projects.core.resources)
@@ -38,4 +42,28 @@ kotlin {
 composeCompiler {
     // Domain and component models are immutable data classes: compare them by equality (see the file).
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+}
+
+// ADR-027: the iOS release framework never contains raw mode. Links the release framework without the
+// raw-mode property (as Xcode Release does) and scans the binary for the raw-mode package.
+abstract class VerifyFrameworkHasNoRawMode : DefaultTask() {
+    @get:InputDirectory abstract val frameworkDir: DirectoryProperty
+    @get:Input abstract val forbidden: Property<String>
+
+    @TaskAction
+    fun verify() {
+        val binary = frameworkDir.get().asFile.resolve("SharedUI")
+        if (!binary.exists()) throw GradleException("no framework binary at $binary")
+        val text = String(binary.readBytes(), Charsets.ISO_8859_1)
+        if (forbidden.get() in text) throw GradleException("${binary.name} contains ${forbidden.get()} (ADR-027)")
+        logger.lifecycle("No raw mode in ${binary.path}")
+    }
+}
+
+tasks.register<VerifyFrameworkHasNoRawMode>("verifyReleaseFrameworkHasNoRawMode") {
+    group = "verification"
+    description = "Links the iosArm64 release framework and fails if it contains the raw-mode package (ADR-027)."
+    dependsOn("linkReleaseFrameworkIosArm64")
+    frameworkDir.set(layout.buildDirectory.dir("bin/iosArm64/releaseFramework/SharedUI.framework"))
+    forbidden.set(providers.gradleProperty("app.basePackage").get() + ".rawmode")
 }
