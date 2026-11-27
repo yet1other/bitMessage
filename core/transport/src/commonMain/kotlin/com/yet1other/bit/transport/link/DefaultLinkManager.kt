@@ -1,0 +1,290 @@
+package com.yet1other.bit.transport.link
+
+import com.yet1other.bit.common.Log
+import com.yet1other.bit.common.bytes.Decoded
+import com.yet1other.bit.common.state.ActorStateOwner
+import com.yet1other.bit.common.state.MonotonicClock
+import com.yet1other.bit.common.state.RandomBytes
+import com.yet1other.bit.common.state.Timers
+import com.yet1other.bit.transport.Channel
+import com.yet1other.bit.transport.InboundFrame
+import com.yet1other.bit.transport.LinkId
+import com.yet1other.bit.transport.LinkInfo
+import com.yet1other.bit.transport.LinkManager
+import com.yet1other.bit.transport.PeerId
+import com.yet1other.bit.transport.SendResult
+import com.yet1other.bit.transport.TrafficClass
+import com.yet1other.bit.transport.frame.CloseReason
+import com.yet1other.bit.transport.frame.ControlFrame
+import com.yet1other.bit.transport.frame.SegmentReassembler
+import com.yet1other.bit.transport.frame.Segments
+import com.yet1other.bit.transport.radio.BleRadio
+import com.yet1other.bit.transport.radio.RadioDeviceRef
+import com.yet1other.bit.transport.radio.RadioEvent
+import com.yet1other.bit.transport.radio.WriteResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel as KChannel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
+
+/** Creates the link manager of one runtime run: the identity is known only after the vault opened. */
+fun interface LinkManagerFactory {
+    fun create(self: PeerId, scope: CoroutineScope): LinkManager
+}
+
+/** Queue bounds and liveness windows (architecture §8.1, §8.5). */
+data class LinkLimits(
+    val controlQueue: Int = 16,
+    val meshQueue: Int = 64,
+    val keepAliveAfterMs: Long = 20_000,
+    val silentAfterMs: Long = 45_000,
+    val drainMs: Long = 2_000,
+)
+
+/**
+ * The [LinkManager]: [LinkReducer] state in one [ActorStateOwner], effects interpreted here. Per link, one
+ * writer coroutine (Control before Mesh, keepalive when idle) and, per radio ref, one reader that puts
+ * segments back into frames. Control frames go to the reducer; Mesh frames go to [inbound] once the link
+ * is Ready. [scope] must be single-threaded: the owner, its timers and its writer map share it.
+ */
+class DefaultLinkManager(
+    self: PeerId,
+    private val radio: BleRadio,
+    private val scope: CoroutineScope,
+    private val clock: MonotonicClock,
+    private val random: RandomBytes,
+    private val limits: LinkLimits = LinkLimits(),
+    private val jitter: Random = Random.Default,
+) : LinkManager {
+
+    private val timers = Timers<LinkTimer>(scope, clock) { offer(LinkEvent.Timer(it, clock.nowMs())) }
+    private val writers = MutableStateFlow<Map<LinkId, LinkWriter>>(emptyMap())
+    private val readers = HashMap<RadioDeviceRef, LinkReader>() // used only from the radio collector
+    private val inboundFlow = MutableSharedFlow<InboundFrame>(extraBufferCapacity = 256)
+    private var radioJob: Job? = null
+
+    private val owner = ActorStateOwner(
+        scope = scope,
+        initial = LinkManagerState(self = self),
+        reducer = LinkReducer(),
+        onDrop = { Log.w(TAG, "inbox full, dropped ${it::class.simpleName}") },
+        interpret = ::interpret,
+    )
+
+    override val state: StateFlow<LinkManagerState> = owner.state
+    override val links: StateFlow<Map<LinkId, LinkInfo>> =
+        owner.state.map { it.readyLinks }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    override val inbound: Flow<InboundFrame> = inboundFlow.asSharedFlow()
+
+    override fun offer(event: LinkEvent): Boolean = owner.offer(event)
+
+    override fun start() {
+        if (radioJob == null) radioJob = scope.launch { radio.events.collect(::onRadio) }
+        offer(LinkEvent.Start)
+    }
+
+    override fun stop() {
+        offer(LinkEvent.Stop)
+    }
+
+    override fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass): SendResult {
+        val writer = writers.value[link] ?: return SendResult.LinkGone
+        if (state.value.links[link]?.phase != LinkPhase.Ready) return SendResult.LinkGone
+        return writer.enqueue(channel, frame)
+    }
+
+    private fun onRadio(event: RadioEvent) {
+        when (event) {
+            is RadioEvent.AdapterChanged -> offer(LinkEvent.AdapterChanged(event.on))
+            is RadioEvent.Discovered -> offer(LinkEvent.Discovered(event.ref, clock.nowMs()))
+            is RadioEvent.CentralConnected -> offer(LinkEvent.CentralConnected(event.ref))
+            is RadioEvent.CentralReady -> offer(LinkEvent.CentralReady(event.ref, event.maxSegment))
+            is RadioEvent.PeripheralReady -> offer(LinkEvent.PeripheralReady(event.ref, event.maxSegment))
+            is RadioEvent.GattFailed -> {
+                readers.remove(event.ref)?.close()
+                offer(LinkEvent.GattFailed(event.ref))
+            }
+            is RadioEvent.Disconnected -> {
+                readers.remove(event.ref)?.close()
+                offer(LinkEvent.Disconnected(event.ref))
+            }
+            is RadioEvent.SegmentReceived -> readers.getOrPut(event.ref) { LinkReader(event.ref) }.offer(event.bytes)
+        }
+    }
+
+    private fun interpret(effect: LinkEffect) {
+        when (effect) {
+            LinkEffect.StartScan -> radio.startScan()
+            LinkEffect.StopScan -> radio.stopScan()
+            LinkEffect.StartAdvertising -> radio.startAdvertising()
+            LinkEffect.StopAdvertising -> radio.stopAdvertising()
+            is LinkEffect.Connect -> radio.connect(effect.ref)
+            is LinkEffect.Disconnect -> radio.disconnect(effect.ref)
+            is LinkEffect.OpenLink -> {
+                writers.value[effect.link]?.drop()
+                val writer = LinkWriter(effect.link, effect.ref, effect.maxSegment.coerceAtLeast(Segments.MIN_SEGMENT))
+                writers.update { it + (effect.link to writer) }
+                writer.enqueue(Channel.Control, ControlFrame.encode(hello()))
+            }
+            is LinkEffect.CloseLink -> {
+                val writer = writers.value[effect.link]
+                if (writer == null) {
+                    radio.disconnect(effect.ref)
+                    offer(LinkEvent.Drained(effect.link))
+                } else {
+                    writer.close(effect.reason)
+                }
+            }
+            is LinkEffect.DropLink -> {
+                writers.value[effect.link]?.drop()
+                writers.update { it - effect.link }
+            }
+            is LinkEffect.StartTimer -> {
+                val delay = if (effect.jitter) {
+                    (effect.delayMs * (0.8 + 0.4 * jitter.nextDouble())).toLong()
+                } else {
+                    effect.delayMs
+                }
+                timers.start(effect.timer, clock.nowMs() + delay)
+            }
+            is LinkEffect.CancelTimer -> timers.cancel(effect.timer)
+        }
+    }
+
+    private fun hello() = ControlFrame.Hello(
+        protoMin = LinkTimeouts.PROTOCOL_VERSION,
+        protoMax = LinkTimeouts.PROTOCOL_VERSION,
+        peerIdHint = state.value.self,
+        linkNonce = random.next(ControlFrame.NONCE_SIZE),
+        l2capPsm = 0,
+        maxFrame = Segments.MAX_FRAME,
+    )
+
+    /** One link's outbound side: bounded queues, one write outstanding, keepalive when idle. */
+    private inner class LinkWriter(val id: LinkId, val ref: RadioDeviceRef, val maxSegment: Int) {
+        private val control = KChannel<ByteArray>(limits.controlQueue)
+        private val mesh = KChannel<ByteArray>(limits.meshQueue)
+        private var closing = false
+        private var closeReason: CloseReason? = null
+        private var seq = 0
+        private val job: Job = scope.launch { run() }
+
+        fun enqueue(channel: Channel, frame: ByteArray): SendResult {
+            if (closing) return SendResult.LinkGone
+            val queue = if (channel == Channel.Control) control else mesh
+            return if (queue.trySend(frame).isSuccess) SendResult.Queued else SendResult.QueueFull
+        }
+
+        fun close(reason: CloseReason?) {
+            closing = true
+            closeReason = reason
+            control.close()
+            mesh.close()
+        }
+
+        fun drop() {
+            closing = true
+            job.cancel()
+        }
+
+        private suspend fun run() {
+            while (true) {
+                val next = nextFrame() ?: break
+                if (!writeFrame(next.first, next.second)) {
+                    offer(LinkEvent.Disconnected(ref))
+                    return
+                }
+            }
+            // Closing: queues drained (bounded by drainMs in nextFrame), say goodbye, hang up.
+            closeReason?.let { writeFrame(Channel.Control, ControlFrame.encode(ControlFrame.Close(it))) }
+            radio.disconnect(ref)
+            offer(LinkEvent.Drained(id))
+        }
+
+        /** Control first, then Mesh; a keepalive after [LinkLimits.keepAliveAfterMs] idle; null once closed and empty. */
+        private suspend fun nextFrame(): Pair<Channel, ByteArray>? {
+            control.tryReceive().getOrNull()?.let { return Channel.Control to it }
+            mesh.tryReceive().getOrNull()?.let { return Channel.Mesh to it }
+            if (closing) return null
+            val waitMs = limits.keepAliveAfterMs
+            return withTimeoutOrNull(waitMs) {
+                select<Pair<Channel, ByteArray>?> {
+                    control.onReceiveCatching { r -> r.getOrNull()?.let { Channel.Control to it } }
+                    mesh.onReceiveCatching { r -> r.getOrNull()?.let { Channel.Mesh to it } }
+                }
+            } ?: if (closing) drainRest() else Channel.Control to ControlFrame.encode(ControlFrame.KeepAlive)
+        }
+
+        private suspend fun drainRest(): Pair<Channel, ByteArray>? = withTimeoutOrNull(limits.drainMs) {
+            control.receiveCatching().getOrNull()?.let { Channel.Control to it }
+                ?: mesh.receiveCatching().getOrNull()?.let { Channel.Mesh to it }
+        }
+
+        private suspend fun writeFrame(channel: Channel, frame: ByteArray): Boolean {
+            val segments = Segments.split(channel, frame, maxSegment, seq)
+            seq = (seq + segments.size) and 0x3F
+            for (segment in segments) {
+                if (radio.write(ref, segment) != WriteResult.Sent) return false
+            }
+            return true
+        }
+    }
+
+    /** One radio ref's inbound side. Mesh frames wait (briefly) for the link to be Ready. */
+    private inner class LinkReader(val ref: RadioDeviceRef) {
+        private val segments = KChannel<ByteArray>(SEGMENT_QUEUE)
+        private val reassembler = SegmentReassembler()
+        private val job = scope.launch { run() }
+
+        fun offer(bytes: ByteArray) {
+            if (!segments.trySend(bytes).isSuccess) Log.w(TAG, "segment queue full")
+        }
+
+        fun close() {
+            segments.close()
+            job.cancel()
+        }
+
+        private suspend fun run() {
+            while (true) {
+                val segment = withTimeoutOrNull(limits.silentAfterMs) { segments.receiveCatching() }
+                if (segment == null) {
+                    owner.offer(LinkEvent.Silent(ref))
+                    continue
+                }
+                val bytes = segment.getOrNull() ?: return
+                val frame = reassembler.add(bytes) ?: continue
+                when (frame.channel) {
+                    Channel.Control -> when (val decoded = ControlFrame.decode(frame.bytes)) {
+                        is Decoded.Ok -> owner.offer(LinkEvent.Control(ref, decoded.value))
+                        is Decoded.Malformed -> Log.w(TAG, "malformed control frame: ${decoded.reason}")
+                    }
+                    Channel.Mesh, Channel.Bulk -> {
+                        val link = withTimeoutOrNull(LinkTimeouts.HELLO_MS) {
+                            state.first { s -> s.linkFor(ref)?.phase == LinkPhase.Ready }.linkFor(ref)!!.id
+                        } ?: continue
+                        inboundFlow.emit(InboundFrame(link, frame.channel, frame.bytes))
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "LinkManager"
+        const val SEGMENT_QUEUE = 512
+    }
+}

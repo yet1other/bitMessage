@@ -55,6 +55,7 @@ include(":core:domain")
 include(":core:data")
 include(":core:database")
 include(":core:resources")
+include(":core:transport")
 
 // Features
 include(":feature:root")

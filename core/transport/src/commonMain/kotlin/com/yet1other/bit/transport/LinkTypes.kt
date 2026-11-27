@@ -1,0 +1,45 @@
+package com.yet1other.bit.transport
+
+import kotlin.jvm.JvmInline
+
+/** Local, per process, never on the wire. */
+@JvmInline
+value class LinkId(val value: Long)
+
+enum class LinkRole { Central, Peripheral }
+
+enum class Bearer { Gatt, L2cap, WifiAware, Hotspot }
+
+/** Multiplexer channels, highest priority first (architecture §5.2). M1 uses Control and Mesh. */
+enum class Channel(val code: Int) {
+    Control(0),
+    Mesh(1),
+    Bulk(2),
+    ;
+
+    companion object {
+        fun of(code: Int): Channel? = entries.firstOrNull { it.code == code }
+    }
+}
+
+enum class TrafficClass { Control, Directed, Broadcast, Relay, Bulk }
+
+sealed interface SendResult {
+    data object Queued : SendResult
+
+    /** The caller decides: drop (relay) or keep in the Outbox (own message). */
+    data object QueueFull : SendResult
+    data object LinkGone : SendResult
+}
+
+/** A Ready link (architecture §2.1). [neighborHint] comes from LINK_HELLO and is not authenticated in M1. */
+data class LinkInfo(
+    val id: LinkId,
+    val role: LinkRole,
+    val bearer: Bearer,
+    val neighborHint: PeerId,
+    val maxSegment: Int,
+)
+
+/** One whole link frame from a Ready link. */
+class InboundFrame(val link: LinkId, val channel: Channel, val bytes: ByteArray)
