@@ -1,0 +1,167 @@
+# 4. State machines
+
+Each machine is a pure `Reducer` owned by one `StateOwner` ([02-interfaces.md](02-interfaces.md) §2.0).
+Timers are effects (`StartTimer(key, atMs)`, `CancelTimer(key)`) and come back as events. Any event not
+listed for a state is ignored and counted (`sm_unexpected_event{machine,state,event}`), never thrown.
+
+## 4.1 Peer link (`LinkManager`, one per physical connection)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Discovered: advertisement seen (UUID filter)
+  Discovered --> Connecting: admission ok (link budget, not in backoff)
+  Discovered --> [*]: not seen for 30 s
+  Connecting --> GattSetup: connected
+  Connecting --> Backoff: timeout 10 s / error
+  GattSetup --> Hello: services + CCCD subscribed + MTU set (all GATT work done here)
+  GattSetup --> Backoff: ATT error / timeout 15 s
+  Hello --> Ready: LINK_HELLO exchanged, not a duplicate
+  Hello --> Closing: duplicate of an existing link (tie-break lost)
+  Hello --> Backoff: no hello in 5 s / bad version
+  Ready --> Upgrading: L2CAP PSM in hello and policy says upgrade (M7)
+  Upgrading --> ReadyL2cap: channel open
+  Upgrading --> Ready: open failed (stay on GATT, no retry for 5 min)
+  Ready --> Closing: idle budget / power profile / wipe
+  ReadyL2cap --> Closing: idle budget / power profile / wipe
+  Ready --> Backoff: supervision timeout / disconnect
+  ReadyL2cap --> Backoff: channel or link lost
+  Closing --> Closed: queues drained or 2 s, then disconnect
+  Backoff --> Connecting: backoff timer (1, 2, 4, 8, 16, 30 s; ±20 % jitter)
+  Backoff --> [*]: device not seen for 60 s
+  Closed --> [*]
+```
+
+- **Role selection**: both phones scan and advertise. A phone connects as central only while its
+  central link budget has room. Duplicates are expected and resolved after `LINK_HELLO`.
+- **Duplicate link**: two links whose hellos name the same neighbor peer. Keep the link where the central is the
+  phone with the lower `PeerId` (byte order); the other side closes the loser after a 2 s drain. The rule is
+  symmetric, so both phones pick the same link without a round trip.
+- **Reconnect**: backoff state is kept per neighbor `PeerId` (falls back to device ref before the first hello),
+  so address rotation does not reset it.
+- **iOS L2CAP**: after `close()`, the same PSM is not reopened for 1 s (the iOS channel closes 0.5-0.8 s later; the stale-channel bug itself is fixed in Blue Falcon #338).
+
+| Link state | UI (C2 chip, C3 header, C6 rows, C7) |
+|---|---|
+| Discovered, Connecting, GattSetup, Hello, Backoff | nothing on its own; the peer can still be "Via N hops" through others |
+| Ready / ReadyL2cap with the peer's announce at hops 0 | "Nearby" (1 hop), counts in "Nearby (1 hop)" |
+| no link, announce via others | "Via 2 hops" (route icon) |
+| no link, no announce for 3 announce intervals | "Out of range · seen 14:20"; system line "Sam went out of range at 14:20" |
+| adapter off | "Bluetooth is off" card and chip (error colour) |
+
+## 4.2 Noise session (`SessionManager`, one per peer)
+
+```mermaid
+stateDiagram-v2
+  [*] --> None
+  None --> Initiating: ensure() and I win the tie-break, send msg 1
+  None --> Responding: msg 1 received
+  Initiating --> Responding: msg 1 received from a peer with lower PeerId (I yield)
+  Initiating --> Established: msg 2 read, msg 3 sent
+  Responding --> Established: msg 3 read
+  Initiating --> Failed: timeout 20 s (hops ≤ 7) / bad message
+  Responding --> Failed: timeout 20 s / bad message
+  Established --> Established: transport message (explicit nonce, replay window 1024)
+  Established --> Rekeying: 24 h or 2^20 messages
+  Rekeying --> Established: new handshake done (old keys kept 60 s for in-flight packets)
+  Established --> None: peer restarted (msg 1 from the same static key) / app restart / wipe
+  Failed --> None: backoff 5, 15, 60 s
+```
+
+Sessions live in memory only. A restart starts at `None`. Nothing is lost: messages wait in the Outbox.
+
+| Session state | UI |
+|---|---|
+| None, Initiating, Responding | message stays "Sending" (path exists) or "Queued" (no path) |
+| Established | lock icon in the C3 header, "End-to-end encrypted" in labels |
+| Failed (3 times in a row) | message stays "Queued"; counter `handshake_failures`; no new UI state |
+
+## 4.3 Message delivery status (`DeliveryEngine`, one per outgoing message)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Sending: enqueued and a path exists
+  [*] --> Queued: enqueued, no path
+  Sending --> Sent: written to ≥ 1 link
+  Sending --> Queued: no path / session failed
+  Sent --> Delivered: DELIVERY_ACK
+  Sent --> Queued: no ack in 30 s (retry with backoff)
+  Queued --> Sending: path found / Retry now / backoff timer
+  Delivered --> Read: READ_RECEIPT (only if the peer has read receipts on)
+  Queued --> Failed: expiresAt
+  Sent --> Failed: expiresAt
+  Failed --> Queued: Send again (same messageId, new expiresAt)
+  Queued --> Cancelled: Cancel (Outbox)
+  Cancelled --> [*]
+  Read --> [*]
+```
+
+| State | C3 bubble | C2 row | C9 Outbox |
+|---|---|---|---|
+| Sending | Sending icon | Sending | — |
+| Sent | Sent icon | Sent | — |
+| Delivered | Delivered icon | Delivered icon | — |
+| Read | "Read 14:04" | same icon as Delivered | — |
+| Queued | queued icon, "Queued in the Outbox · fails in 47 h" | Queued | waiting card: reason + "Fails in 70 h", Cancel, Retry now |
+| Failed | "Not delivered. The Outbox time limit ended." + Send again | Failed | failed card: Delete, Send again; tab badge |
+
+Group message (one row per message): `0 acks` → "Waiting for N members"; `k acks` → "Delivered to k of N";
+expired with missing members → "Not delivered to m members" + Send again (to those m only).
+Per-member sub-states: `Waiting → Delivered | Failed`.
+
+## 4.4 Group epoch (`GroupKeyManager`, one per group)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Active: create (epoch 0, roster signed by creator)
+  Active --> Rotating: member removed / member leaves / creator rotates
+  Rotating --> Active: new epoch key committed; GROUP_KEY_UPDATE entries in the Outbox per member
+  Active --> Grace: new epoch from creator received
+  Grace --> Active: previous epoch key deleted after 72 h (Outbox period)
+  Active --> Left: Leave group
+  Active --> Dormant: no member reachable (group moves to Recent / Out of range)
+  Dormant --> Active: a member becomes reachable
+  Left --> [*]: history deleted after the Group history setting
+```
+
+| Epoch state | UI (C4, C8) |
+|---|---|
+| Active | normal chat; member list "8 of 16 members · 4 in area" |
+| Rotating | member list note "A removed member loses access after the key changes. Other members get the new key when they meet." |
+| Grace | invisible; old-epoch messages still decrypt |
+| Dormant | "This group is out of range": text waits, photos not sent; group in Recent / Out of range, history kept 7 days |
+| Left | chat removed from lists |
+
+## 4.5 File transfer (`FileTransfer`, one per file; an album is N transfers under one message)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Preparing: sender picks photo/file
+  Preparing --> Offered: MediaPipeline ok, offer committed
+  Preparing --> Rejected: MetadataLeft / too large for Bluetooth and no fast transfer ("Needs fast transfer")
+  Offered --> Accepted: FILE_ACCEPT (or auto-download rule on receiver)
+  Offered --> Declined: FILE_DECLINE
+  Offered --> Failed: Outbox period ends (private) / member out of range (group: never waits)
+  Accepted --> WaitingNearby: peer not nearby (no direct link, ADR-023)
+  WaitingNearby --> Transferring: direct link or fast transfer ready
+  WaitingNearby --> Failed: Outbox period ends
+  Accepted --> Transferring: direct link ready (BLE Bulk or fast transfer)
+  Transferring --> Paused: direct link lost / app background on a bearer that stops
+  Paused --> Transferring: FILE_RESUME with bitmap
+  Transferring --> Verifying: all chunks received
+  Verifying --> Completed: sha256 matches → FILE_COMPLETE
+  Verifying --> Transferring: mismatch → request all chunks again (once), then Failed
+  Transferring --> Cancelled: Cancel on either side
+  Paused --> Failed: Outbox period ends
+  Completed --> [*]
+```
+
+| Transfer state | C3 / C12 UI |
+|---|---|
+| Offered (receiver) | request card: blurred preview, "Sam wants to send a photo", Accept / Decline / Choose / Accept all, "Pair for fast transfer" (Favorite/Verified only) |
+| Offered (sender) | tiles queued |
+| WaitingNearby | "This photo goes when Sam is nearby." (design change: not drawn yet) |
+| Transferring | progress "7.6 of 18 MB · Fast transfer", Cancel |
+| Paused | "Paused: peer out of range (resumes)" |
+| Completed | photo or file bubble, Delivered status |
+| Failed | tile "Retry" |
+| Rejected (Needs fast transfer) | dialog "Needs fast transfer" with OK |

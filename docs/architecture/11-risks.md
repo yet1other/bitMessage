@@ -1,0 +1,17 @@
+# 11. Risks (top 10)
+
+| # | Risk | Likelihood / impact | Mitigation | Owner milestone |
+|---|---|---|---|---|
+| 1 | **iOS background discovery is weak.** Background advertising uses the overflow area; two backgrounded iPhones may not find each other; force-quit stops everything (Core Bluetooth background guide). | high / high | Keep long-lived links; Android phones bridge iPhones; UUID-filtered scans; scan restoration once #339 lands; honest UI ("Delivery is slower when the app is not open."); measure i-i background pairs in the matrix. | M8 |
+| 2 | **ATT starvation drops links.** An unpaced L2CAP stream starves GATT requests, the 30 s ATT timeout fires, the link drops (measured, Blue Falcon #330). | high / high | All GATT work before streaming; 3 s delay before L2CAP upgrade; no GATT during streams (ADR-021); pacing 30 kB/s; device test both directions. | M7 |
+| 3 | **Own Noise implementation has a bug.** | medium / critical | Test vectors (snow), cross-provider transcripts, fuzzing, explicit-nonce design reviewed against the Noise spec; external review before beta. | M2, beta gate |
+| 4 | **Broadcast storms in dense areas** (flood cost grows with links per node). | medium / high | Counter-based suppression, TTL clamp in dense graphs, announce rate limits, relay queue drop-oldest (ADR-020); 16-node sim budget test. | M3 |
+| 5 | **Android OEM background killing** stops the foreground service on some brands. | high / medium | `connectedDevice` FGS; battery-optimization guidance (design C1, C9); Xiaomi and Samsung in the matrix; Outbox makes kills safe. | M8 |
+| 6 | **Blue Falcon gaps and fork drift.** L2CAP server (#330), PSM reopen fix (#338) and server buffer (#340) are merged; iOS central scan restoration (#339) is still open. | medium / high | `BleRadio` interface isolates the library; the fork checkout follows upstream `master` (f3d4d64); upstream fixes; switch to a published release before beta (ADR-003). | M1, beta gate |
+| 7 | **Plaintext database on test phones.** | certain in this phase / high | Never release to real users before encryption (ADR-006); CI check of the file header before beta; the `-lsqlite3` trap is recorded and has a runtime `cipher_version` check. | M11 |
+| 8 | **"Key not available" read as "no identity"** on iOS background launch before first unlock: a new identity would be created and data lost. | medium / critical | `KeyVaultResult.Unavailable` is a separate state; use KSafe `get()` (throws when locked), never `getDirect()` defaults, for keys; runtime `Locked` mode; device test after reboot. | M2, M8 |
+| 9 | **Fast transfer is unproven across platforms.** Wi-Fi Aware Android-iPhone is not proven; iOS Wi-Fi Aware pairing and PSK handling are not verified. | high / medium | Behind a flag; BLE stays the baseline; file chunks are encrypted end to end with a per-file key whatever the bearer; C13 waits for the technical test (design). | M10 |
+| 10 | **GATT connection limits and address rotation** cause connect failures and duplicate links. | high / medium | Link budget per profile, lower the cap on errors 133/257, dedup by `PeerId` after hello, backoff per `PeerId`. | M3 |
+
+Also tracked (below the top 10): metadata exposure in public announces (ADR-018); KSafe's DataStore file is
+in iOS backups (KSafe docs); clock skew beyond 15 min drops packets (§5.7); photos to peers who are not nearby wait (no relayed files in v1, ADR-023).

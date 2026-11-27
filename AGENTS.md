@@ -7,6 +7,14 @@ architecture are the ones every project of ours uses (Decompose + MVIKotlin + Me
 The `Note` feature (`core/domain/.../note`, `feature/home`) is a sample that runs through every layer.
 Replace it with the real domain; keep the shape.
 
+## Architecture documents
+
+The BLE mesh messenger architecture lives in [docs/architecture/](docs/architecture/README.md): module graph,
+interfaces, data flows, state machines, wire format, storage, concurrency, stability, testing, risks,
+milestones and the ADRs in [docs/architecture/adr/](docs/architecture/adr/README.md). Read the relevant
+document before you change a module boundary, a packet, a table or a state machine; a change to a fixed
+decision needs a new ADR. The developer's decisions are recorded in ADRs 006, 010, 016, 017 and 019-025.
+
 ## Principles
 
 Clean Architecture, SOLID, KISS, YAGNI. In practice:

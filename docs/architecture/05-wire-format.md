@@ -1,0 +1,127 @@
+# 5. Wire format (protocol v1)
+
+Own protocol, recommended in [ADR-019](adr/019-bitchat-compatibility.md) (open decision). Byte order: big-endian.
+Codec: manual, on kotlinx-io `Source`/`Sink` ([ADR-008](adr/008-tlv-codec.md)). Every decoder is total: bad
+input returns `Malformed(reason)`, never throws, never allocates more than the declared maximum.
+
+## 5.1 Layers
+
+| Layer | Unit | Scope | Max size |
+|---|---|---|---|
+| Link frame | segments over GATT writes/notifications, or a length-prefixed stream over L2CAP | one hop | 2 048 B per frame |
+| Mesh packet | header + payload + optional signature | end to end, relayed | 1 024 B |
+| Fragment | mesh packet of type FRAGMENT | end to end | payload ≤ 960 B, message ≤ 64 KiB |
+| Inner payload | TLV inside Noise transport or group ciphertext | end to end, encrypted | 64 KiB after reassembly |
+
+## 5.2 Link frame (`:core:transport`)
+
+GATT: one service, two characteristics (UUIDs fixed in code, not shown here):
+`rx` (write without response, centrals → us) and `tx` (notify, us → centrals). No reads after setup.
+
+Segment header (1 byte): `F L C C C C C C` — `F` first, `L` last, `C` channel-local sequence (6 bits,
+wraps). A first segment carries `channel(1) length(2)` next. Segments of one frame are never interleaved
+with another frame of the same direction; GATT keeps order per characteristic.
+
+L2CAP stream (M7): `channel(1) length(2) bytes`. Channels: `0 Control`, `1 Mesh`, `2 Bulk`.
+
+Control frames (channel 0):
+
+| Code | Frame | Fields |
+|---|---|---|
+| 0x01 | LINK_HELLO | protoMin, protoMax, peerIdHint(8), linkNonce(16), l2capPsm(2, 0 = none), maxFrame(2) |
+| 0x02 | LINK_KEEPALIVE | — (sent only when idle 20 s) |
+| 0x03 | LINK_CREDIT | bulkBytes(4) |
+| 0x04 | LINK_CLOSE | reason(1) |
+
+## 5.3 Mesh packet header
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 1 | `version` | 1. A different value: drop, count `version_drops`. |
+| 1 | 1 | `type` | §5.5 |
+| 2 | 1 | `ttl` | high nibble = initial TTL (1..7), low nibble = hops so far. Relay: hops+1; drop when hops = initial. Not signed. |
+| 3 | 1 | `flags` | bit0 HAS_RECIPIENT, bit1 SIGNED, bit2 PADDED, bit3 FRAGMENT_OF_SIGNED, bits 4-7 reserved (must be 0) |
+| 4 | 8 | `timestamp` | sender wall clock, ms since epoch |
+| 12 | 8 | `packetId` | random per transmission attempt |
+| 20 | 8 | `sender` | `PeerId` |
+| 28 | 8 | `recipient` | only if HAS_RECIPIENT |
+| 28/36 | 2 | `payloadLength` | ≤ 1 024 − header − signature |
+| … | n | `payload` | |
+| … | 64 | `signature` | Ed25519 over every byte before it except `ttl`; only if SIGNED |
+
+Header size: 30 B broadcast, 38 B directed. Signed broadcast overhead: 94 B.
+
+## 5.4 TLV
+
+`type(1) length(LEB128, 1-2 bytes) value`. Types `0x00-0x7F` are optional: unknown → skip. Types `0x80-0xFF`
+are critical: unknown → reject the payload. Duplicate types → reject. This is the extension rule for v1.x.
+
+## 5.5 Packet types
+
+| Type | Name | Routing | Signed | Payload |
+|---|---|---|---|---|
+| 0x01 | ANNOUNCE | broadcast, TTL 7 (clamped, ADR-020) | yes | TLV: 0x01 nickname (≤ 32 B UTF-8), 0x82 noiseStaticKey(32), 0x83 signingKey(32), 0x04 announceSeq(4) |
+| 0x02 | LEAVE | broadcast, TTL 3 | yes | — |
+| 0x03 | LIVE_MESSAGE | broadcast, TTL 7 | yes ([ADR-011](adr/011-signed-live-messages.md)) | TLV: 0x81 messageId(16), 0x82 text (≤ 500 B), 0x03 replyTo(16) |
+| 0x10 | NOISE_HANDSHAKE | directed | no | stage(1) + Noise message |
+| 0x11 | NOISE_TRANSPORT | directed | no | nonce(8) + ciphertext + tag(16); padded 256/512/1 024 |
+| 0x20 | GROUP_MESSAGE | broadcast, TTL 7 | yes (sender) | groupTag(8) epoch(4) senderIndex(1) counter(4) ciphertext (padded 256/512) |
+| 0x21 | GROUP_ACK | directed to sender | yes | groupTag(8) epoch(4) messageId-ciphertext |
+| 0x30 | FRAGMENT | as the original | inherits | fragmentId(8) index(2) count(2) origType(1) bytes |
+| 0x40 | FILE_CHUNK | direct link only (`hops == 0`); relays drop it (ADR-023) | no | fileId(8) index(4) AEAD(fileKey, nonce=index) |
+
+No capabilities, fast-transfer flags or pairing needs in any public packet. They travel only in PEER_STATE
+inside Noise (fixed decision).
+
+Inner payloads (first byte of the Noise plaintext; all TLV):
+
+| Code | Inner payload | Key fields |
+|---|---|---|
+| 0x01 | PRIVATE_MESSAGE | messageId(16), senderSeq(4), sentAt(8), text, replyTo |
+| 0x02 | DELIVERY_ACK | messageIds (≤ 32 per ack) |
+| 0x03 | READ_RECEIPT | messageIds, readAt |
+| 0x04 | REACTION | messageId, emoji index (0-5), on/off |
+| 0x05 | PEER_STATE | protocolVersion, capabilities (fastTransfer kinds, needsPairing), favorite flag, statusText (≤ 60 B), avatarHash |
+| 0x06 | LINK_BIND | linkNonce(16) of the link this was sent on |
+| 0x07 | AVATAR_REQUEST / 0x08 AVATAR | hash / image (≤ 8 KiB, metadata stripped) |
+| 0x10-0x12 | VERIFY_REQUEST, VERIFY_CONFIRM, VERIFY_REJECT | oneTimeValue(16) |
+| 0x20-0x25 | FILE_OFFER, FILE_ACCEPT, FILE_DECLINE, FILE_RESUME, FILE_COMPLETE, FILE_CANCEL | fileId, size, sha256, blurhash, fileKey, chunkSize, bitmap |
+| 0x30-0x33 | GROUP_INVITE, GROUP_KEY_UPDATE, SYNC_INVENTORY, SYNC_DATA | signed roster, epoch key, ids, ciphertexts |
+
+## 5.6 Fragmentation
+
+- Any packet whose encoded size exceeds 1 024 B is split into FRAGMENTs of ≤ 960 B payload.
+- Each fragment is a normal mesh packet (own packetId, dedup, TTL). Relays forward fragments without reassembly.
+- Receiver: at most 16 assemblies per sender and 64 in total, 30 s timeout, 64 KiB cap. Evict oldest first.
+- File content does not use FRAGMENT. It uses FILE_CHUNK (resumable, per-chunk AEAD).
+
+## 5.7 TTL and dedup
+
+- Origin sets `initial TTL` = 7 (the product maximum). Relays may lower it (ADR-020), never raise it.
+- `hops` = number of relays so far. `hops == 0` on receipt means "nearby" (1 hop) and is used by verification.
+- Seen-set key: `(sender, packetId)`. Capacity 16 384 entries, entry lifetime 15 min, in memory only.
+- Packets with `timestamp` more than 15 min from local time are dropped (`clock_skew_drops`). Directed Noise
+  packets are also protected by the Noise replay window; app payloads by `messageId` dedup in the database.
+- Two IDs, two jobs: `packetId` (new per attempt) drives mesh dedup; `messageId` (stable across retries and
+  "Send again") drives end-to-end idempotency.
+
+## 5.8 Sizes and limits
+
+| Item | Limit |
+|---|---|
+| Mesh packet | 1 024 B |
+| Private text | 4 096 B UTF-8 (fragmented) |
+| Live area text | 500 B (single packet) |
+| Nickname | 32 B; status text 60 B |
+| Group | 16 members (ADR-024), name 48 B |
+| File or photo over Bluetooth | 1 MB, direct link only; no relayed file data in v1 (ADR-023) |
+| Avatar | 8 KiB |
+| Blurhash | ~28 B (4×3 components) |
+| File chunk | 4 KiB (GATT), 16 KiB (L2CAP, fast transfer) |
+
+## 5.9 Versioning
+
+- `version` byte = major. A v2 header is a new major; v1 phones drop it and do not relay it.
+- Minor features: new packet types (unknown → relay per flags, do not process) and optional TLVs.
+- PEER_STATE carries `protocolVersion` (shown in Settings > About as "Protocol version").
+- `LINK_HELLO` carries `protoMin..protoMax`; no overlap → link closes with reason `version`.

@@ -1,0 +1,33 @@
+# Architecture decision records
+
+Status values: **Accepted** (fixed decision of this phase, recorded with its alternatives), **Proposed**
+(the developer decides; options, trade-offs and a recommendation are given), **Decided** (the developer
+answered during the architecture work).
+
+| ADR | Title | Status |
+|---|---|---|
+| [001](001-module-boundaries.md) | Module boundaries: transport, mesh, crypto, protocol, messaging, media, storage, UI | Accepted |
+| [002](002-deterministic-state-owners.md) | One state owner per module, pure reducers | Accepted |
+| [003](003-blue-falcon.md) | Blue Falcon as the BLE layer (composite build, then release) | Accepted |
+| [004](004-noise-xx.md) | Own Noise XX on cryptography-kotlin, explicit nonces, no persisted sessions | Accepted |
+| [005](005-key-storage.md) | Identity keys in KSafe + own KeyVault, "key not available" state | Accepted |
+| [006](006-database-encryption-deferred.md) | Database encryption, deferred | Accepted (timing: Decided, M11) |
+| [007](007-ios-file-protection.md) | iOS file protection class and backup exclusion | Accepted |
+| [008](008-tlv-codec.md) | Manual TLV codec on kotlinx-io | Accepted |
+| [009](009-transactional-outbox.md) | Transactional Outbox, idempotent message IDs | Accepted |
+| [010](010-android-min-sdk.md) | Android minSdk 29 | Decided |
+| [011](011-signed-live-messages.md) | Signed (not encrypted) live-area messages | Accepted |
+| [012](012-group-keys.md) | Groups: epoch key, signed roster, sender ratchet | Accepted |
+| [013](013-verification.md) | Verification: rotating QR, check code, 1-hop rule, safety number | Accepted |
+| [014](014-media-pipeline.md) | Media pipeline: re-encode, Kim check, blurhash | Accepted |
+| [015](015-fast-transfer.md) | Fast transfer: Wi-Fi Aware and local hotspot, keys from Noise | Accepted, iOS part not verified |
+| [016](016-avatar-sharing.md) | Avatar shared inside Noise | Decided |
+| [017](017-voice-note-deferred.md) | Voice note button visible, disabled in v1 | Decided |
+| [018](018-peer-id-and-announce-privacy.md) | Peer ID and announce contents | Accepted |
+| [019](019-bitchat-compatibility.md) | Wire compatibility with bitchat | Decided: own protocol |
+| [020](020-mesh-routing.md) | Mesh routing scheme | Decided: flood + dedup + direct-link send + suppression |
+| [021](021-multiplexer.md) | Multiplexer: L2CAP vs GATT for mesh frames | Decided: all frames over L2CAP once open |
+| [022](022-sender-flow-control.md) | Sender flow-control window | Decided: 16 KiB constant, tuned on devices |
+| [023](023-ble-file-limit-per-hop.md) | BLE file size limit per hop count | Decided: direct link only in v1 |
+| [024](024-group-size.md) | Group size 16 or 32 | Decided: 16 |
+| [025](025-outbox-retention.md) | Outbox retention 24 h or 72 h | Decided: 24/48/72 h, default 72 h |

@@ -1,0 +1,23 @@
+# 12. Milestones
+
+Each milestone is a vertical slice that runs on two real phones (Android + iPhone) and has a simulated-mesh
+test. A module, table or packet type appears only in the milestone that needs it.
+
+| # | Slice | New modules / tables | Exit criteria |
+|---|---|---|---|
+| M0 | Repository from the template, architecture docs | — | `testAndroidHostTest` green; docs reviewed |
+| **M1** | **Two phones, one private text over BLE (GATT), stored, shown in the chat screen.** Raw mode (no Noise), debug builds only. | `:core:transport` (GATT, 1 link), `:core:mesh` (codec, 1 hop, dedup), `:core:vault` (identity keys), `:core:messaging` (send, receive, DELIVERY_ACK, `pending_ack`), `:core:testing`; tables `identity`, `peer`, `chat`, `message`, `outbox` (basic), `pending_ack`; `:feature:home` replaces the Note sample; `:feature:chat` minimal | A↔i both directions; Sending/Sent/Delivered shown; history survives restart; sim: 2 nodes, loss + duplicates, exactly once; release build has no raw mode |
+| **M2** | **Noise XX on the same slice.** Onboarding (C1), minimal Settings | `:core:crypto`, `:core:protocol` (`SessionManager`, PEER_STATE); `setting` | Vectors pass on JDK+BC and CryptoKit; cross-provider transcripts; lock icon; raw mode removed from all builds |
+| M3 | **Relay over hops.** Announces, `PeerDirectory`, multi-link `LinkManager` (roles, duplicates, backoff), battery profiles, C2 network chip and sheet, C6 People, C5 Live area (signed broadcast) | `:feature:people`, `:feature:live` | 7-hop chain in sim; 16-node budget test; 3-hop corridor on devices; duplicate links resolved |
+| M4 | **Outbox.** Retries, expiry (24/48/72 h), Failed, Send again, C9 Outbox, read receipts, reactions, reply, message info, delete on this phone | `:feature:outbox`; `reaction`, `received_id` | Kill-at-any-point sim (500 runs) holds §8.3; partition 2 h and rejoin |
+| M5 | **Verification and trust.** C7 profile, QR every 30 s, check code, safety number, favorite (mutual), block, LINK_BIND | `:feature:profile` | Mutual scan flow on devices; 2-hop confirm ignored; camera-refused path |
+| M6 | **Groups.** C4, C8 New group, epoch key, signed roster, sender ratchet, Group Outbox with per-member acks, ciphertext sync | `outbox_member`, `group`, `group_member`, `group_cache` | 16-member sim, half out of range; removal → new epoch; old epoch 72 h |
+| M7 | **Files and media over BLE (direct link only, ADR-023).** MediaPipeline, metadata strip + Kim check, blurhash offer, accept, chunks, pause/resume, hash confirm, albums, attachment sheet, avatar sharing; L2CAP multiplexer (ADR-021) | `:core:media`, `:feature:media`; `transfer` | 1 MB photo direct with a pause; metadata CI test; no ATT timeouts in 30 min of streaming |
+| M8 | **Background.** Android FGS, iOS background modes and restoration, `Locked` mode before first unlock, duty cycles, local notifications | — | Device matrix rows for background, locked, force-quit; battery budgets (§8.6) |
+| M9 | **Emergency wipe.** C11, hold 3 s, app shortcut / quick action, resume marker | `:core:wipe`, `:feature:wipe` | Wipe in < 3 s on the matrix devices; kill during wipe resumes; C1 shows no trace |
+| M10 | **Fast transfer** behind a flag: Wi-Fi Aware A-A and i-i, hotspot A-i; C13 after the technical test | `:feature:pairing` | 18 MB photo by fast transfer; BLE fallback; Android-iPhone Wi-Fi Aware stays off |
+| M11 | **Database encryption** (ADR-006): SQLCipher driver behind `DatabaseDriverFactory`, `sqlcipher_export` migration, remove `-lsqlite3` | — | header check test; migration kill test; `cipher_version` check on iOS |
+| **Beta gate** | — | — | M1-M9 and M11 done; Blue Falcon on a published release; external crypto review; device matrix green; no counter in §9.3 "must be zero" above zero in a 1 h 8-phone run |
+| M12 (after beta) | **Relayed file transfer**: file chunks over 2+ hops with per-hop size limits; needs a new ADR (replaces the v1 rule of ADR-023) | — | sim: relays' mesh latency stays within budget while a file passes |
+
+M10 may ship after the first beta: the design already handles "Needs fast transfer".
