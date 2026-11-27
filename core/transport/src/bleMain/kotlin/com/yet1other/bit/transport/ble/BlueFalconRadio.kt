@@ -51,6 +51,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 /**
@@ -216,35 +217,37 @@ class BlueFalconRadio(
     /** All GATT work before the first frame (architecture §8.1): connect, services, MTU, CCCD. */
     private suspend fun setUpCentral(connection: CentralConnection): Int {
         val p = connection.peripheral
-        withTimeout(CONNECT_TIMEOUT_MS) {
+        withTimeout(CONNECT_TIMEOUT_MS.milliseconds) {
             awaitAfter(engine.connectionStateUpdates, trigger = { scope.launch { engine.connect(p, autoConnect = false) } }) {
                 it.peripheral.uuid == p.uuid && it.state == BluetoothPeripheralState.Connected
             }
         }
         emit(RadioEvent.CentralConnected(RadioDeviceRef.Remote(p.uuid)))
-        return withTimeout(SETUP_TIMEOUT_MS) {
-            if (p.services.none { it.uuid == GattProfile.SERVICE }) {
-                awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }) {
-                    it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered
-                }
+        return withTimeout(SETUP_TIMEOUT_MS.milliseconds) {
+            // Read services from the peripheral object the discovery event carries: the engine updates that one.
+            var discovered: BluetoothPeripheral = p
+            if (discovered.services.none { it.uuid == GattProfile.SERVICE }) {
+                discovered = awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }) {
+                    it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered &&
+                        it.peripheral.services.any { s -> s.uuid == GattProfile.SERVICE }
+                }.peripheral
             }
-            val service = p.services.first { it.uuid == GattProfile.SERVICE }
+            var service = discovered.services.first { it.uuid == GattProfile.SERVICE }
             if (service.characteristics.none { it.uuid == GattProfile.TX } || service.characteristics.none { it.uuid == GattProfile.RX }) {
-                awaitAfter(engine.serviceDiscoveryUpdates, trigger = {
-                    engine.discoverCharacteristics(p, service, listOf(GattProfile.RX, GattProfile.TX))
+                service = awaitAfter(engine.serviceDiscoveryUpdates, trigger = {
+                    engine.discoverCharacteristics(discovered, service, listOf(GattProfile.RX, GattProfile.TX))
                 }) {
                     it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.CharacteristicsDiscovered &&
                         it.service?.uuid == GattProfile.SERVICE
-                }
+                }.service ?: discovered.services.first { it.uuid == GattProfile.SERVICE }
             }
-            val current = p.services.first { it.uuid == GattProfile.SERVICE }
-            val rx = current.characteristics.first { it.uuid == GattProfile.RX }
-            val tx = current.characteristics.first { it.uuid == GattProfile.TX }
+            val rx = service.characteristics.first { it.uuid == GattProfile.RX }
+            val tx = service.characteristics.first { it.uuid == GattProfile.TX }
 
             // Android starts at 23 and needs a request; Apple negotiates on its own (the call is a query there).
             val key = CharacteristicWriteKey(p.uuid, CharacteristicWriteType.WithoutResponse)
             runCatching { engine.changeMTU(p, REQUESTED_MTU) }
-            withTimeoutOrNull(MTU_WAIT_MS) {
+            withTimeoutOrNull(MTU_WAIT_MS.milliseconds) {
                 engine.characteristicWriteCapabilities.first { (it[key]?.maximumLength ?: 0) > DEFAULT_ATT_PAYLOAD }
             }
 
@@ -284,7 +287,7 @@ class BlueFalconRadio(
 
     private suspend fun reportReady(entry: ServerSession) {
         val report = stateLock.withLock {
-            if (entry.reportedReady) false else true.also { entry.reportedReady = true }
+            !entry.reportedReady && true.also { entry.reportedReady = true }
         }
         if (!report) return
         val max = (entry.session.maximumUpdateValueLength.value ?: DEFAULT_ATT_PAYLOAD).coerceIn(DEFAULT_ATT_PAYLOAD, MAX_SEGMENT)
@@ -366,7 +369,7 @@ class BlueFalconRadio(
             }.getOrElse { return WriteResult.Failed(it::class.simpleName ?: "write") }
             when (result) {
                 CharacteristicWriteResult.Sent -> return WriteResult.Sent
-                CharacteristicWriteResult.Backpressured -> withTimeoutOrNull(READY_WAIT_MS) {
+                CharacteristicWriteResult.Backpressured -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
                     engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
                 }
                 CharacteristicWriteResult.Disconnected -> return WriteResult.Disconnected
@@ -386,7 +389,7 @@ class BlueFalconRadio(
                 return WriteResult.Failed(it::class.simpleName ?: "notify")
             }) {
                 NotificationResult.Sent -> return WriteResult.Sent
-                NotificationResult.Busy -> withTimeoutOrNull(READY_WAIT_MS) {
+                NotificationResult.Busy -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
                     peripheral.notificationReadinessState.first { it != epoch }
                 }
                 NotificationResult.Disconnected -> return WriteResult.Disconnected
