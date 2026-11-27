@@ -10,6 +10,7 @@ kotlin {
             implementation(libs.bundles.decompose)
             implementation(libs.bundles.mvi)
             implementation(libs.kermit)
+            api(libs.kotlinx.io.core)
         }
     }
 }
