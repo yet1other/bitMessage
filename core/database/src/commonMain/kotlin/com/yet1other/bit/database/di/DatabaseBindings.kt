@@ -48,3 +48,18 @@ abstract class DatabaseBindings {
             }
     }
 }
+
+/** The DAOs over one database, for code that runs without the app graph (the simulated mesh in tests). */
+class DatabaseDaos(
+    val chats: com.yet1other.bit.database.chat.ChatDao,
+    val messages: com.yet1other.bit.database.message.MessageDao,
+    val identities: com.yet1other.bit.database.identity.IdentityDao,
+) {
+    companion object {
+        fun create(database: AppDatabase, dispatchers: com.yet1other.bit.common.AppDispatchers) = DatabaseDaos(
+            chats = DefaultChatDao(database, dispatchers),
+            messages = DefaultMessageDao(database, dispatchers),
+            identities = DefaultIdentityDao(database, dispatchers),
+        )
+    }
+}

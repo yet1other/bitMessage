@@ -42,6 +42,6 @@ SELECT c.chat_id, c.peer_id, c.last_activity,
        m.body AS last_body, m.sender IS NULL AS last_mine, m.status AS last_status, m.sort_key AS last_at
 FROM chat c
 LEFT JOIN message m ON m.message_id = (
-    SELECT message_id FROM message WHERE chat_id = c.chat_id ORDER BY sort_key DESC, message_id DESC LIMIT 1
+    SELECT message_id FROM message WHERE chat_id = c.chat_id ORDER BY sort_key DESC, sender_seq DESC, message_id DESC LIMIT 1
 )
 ORDER BY c.last_activity DESC, c.chat_id DESC;

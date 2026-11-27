@@ -3,6 +3,7 @@ package com.yet1other.bit.transport
 import com.yet1other.bit.common.state.StateOwner
 import com.yet1other.bit.transport.link.LinkEvent
 import com.yet1other.bit.transport.link.LinkManagerState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -22,4 +23,9 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
 
     /** Closes every link (2 s drain) and stops the radio. */
     fun stop()
+}
+
+/** Creates the link manager of one runtime run: the identity is known only after the vault opened. */
+fun interface LinkManagerFactory {
+    fun create(self: PeerId, scope: CoroutineScope): LinkManager
 }

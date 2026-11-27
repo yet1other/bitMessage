@@ -10,6 +10,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class LinkFramesTest {
 
@@ -25,7 +26,7 @@ class LinkFramesTest {
         val frame = Random(1).nextBytes(1_000)
         val segments = Segments.split(Channel.Mesh, frame, maxSegment = 182, firstSeq = 62)
 
-        segments.forEach { assert(it.size <= 182) }
+        segments.forEach { assertTrue(it.size <= 182) }
         assertEquals("be", byteArrayOf(segments[0][0]).toHex(), "first, seq 62")
         assertEquals(listOf(62, 63, 0, 1), segments.take(4).map { it[0].toInt() and 0x3F }, "6-bit sequence wraps")
         val r = SegmentReassembler()

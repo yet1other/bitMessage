@@ -1,0 +1,191 @@
+package com.yet1other.bit.messaging.sim
+
+import com.yet1other.bit.testing.Impairment
+import com.yet1other.bit.testing.SimAir
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Two phones running the real stack on the simulated air (architecture §10.1). Each scenario has a fixed
+ * seed. Pass conditions: every message shown exactly once on the receiver, in order of sending, and
+ * Delivered on the sender; no unexpected state-machine events.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TwoNodeSimTest {
+
+    private class Pair(val a: SimNode, val b: SimNode, val air: SimAir)
+
+    private fun TestScope.pair(seed: Long, impairment: Impairment = Impairment()): Pair {
+        val air = SimAir(backgroundScope, seed) { testScheduler.currentTime }.also { it.impairment = impairment }
+        val a = SimNode("A", air, this, seed * 31 + 1).also { it.start() }
+        val b = SimNode("B", air, this, seed * 31 + 2).also { it.start() }
+        return Pair(a, b, air)
+    }
+
+    private suspend fun TestScope.linked(p: Pair) {
+        awaitUntil("a Ready link both ways", maxMs = 60_000) {
+            p.a.runtime.nearby.value.isNotEmpty() && p.b.runtime.nearby.value.isNotEmpty()
+        }
+    }
+
+    private suspend fun TestScope.burst(from: SimNode, to: SimNode, count: Int, tag: String): List<String> {
+        val chat = from.chatWith(to)
+        val texts = (1..count).map { "$tag #$it" }
+        texts.forEach { from.send(chat, it) }
+        runCurrent()
+        return texts
+    }
+
+    private suspend fun TestScope.assertExactlyOnce(sender: SimNode, receiver: SimNode, texts: List<String>) {
+        awaitUntil("all delivered from ${sender.name}") {
+            val status = sender.sentStatus()
+            texts.all { status[it] == "DELIVERED" }
+        }
+        val received = receiver.received().filter { it in texts }
+        assertEquals(texts.size, received.size, "each message exactly once on ${receiver.name}")
+        assertEquals(texts.toSet(), received.toSet())
+        assertEquals(texts, received, "display order follows the sender's order (sender_seq clamp, §6.3)")
+    }
+
+    private fun assertNoUnexpectedEvents(vararg nodes: SimNode) {
+        nodes.forEach { n ->
+            val d = n.runtime.diagnostics()
+            assertEquals(0, d.deliveryUnexpectedEvents, "${n.name} delivery sm_unexpected_event")
+            assertEquals(0, d.openDeliveries, "${n.name} has nothing left in flight")
+        }
+    }
+
+    @Test
+    fun twoPhonesFindEachOtherKeepOneLinkAndExchangeBothWays() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 1)
+        linked(p)
+        advanceTimeBy(5_000) // let the duplicate link drain and close
+        runCurrent()
+        assertEquals(1, p.air.openConnections(), "the duplicate link is closed on both phones")
+
+        val ab = burst(p.a, p.b, 50, "A→B")
+        val ba = burst(p.b, p.a, 50, "B→A")
+
+        assertExactlyOnce(p.a, p.b, ab)
+        assertExactlyOnce(p.b, p.a, ba)
+        assertNoUnexpectedEvents(p.a, p.b)
+        assertEquals(0, p.a.runtime.diagnostics().inbox.duplicateMessagesReceived + p.b.runtime.diagnostics().inbox.duplicateMessagesReceived)
+    }
+
+    @Test
+    fun lossDuplicatesAndReorderStillDeliverEachMessageExactlyOnce() = runTest(timeout = 10.minutes) {
+        // One write is one frame here (segments of 512 B), so the air hits whole mesh packets:
+        // 5 % of packets lost, 5 % arrive twice, 10 % overtaken by later ones.
+        val p = pair(seed = 7, Impairment(loss = 0.05, duplicate = 0.05, reorder = 0.10, maxSegment = 512))
+        linked(p)
+
+        val ab = burst(p.a, p.b, 500, "A→B")
+        val ba = burst(p.b, p.a, 500, "B→A")
+
+        assertExactlyOnceUnordered(p.a, p.b, ab)
+        assertExactlyOnceUnordered(p.b, p.a, ba)
+        assertNoUnexpectedEvents(p.a, p.b)
+        // The air duplicated packets; the mesh seen-set or the message id caught every copy.
+        val dedup = listOf(p.a, p.b).sumOf { it.runtime.diagnostics().mesh.dedupDrops }
+        val appDuplicates = listOf(p.a, p.b).sumOf { it.runtime.diagnostics().inbox.duplicateMessagesReceived }
+        println("loss/dup/reorder: lost=${p.air.lostWrites} duplicated=${p.air.duplicatedWrites} dedupDrops=$dedup appDuplicates=$appDuplicates")
+        assertTrue(dedup > 0, "duplicates were injected and dropped by the seen-set")
+    }
+
+    /** With reorder, a later message may sort before an earlier one only when it overtook it on the air. */
+    private suspend fun TestScope.assertExactlyOnceUnordered(sender: SimNode, receiver: SimNode, texts: List<String>) {
+        awaitUntil("all delivered from ${sender.name}") {
+            val status = sender.sentStatus()
+            texts.all { status[it] == "DELIVERED" }
+        }
+        val received = receiver.received().filter { it in texts }
+        assertEquals(texts.size, received.size, "each message exactly once on ${receiver.name}")
+        assertEquals(texts.toSet(), received.toSet())
+    }
+
+    @Test
+    fun aLinkDropInTheMiddleOfASendRecoversAndDeliversOnce() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 3)
+        linked(p)
+
+        val ab = burst(p.a, p.b, 100, "A→B")
+        advanceTimeBy(300) // part of the burst is on the air
+        runCurrent()
+        p.air.dropLinks("A", "B")
+        runCurrent()
+        assertEquals(0, p.air.openConnections())
+
+        assertExactlyOnce(p.a, p.b, ab)
+        assertNoUnexpectedEvents(p.a, p.b)
+    }
+
+    @Test
+    fun theReceiverKilledDuringASendGetsEachMessageOnceAfterItsRestart() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 4)
+        linked(p)
+
+        val ab = burst(p.a, p.b, 100, "A→B")
+        advanceTimeBy(400)
+        runCurrent()
+        val before = p.b.received().size
+        p.b.kill()
+        advanceTimeBy(10_000) // the app is gone for 10 s
+        runCurrent()
+        p.b.start()
+
+        assertExactlyOnce(p.a, p.b, ab)
+        assertNoUnexpectedEvents(p.a, p.b)
+        println("receiver kill: $before of 100 stored before the kill")
+    }
+
+    @Test
+    fun theSenderKilledAfterCommittingResumesFromTheOutbox() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 5)
+        linked(p)
+        p.air.setInRange("A", "B", false)
+        val ab = burst(p.a, p.b, 20, "A→B") // committed, Queued: no path
+        p.a.kill()
+        p.air.setInRange("A", "B", true)
+        p.a.start()
+
+        assertExactlyOnce(p.a, p.b, ab)
+    }
+
+    @Test
+    fun bluetoothOffAndOnDuringASendRecoversTheLink() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 6)
+        linked(p)
+
+        val ab = burst(p.a, p.b, 100, "A→B")
+        advanceTimeBy(300)
+        runCurrent()
+        p.b.radio.setAdapter(false)
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertEquals(emptySet(), p.a.runtime.nearby.value)
+        p.b.radio.setAdapter(true)
+
+        assertExactlyOnce(p.a, p.b, ab)
+        awaitUntil("link back", maxMs = 60_000) { p.a.runtime.nearby.value.isNotEmpty() }
+    }
+
+    @Test
+    fun aLongTextIsFragmentedAndArrivesWhole() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 8, Impairment(maxSegment = 182))
+        linked(p)
+        val long = "x".repeat(4_000)
+
+        val chat = p.a.chatWith(p.b)
+        p.a.send(chat, long)
+
+        awaitUntil("long text delivered") { p.a.sentStatus()[long] == "DELIVERED" }
+        assertEquals(listOf(long), p.b.received())
+    }
+}

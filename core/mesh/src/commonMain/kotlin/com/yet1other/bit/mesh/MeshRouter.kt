@@ -38,8 +38,8 @@ data class ReceivedPacket(
 )
 
 sealed interface MeshSendResult {
-    /** Queued on at least one Ready link toward the peer. */
-    data object Sent : MeshSendResult
+    /** Queued on a Ready link toward the peer; [packetId] of the first packet (the only one unless fragmented). */
+    data class Sent(val packetId: PacketId) : MeshSendResult
     data object NoRoute : MeshSendResult
     data object Backpressure : MeshSendResult
 }

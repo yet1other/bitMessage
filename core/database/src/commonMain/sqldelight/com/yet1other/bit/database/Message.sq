@@ -37,7 +37,11 @@ SELECT MAX(sort_key) AS max_key FROM message WHERE chat_id = ? AND sender = ? AN
 
 messagesOfChat:
 SELECT message_id, sender IS NULL AS mine, body, status, sort_key, sent_at, delivered_at
-FROM message WHERE chat_id = ? ORDER BY sort_key, message_id;
+FROM message WHERE chat_id = ? ORDER BY sort_key, sender_seq, message_id;
+
+-- Every message in display order (diagnostics and the simulated-mesh tests).
+allMessages:
+SELECT message_id, chat_id, sender IS NULL AS mine, body, status, sort_key FROM message ORDER BY sort_key, sender_seq, message_id;
 
 outgoingForSend:
 SELECT m.message_id, m.body, m.sender_seq, m.sent_at, c.peer_id

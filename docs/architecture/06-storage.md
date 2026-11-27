@@ -43,7 +43,8 @@ Runtime-only state (never in the database): links, sessions, dedup set, reachabi
 
 `sort_key` is set once at insert: own messages = local time; incoming = `min(sent_at, received_at)`, then
 clamped to be ≥ the sort_key of the previous message from the same sender in that chat (`sender_seq`
-order). Ties: `message_id`. A late message is inserted in place; nothing waits for a gap.
+order). Ties: `sender_seq`, then `message_id` (found in M1: a burst sent within one millisecond keeps its
+order; message ids are random). A late message is inserted in place; nothing waits for a gap.
 
 ## 6.4 Retention
 

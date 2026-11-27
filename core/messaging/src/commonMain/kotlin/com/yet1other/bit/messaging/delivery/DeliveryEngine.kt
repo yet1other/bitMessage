@@ -1,0 +1,92 @@
+package com.yet1other.bit.messaging.delivery
+
+import com.yet1other.bit.common.Log
+import com.yet1other.bit.common.state.ActorStateOwner
+import com.yet1other.bit.common.state.MonotonicClock
+import com.yet1other.bit.common.state.StateOwner
+import com.yet1other.bit.common.state.Timers
+import com.yet1other.bit.common.state.WallClock
+import com.yet1other.bit.database.message.MessageDao
+import com.yet1other.bit.database.message.MessageStatus
+import com.yet1other.bit.messaging.inner.InnerPayload
+import com.yet1other.bit.messaging.session.SessionLayer
+import com.yet1other.bit.messaging.session.SessionSendResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The single owner of delivery state (architecture §2.5): [DeliveryReducer] in an [ActorStateOwner].
+ * Transmits run one at a time on a worker (load the row, encode, hand to the session layer); persists run
+ * one at a time on another, so the status writes of one message keep their order (Sent before Delivered).
+ */
+class DeliveryEngine(
+    private val scope: CoroutineScope,
+    private val session: SessionLayer,
+    private val messages: MessageDao,
+    private val clock: MonotonicClock,
+    private val wall: WallClock,
+) : StateOwner<DeliveryState, DeliveryEvent> {
+
+    private val transmits = Channel<DeliveryEffect.Transmit>(Channel.UNLIMITED)
+    private val persists = Channel<DeliveryEffect.Persist>(Channel.UNLIMITED)
+    private val timers = Timers<DeliveryTimer>(scope, clock) { offer(DeliveryEvent.Timer(it)) }
+
+    private val owner = ActorStateOwner(
+        scope = scope,
+        initial = DeliveryState(sessionAvailable = session.available),
+        reducer = DeliveryReducer(),
+        onDrop = { Log.w(TAG, "inbox full, dropped ${it::class.simpleName}") },
+        interpret = ::interpret,
+    )
+
+    override val state: StateFlow<DeliveryState> = owner.state
+
+    override fun offer(event: DeliveryEvent): Boolean = owner.offer(event)
+
+    init {
+        scope.launch { for (t in transmits) transmit(t) }
+        scope.launch { for (p in persists) persist(p) }
+    }
+
+    private fun interpret(effect: DeliveryEffect) {
+        when (effect) {
+            is DeliveryEffect.Transmit -> transmits.trySend(effect)
+            is DeliveryEffect.Persist -> persists.trySend(effect)
+            is DeliveryEffect.StartTimer -> timers.start(effect.timer, clock.nowMs() + effect.delayMs)
+            is DeliveryEffect.CancelTimer -> timers.cancel(effect.timer)
+        }
+    }
+
+    private suspend fun transmit(effect: DeliveryEffect.Transmit) {
+        val row = messages.outgoingForSend(effect.id.toBytes())
+        if (row == null) {
+            offer(DeliveryEvent.Transmitted(effect.id, SessionSendResult.NoRoute))
+            return
+        }
+        val inner = InnerPayload.encode(
+            InnerPayload.PrivateMessage(
+                messageId = effect.id,
+                senderSeq = row.sender_seq,
+                sentAtMs = row.sent_at,
+                text = row.body,
+            ),
+        )
+        offer(DeliveryEvent.Transmitted(effect.id, session.send(effect.to, inner)))
+    }
+
+    private suspend fun persist(effect: DeliveryEffect.Persist) {
+        val id = effect.id.toBytes()
+        when (effect.status) {
+            DeliveryStatus.Queued -> messages.markPending(id, MessageStatus.QUEUED)
+            DeliveryStatus.Sending -> messages.markPending(id, MessageStatus.SENDING)
+            DeliveryStatus.Sent -> messages.markInFlight(id, effect.packetId ?: 0)
+            DeliveryStatus.Delivered -> messages.markDelivered(id, wall.nowEpochMs())
+        }
+    }
+
+    private companion object {
+        const val TAG = "Delivery"
+    }
+}

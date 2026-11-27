@@ -76,7 +76,7 @@ class DefaultMeshRouter(
                 SendResult.LinkGone -> return MeshSendResult.NoRoute
             }
         }
-        return MeshSendResult.Sent
+        return MeshSendResult.Sent(packets.first().packetId)
     }
 
     private fun packet(to: PeerId, type: PacketType, payload: ByteArray) = MeshPacket(

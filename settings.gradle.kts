@@ -58,6 +58,8 @@ include(":core:resources")
 include(":core:transport")
 include(":core:mesh")
 include(":core:vault")
+include(":core:messaging")
+include(":core:testing")
 
 // Features
 include(":feature:root")

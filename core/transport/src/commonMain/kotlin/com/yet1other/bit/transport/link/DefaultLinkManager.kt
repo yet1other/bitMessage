@@ -40,11 +40,6 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
-/** Creates the link manager of one runtime run: the identity is known only after the vault opened. */
-fun interface LinkManagerFactory {
-    fun create(self: PeerId, scope: CoroutineScope): LinkManager
-}
-
 /** Queue bounds and liveness windows (architecture §8.1, §8.5). */
 data class LinkLimits(
     val controlQueue: Int = 16,
