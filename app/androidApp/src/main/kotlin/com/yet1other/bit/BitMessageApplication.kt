@@ -1,0 +1,10 @@
+package com.yet1other.bit
+
+import android.app.Application
+import com.yet1other.bit.di.AppGraph
+import com.yet1other.bit.di.createAndroidAppGraph
+
+/** Owns the app graph for the process; activities take the root factory from it. */
+class BitMessageApplication : Application() {
+    val graph: AppGraph by lazy { createAndroidAppGraph(this) }
+}

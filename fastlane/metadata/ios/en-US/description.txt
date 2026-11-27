@@ -1,0 +1,1 @@
+BitMessage keeps notes on Android and iOS.
