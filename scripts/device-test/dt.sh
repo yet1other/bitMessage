@@ -7,8 +7,9 @@
 # Commands:
 #   install                 build and install the debug app on both phones (Android permissions pre-granted)
 #   launch  <a|i>           start the app (no-op if it runs)
-#   kill    <a|i>           kill the app process
-#   burst   <a|i> <n> <tag> send n numbered texts from that phone to the nearby peer (debug deep link)
+#   pid     i               print the app's process id on the iPhone (listing processes takes seconds)
+#   kill    <a|i>           kill the app process (iPhone: PID=<pid> skips the listing)
+#   burst   <a|i> <n> <tag> [ms]  send n numbered texts to the nearby peer, ms apart (debug deep link)
 #   stats   <a|i>           write the counters (Android: logcat line, iOS: Application Support/diagnostics.txt)
 #   pull    <dir>           copy both databases (+ WAL) and the iOS counters into <dir>
 #   bt      <on|off>        Bluetooth on the Android phone
@@ -21,7 +22,8 @@ PKG="$(grep '^app.basePackage=' "$ROOT/gradle.properties" | cut -d= -f2)"
 : "${IOS_UDID:?set IOS_UDID}"
 DERIVED="$ROOT/build/device-test/derived"
 
-ios() { xcrun devicectl device "$@" --device "$IOS_UDID" --quiet; }
+# devicectl takes everything after the bundle id as app arguments, so --device goes right after the subcommand.
+ios() { xcrun devicectl device "$1" "$2" --device "$IOS_UDID" --quiet "${@:3}"; }
 
 case "${1:-}" in
   install)
@@ -40,16 +42,18 @@ case "${1:-}" in
       i) ios process launch "$PKG" ;;
     esac
     ;;
+  pid)
+    xcrun devicectl device info processes --device "$IOS_UDID" --json-output - 2>/dev/null \
+      | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(p['processIdentifier'] for p in d['result']['runningProcesses'] if '/BitMessage.app/' in p.get('executable','')))"
+    ;;
   kill)
     case "$2" in
       a) "$ADB" shell am force-stop "$PKG" ;;
-      i) PID="$(xcrun devicectl device info processes --device "$IOS_UDID" --json-output - 2>/dev/null \
-             | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(p['processIdentifier'] for p in d['result']['runningProcesses'] if '/BitMessage.app/' in p.get('executable','')))")"
-         ios process terminate --pid "$PID" --kill ;;
+      i) ios process terminate --pid "${PID:-$("$0" pid)}" --kill ;;
     esac
     ;;
   burst)
-    URL="bitmessage://debug/burst?count=$3&tag=$4"
+    URL="bitmessage://debug/burst?count=$3&tag=$4&intervalMs=${5:-0}"
     case "$2" in
       a) "$ADB" shell am start -a android.intent.action.VIEW -d "'$URL'" "$PKG" >/dev/null ;;
       i) ios process launch --payload-url "$URL" "$PKG" ;;
@@ -65,7 +69,8 @@ case "${1:-}" in
   pull)
     OUT="$2"; mkdir -p "$OUT/a" "$OUT/i"
     for f in app.db app.db-wal app.db-shm; do
-      "$ADB" exec-out run-as "$PKG" cat "databases/$f" > "$OUT/a/$f" 2>/dev/null || rm -f "$OUT/a/$f"
+      # Copy only files that exist: a failed cat would leave its error text as a fake WAL.
+      "$ADB" shell run-as "$PKG" test -f "databases/$f" && "$ADB" exec-out run-as "$PKG" cat "databases/$f" > "$OUT/a/$f"
     done
     for f in app.db app.db-wal app.db-shm; do
       ios copy from --domain-type appDataContainer --domain-identifier "$PKG" \
