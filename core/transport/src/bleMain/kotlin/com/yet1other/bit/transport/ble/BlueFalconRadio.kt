@@ -1,0 +1,426 @@
+package com.yet1other.bit.transport.ble
+
+import com.yet1other.bit.common.Log
+import com.yet1other.bit.transport.radio.BleRadio
+import com.yet1other.bit.transport.radio.RadioDeviceRef
+import com.yet1other.bit.transport.radio.RadioEvent
+import com.yet1other.bit.transport.radio.WriteResult
+import dev.bluefalcon.core.BlueFalconEngine
+import dev.bluefalcon.core.BluetoothCharacteristic
+import dev.bluefalcon.core.BluetoothManagerState
+import dev.bluefalcon.core.BluetoothPeripheral
+import dev.bluefalcon.core.BluetoothPeripheralState
+import dev.bluefalcon.core.CharacteristicWriteKey
+import dev.bluefalcon.core.CharacteristicWriteResult
+import dev.bluefalcon.core.CharacteristicWriteType
+import dev.bluefalcon.core.NotificationSubscriptionResult
+import dev.bluefalcon.core.ScanConfig
+import dev.bluefalcon.core.ServiceDiscoveryPhase
+import dev.bluefalcon.core.ServiceFilter
+import dev.bluefalcon.peripheral.AdvertiseConfig
+import dev.bluefalcon.peripheral.AdvertiseMode
+import dev.bluefalcon.peripheral.BlueFalconPeripheral
+import dev.bluefalcon.peripheral.CharacteristicProperty
+import dev.bluefalcon.peripheral.GattCharacteristicConfig
+import dev.bluefalcon.peripheral.GattCharacteristicId
+import dev.bluefalcon.peripheral.GattCharacteristicWriteBatchRequest
+import dev.bluefalcon.peripheral.GattCharacteristicWriteRequest
+import dev.bluefalcon.peripheral.GattDescriptorWriteRequest
+import dev.bluefalcon.peripheral.GattResponseStatus
+import dev.bluefalcon.peripheral.GattServerRequest
+import dev.bluefalcon.peripheral.GattServiceConfig
+import dev.bluefalcon.peripheral.NotificationResult
+import dev.bluefalcon.peripheral.PeripheralConfig
+import dev.bluefalcon.peripheral.PeripheralManagerState
+import dev.bluefalcon.peripheral.PeripheralSession
+import dev.bluefalcon.peripheral.SessionState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
+import kotlin.time.TimeSource
+
+/**
+ * [BleRadio] over Blue Falcon (ADR-003): the engine for the central role, `BlueFalconPeripheral` for the
+ * GATT server. One service, `rx` (write without response, centrals → us) and `tx` (notify, us → centrals),
+ * architecture §5.2. Platform callbacks become [RadioEvent]s and nothing else; policy lives in the link manager.
+ *
+ * Logs carry reasons and sizes only, never a device identifier (architecture §9.2).
+ */
+class BlueFalconRadio(
+    private val engine: BlueFalconEngine,
+    private val peripheral: BlueFalconPeripheral,
+    private val scope: CoroutineScope,
+) : BleRadio {
+
+    private val eventChannel = Channel<RadioEvent>(EVENT_BUFFER)
+    override val events: Flow<RadioEvent> = eventChannel.consumeAsFlow()
+
+    private val centrals = HashMap<String, CentralConnection>() // guarded by stateLock
+    private val sessions = HashMap<String, ServerSession>() // guarded by stateLock
+    private val stateLock = Mutex()
+    private val peripheralLock = Mutex()
+    private val lastSighting = HashMap<String, TimeSource.Monotonic.ValueTimeMark>() // scan collector only
+
+    @Volatile private var scanJob: Job? = null
+    @Volatile private var wantAdvertising = false
+
+    private class CentralConnection(val peripheral: BluetoothPeripheral) {
+        var rx: BluetoothCharacteristic? = null
+        var setup: Job? = null
+    }
+
+    private class ServerSession(val session: PeripheralSession) {
+        var reportedReady = false
+        var watch: Job? = null
+    }
+
+    init {
+        scope.launch {
+            var last: Boolean? = null
+            engine.managerState.collect { state ->
+                val on = state == BluetoothManagerState.Ready
+                if (on != last) emit(RadioEvent.AdapterChanged(on))
+                last = on
+            }
+        }
+        scope.launch { engine.peripherals.collect { set -> set.forEach { sighted(it.uuid) } } }
+        scope.launch { engine.rssiUpdates.collect { (uuid, _) -> sighted(uuid) } }
+        scope.launch {
+            engine.connectionStateUpdates.collect { update ->
+                if (update.state == BluetoothPeripheralState.Disconnected) centralGone(update.peripheral.uuid)
+            }
+        }
+        scope.launch {
+            engine.characteristicNotifications.collect { n ->
+                if (n.characteristic.uuid == GattProfile.TX) {
+                    val known = stateLock.withLock { centrals.containsKey(n.peripheral.uuid) }
+                    if (known) emit(RadioEvent.SegmentReceived(RadioDeviceRef.Remote(n.peripheral.uuid), n.value))
+                }
+            }
+        }
+        scope.launch { peripheral.sessions.collect { onSessions(it) } }
+        scope.launch { peripheral.requests.collect { onRequest(it) } }
+        scope.launch {
+            peripheral.state.collect { state ->
+                if (state is PeripheralManagerState.Failed) {
+                    Log.w(TAG, "GATT server failed: ${state.cause::class.simpleName}")
+                }
+            }
+        }
+    }
+
+    // --- scanning and advertising -----------------------------------------------------------------
+
+    override fun startScan() {
+        if (scanJob?.isActive == true) return
+        scanJob = scope.launch {
+            runCatching {
+                engine.scan(listOf(ServiceFilter(GattProfile.SERVICE)), ScanConfig(allowDuplicates = true))
+            }.onFailure { Log.w(TAG, "scan failed: ${it::class.simpleName}") }
+        }
+    }
+
+    override fun stopScan() {
+        scanJob = null
+        scope.launch { runCatching { engine.stopScanning() } }
+    }
+
+    override fun startAdvertising() {
+        wantAdvertising = true
+        scope.launch {
+            peripheralLock.withLock {
+                if (!wantAdvertising) return@withLock
+                val state = peripheral.state.value
+                if (state == PeripheralManagerState.Running || state == PeripheralManagerState.Starting) return@withLock
+                if (state != PeripheralManagerState.Stopped) runCatching { peripheral.stop() }
+                runCatching { peripheral.start(PeripheralConfig(advertiseConfig = advertiseConfig())) }
+                    .onFailure { Log.w(TAG, "advertising failed: ${it::class.simpleName}") }
+            }
+        }
+    }
+
+    override fun stopAdvertising() {
+        wantAdvertising = false
+        scope.launch { peripheralLock.withLock { runCatching { peripheral.stop() } } }
+    }
+
+    private fun advertiseConfig() = AdvertiseConfig(
+        serviceUuids = listOf(GattProfile.SERVICE.toString()),
+        services = listOf(
+            GattServiceConfig(
+                uuid = GattProfile.SERVICE.toString(),
+                characteristics = listOf(
+                    GattCharacteristicConfig(
+                        uuid = GattProfile.RX.toString(),
+                        properties = setOf(CharacteristicProperty.WRITE_NO_RESPONSE, CharacteristicProperty.WRITE),
+                    ),
+                    GattCharacteristicConfig(
+                        uuid = GattProfile.TX.toString(),
+                        properties = setOf(CharacteristicProperty.NOTIFY),
+                    ),
+                ),
+            ),
+        ),
+        advertiseMode = AdvertiseMode.LowLatency,
+    )
+
+    private suspend fun sighted(uuid: String) {
+        val now = TimeSource.Monotonic.markNow()
+        val last = lastSighting[uuid]
+        if (last != null && last.elapsedNow().inWholeMilliseconds < SIGHTING_THROTTLE_MS) return
+        lastSighting[uuid] = now
+        emit(RadioEvent.Discovered(RadioDeviceRef.Remote(uuid)))
+    }
+
+    // --- central role ------------------------------------------------------------------------------
+
+    override fun connect(ref: RadioDeviceRef.Remote) {
+        scope.launch {
+            val target = engine.peripherals.value.firstOrNull { it.uuid == ref.id } ?: engine.retrievePeripheral(ref.id)
+            if (target == null) {
+                emit(RadioEvent.GattFailed(ref, "unknown device"))
+                return@launch
+            }
+            val connection = CentralConnection(target)
+            stateLock.withLock { centrals[ref.id] = connection }
+            connection.setup = scope.launch {
+                try {
+                    val maxSegment = setUpCentral(connection)
+                    emit(RadioEvent.CentralReady(ref, maxSegment))
+                } catch (e: Throwable) {
+                    // A timeout is a failure; any other cancellation (the link went away) is not reported again.
+                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                    Log.w(TAG, "central setup failed: ${e::class.simpleName}")
+                    stateLock.withLock { centrals.remove(ref.id) }
+                    runCatching { engine.disconnect(target) }
+                    emit(RadioEvent.GattFailed(ref, e::class.simpleName ?: "setup"))
+                }
+            }
+        }
+    }
+
+    /** All GATT work before the first frame (architecture §8.1): connect, services, MTU, CCCD. */
+    private suspend fun setUpCentral(connection: CentralConnection): Int {
+        val p = connection.peripheral
+        withTimeout(CONNECT_TIMEOUT_MS) {
+            awaitAfter(engine.connectionStateUpdates, trigger = { scope.launch { engine.connect(p, autoConnect = false) } }) {
+                it.peripheral.uuid == p.uuid && it.state == BluetoothPeripheralState.Connected
+            }
+        }
+        emit(RadioEvent.CentralConnected(RadioDeviceRef.Remote(p.uuid)))
+        return withTimeout(SETUP_TIMEOUT_MS) {
+            if (p.services.none { it.uuid == GattProfile.SERVICE }) {
+                awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }) {
+                    it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered
+                }
+            }
+            val service = p.services.first { it.uuid == GattProfile.SERVICE }
+            if (service.characteristics.none { it.uuid == GattProfile.TX } || service.characteristics.none { it.uuid == GattProfile.RX }) {
+                awaitAfter(engine.serviceDiscoveryUpdates, trigger = {
+                    engine.discoverCharacteristics(p, service, listOf(GattProfile.RX, GattProfile.TX))
+                }) {
+                    it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.CharacteristicsDiscovered &&
+                        it.service?.uuid == GattProfile.SERVICE
+                }
+            }
+            val current = p.services.first { it.uuid == GattProfile.SERVICE }
+            val rx = current.characteristics.first { it.uuid == GattProfile.RX }
+            val tx = current.characteristics.first { it.uuid == GattProfile.TX }
+
+            // Android starts at 23 and needs a request; Apple negotiates on its own (the call is a query there).
+            val key = CharacteristicWriteKey(p.uuid, CharacteristicWriteType.WithoutResponse)
+            runCatching { engine.changeMTU(p, REQUESTED_MTU) }
+            withTimeoutOrNull(MTU_WAIT_MS) {
+                engine.characteristicWriteCapabilities.first { (it[key]?.maximumLength ?: 0) > DEFAULT_ATT_PAYLOAD }
+            }
+
+            when (val sub = engine.setNotificationSubscription(p, tx, enabled = true)) {
+                is NotificationSubscriptionResult.Updated -> check(sub.enabled) { "notifications not enabled" }
+                else -> error("subscription: ${sub::class.simpleName}")
+            }
+            stateLock.withLock { connection.rx = rx }
+            (engine.maximumWriteValueLength(p, CharacteristicWriteType.WithoutResponse) ?: DEFAULT_ATT_PAYLOAD)
+                .coerceIn(DEFAULT_ATT_PAYLOAD, MAX_SEGMENT)
+        }
+    }
+
+    private suspend fun centralGone(uuid: String) {
+        val connection = stateLock.withLock { centrals.remove(uuid) } ?: return
+        connection.setup?.cancel()
+        emit(RadioEvent.Disconnected(RadioDeviceRef.Remote(uuid)))
+    }
+
+    // --- peripheral role ---------------------------------------------------------------------------
+
+    private suspend fun onSessions(current: Set<PeripheralSession>) {
+        val ids = current.map { it.id.value }.toSet()
+        val added = current.filter { s -> stateLock.withLock { s.id.value !in sessions } }
+        val removed = stateLock.withLock { sessions.keys.filter { it !in ids } }
+        for (session in added) {
+            val entry = ServerSession(session)
+            stateLock.withLock { sessions[session.id.value] = entry }
+            entry.watch = scope.launch {
+                launch { session.subscriptions.collect { if (TX_ID in it) reportReady(entry) } }
+                session.state.first { it == SessionState.Closed }
+                serverSessionGone(session.id.value)
+            }
+        }
+        removed.forEach { serverSessionGone(it) }
+    }
+
+    private suspend fun reportReady(entry: ServerSession) {
+        val report = stateLock.withLock {
+            if (entry.reportedReady) false else true.also { entry.reportedReady = true }
+        }
+        if (!report) return
+        val max = (entry.session.maximumUpdateValueLength.value ?: DEFAULT_ATT_PAYLOAD).coerceIn(DEFAULT_ATT_PAYLOAD, MAX_SEGMENT)
+        emit(RadioEvent.PeripheralReady(RadioDeviceRef.Session(entry.session.id.value), max))
+    }
+
+    private suspend fun serverSessionGone(id: String) {
+        val entry = stateLock.withLock { sessions.remove(id) } ?: return
+        entry.watch?.cancel()
+        emit(RadioEvent.Disconnected(RadioDeviceRef.Session(id)))
+    }
+
+    private suspend fun onRequest(request: GattServerRequest) {
+        when (request) {
+            is GattCharacteristicWriteRequest -> {
+                if (request.characteristicId.uuid == GattProfile.RX && !request.preparedWrite) {
+                    deliver(request.session, request.value)
+                    request.response?.respond(GattResponseStatus.Success)
+                } else {
+                    request.response?.respond(GattResponseStatus.WriteNotPermitted)
+                }
+            }
+            is GattCharacteristicWriteBatchRequest -> {
+                val writes = request.writes
+                if (writes.all { it.characteristicId.uuid == GattProfile.RX && it.offset == 0 }) {
+                    writes.forEach { deliver(request.session, it.value) }
+                    request.response.respond(GattResponseStatus.Success)
+                } else {
+                    request.response.respond(GattResponseStatus.WriteNotPermitted)
+                }
+            }
+            // The CCCD of `tx`: Android commits the subscription only after a Success answer.
+            is GattDescriptorWriteRequest -> request.response?.respond(GattResponseStatus.Success)
+            else -> request.response?.respond(GattResponseStatus.RequestNotSupported)
+        }
+    }
+
+    /** A write may arrive before the subscription update is observed: report Ready first, keep the order. */
+    private suspend fun deliver(session: PeripheralSession, bytes: ByteArray) {
+        val entry = stateLock.withLock { sessions[session.id.value] }
+            ?: ServerSession(session).also { stateLock.withLock { sessions[session.id.value] = it } }
+        if (TX_ID in session.subscriptions.value) reportReady(entry)
+        emit(RadioEvent.SegmentReceived(RadioDeviceRef.Session(session.id.value), bytes))
+    }
+
+    // --- both roles --------------------------------------------------------------------------------
+
+    override fun disconnect(ref: RadioDeviceRef) {
+        scope.launch {
+            when (ref) {
+                is RadioDeviceRef.Remote -> {
+                    val target = stateLock.withLock { centrals[ref.id]?.peripheral }
+                        ?: engine.peripherals.value.firstOrNull { it.uuid == ref.id }
+                    target?.let { runCatching { engine.disconnect(it) } }
+                    // Some stacks never call back for a connect that did not complete.
+                    centralGone(ref.id)
+                }
+                is RadioDeviceRef.Session -> {
+                    val session = stateLock.withLock { sessions[ref.id]?.session }
+                    session?.let { runCatching { it.disconnect() } }
+                    serverSessionGone(ref.id)
+                }
+            }
+        }
+    }
+
+    override suspend fun write(ref: RadioDeviceRef, segment: ByteArray): WriteResult = when (ref) {
+        is RadioDeviceRef.Remote -> writeCentral(ref, segment)
+        is RadioDeviceRef.Session -> notifySession(ref, segment)
+    }
+
+    private suspend fun writeCentral(ref: RadioDeviceRef.Remote, segment: ByteArray): WriteResult {
+        val connection = stateLock.withLock { centrals[ref.id] } ?: return WriteResult.Disconnected
+        val rx = connection.rx ?: return WriteResult.Disconnected
+        val key = CharacteristicWriteKey(ref.id, CharacteristicWriteType.WithoutResponse)
+        repeat(MAX_WRITE_ATTEMPTS) {
+            val result = runCatching {
+                engine.writeCharacteristic(connection.peripheral, rx, segment, CharacteristicWriteType.WithoutResponse)
+            }.getOrElse { return WriteResult.Failed(it::class.simpleName ?: "write") }
+            when (result) {
+                CharacteristicWriteResult.Sent -> return WriteResult.Sent
+                CharacteristicWriteResult.Backpressured -> withTimeoutOrNull(READY_WAIT_MS) {
+                    engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
+                }
+                CharacteristicWriteResult.Disconnected -> return WriteResult.Disconnected
+                is CharacteristicWriteResult.PayloadTooLarge -> return WriteResult.Failed("payload too large")
+                CharacteristicWriteResult.Unsupported -> return WriteResult.Failed("unsupported")
+                is CharacteristicWriteResult.Failed -> return WriteResult.Failed("write failed")
+            }
+        }
+        return WriteResult.Failed("backpressured")
+    }
+
+    private suspend fun notifySession(ref: RadioDeviceRef.Session, segment: ByteArray): WriteResult {
+        val session = stateLock.withLock { sessions[ref.id]?.session } ?: return WriteResult.Disconnected
+        repeat(MAX_WRITE_ATTEMPTS) {
+            val epoch = peripheral.notificationReadinessState.value
+            when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
+                return WriteResult.Failed(it::class.simpleName ?: "notify")
+            }) {
+                NotificationResult.Sent -> return WriteResult.Sent
+                NotificationResult.Busy -> withTimeoutOrNull(READY_WAIT_MS) {
+                    peripheral.notificationReadinessState.first { it != epoch }
+                }
+                NotificationResult.Disconnected -> return WriteResult.Disconnected
+                NotificationResult.Unsupported -> return WriteResult.Failed("unsupported")
+                is NotificationResult.Failed -> return WriteResult.Failed("notify failed: ${result.cause::class.simpleName}")
+            }
+        }
+        return WriteResult.Failed("busy")
+    }
+
+    private suspend fun emit(event: RadioEvent) {
+        eventChannel.send(event)
+    }
+
+    /** Subscribes to [flow] before [trigger] runs, so a fast callback cannot be missed. */
+    private suspend fun <T> awaitAfter(flow: Flow<T>, trigger: suspend () -> Unit, predicate: (T) -> Boolean): T =
+        coroutineScope {
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) { flow.first(predicate) }
+            trigger()
+            waiter.await()
+        }
+
+    private companion object {
+        const val TAG = "BleRadio"
+        const val EVENT_BUFFER = 1_024
+        const val SIGHTING_THROTTLE_MS = 2_000L
+        const val CONNECT_TIMEOUT_MS = 10_000L
+        const val SETUP_TIMEOUT_MS = 15_000L
+        const val MTU_WAIT_MS = 2_000L
+        const val READY_WAIT_MS = 5_000L
+        const val MAX_WRITE_ATTEMPTS = 20
+        const val REQUESTED_MTU = 517
+        const val DEFAULT_ATT_PAYLOAD = 20
+        const val MAX_SEGMENT = 512
+        val TX_ID = GattCharacteristicId(GattProfile.TX)
+    }
+}

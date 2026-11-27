@@ -1,5 +1,3 @@
-// BLE links (ADR-003): link frames, the link reducer and owner in commonMain; the Blue Falcon adapter in
-// `bleMain`, a source set shared by androidMain and iosMain only, so commonMain and its tests never see Blue Falcon.
 plugins {
     alias(libs.plugins.local.kotlin.multiplatform)
     alias(libs.plugins.metro)
