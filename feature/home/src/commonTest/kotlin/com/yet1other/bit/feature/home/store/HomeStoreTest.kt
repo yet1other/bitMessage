@@ -2,29 +2,40 @@ package com.yet1other.bit.feature.home.store
 
 import com.arkivanov.mvikotlin.core.utils.isAssertOnMainThreadEnabled
 import com.arkivanov.mvikotlin.main.store.DefaultStoreFactory
-import com.yet1other.bit.domain.note.Note
-import com.yet1other.bit.domain.note.NoteId
-import com.yet1other.bit.domain.note.NoteRepository
-import com.yet1other.bit.domain.note.NoteText
+import com.yet1other.bit.domain.chat.ChatHeader
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.ChatMessage
+import com.yet1other.bit.domain.chat.ChatRepository
+import com.yet1other.bit.domain.chat.ChatSummary
+import com.yet1other.bit.domain.chat.DeliveryStatus
+import com.yet1other.bit.domain.chat.LastMessage
+import com.yet1other.bit.domain.chat.SendResult
 import com.yet1other.bit.feature.home.mapper.toModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.TimeZone
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeStoreTest {
 
-    private val repository = FakeNoteRepository()
+    private val chats = MutableStateFlow(emptyList<ChatSummary>())
+    private val repository = object : ChatRepository {
+        override fun chats(): Flow<List<ChatSummary>> = chats
+        override fun chat(id: ChatId): Flow<ChatHeader?> = emptyFlow()
+        override fun messages(id: ChatId): Flow<List<ChatMessage>> = emptyFlow()
+        override suspend fun sendText(chat: ChatId, text: String) = SendResult.Committed
+    }
     private lateinit var store: HomeStore
 
     @BeforeTest
@@ -42,43 +53,26 @@ class HomeStoreTest {
     }
 
     @Test
-    fun addingANoteClearsTheInputAndShowsTheNote() {
-        store.accept(HomeStore.Intent.ChangeText("Buy milk"))
-        assertTrue(store.state.toModel().canAdd)
+    fun rowsFollowTheRepositoryWithTheOwnStatusAndTime() {
+        val at = Instant.parse("2026-11-27T14:04:00Z")
+        chats.value = listOf(
+            ChatSummary(ChatId(1), "3F2A", nearby = true, LastMessage("hi", mine = true, DeliveryStatus.Sent, at), at),
+            ChatSummary(ChatId(2), "91C0", nearby = false, lastMessage = null, lastActivity = at),
+        )
 
-        store.accept(HomeStore.Intent.Add)
+        val rows = store.state.toModel(TimeZone.UTC).rows
 
-        assertEquals("", store.state.text)
-        assertEquals(listOf("Buy milk"), store.state.notes.map { it.text })
+        assertEquals(listOf("3F2A", "91C0"), rows.map { it.peerCode })
+        assertEquals(DeliveryStatus.Sent, rows[0].status)
+        assertEquals("14:04", rows[0].time)
+        assertEquals(null, rows[1].preview)
     }
 
     @Test
-    fun blankTextCannotBeAdded() {
-        store.accept(HomeStore.Intent.ChangeText("   "))
+    fun aMessageFromThePeerHasNoStatus() {
+        val at = Instant.fromEpochMilliseconds(0)
+        chats.value = listOf(ChatSummary(ChatId(1), "3F2A", true, LastMessage("yo", mine = false, null, at), at))
 
-        assertFalse(store.state.toModel().canAdd)
-    }
-
-    @Test
-    fun deleteRemovesTheNote() {
-        store.accept(HomeStore.Intent.ChangeText("a"))
-        store.accept(HomeStore.Intent.Add)
-
-        store.accept(HomeStore.Intent.Delete(store.state.notes.single().id))
-
-        assertEquals(emptyList(), store.state.notes)
-    }
-}
-
-private class FakeNoteRepository : NoteRepository {
-    override val notes = MutableStateFlow(emptyList<Note>())
-
-    override suspend fun add(text: String) {
-        val normalized = NoteText.normalize(text) ?: return
-        notes.value = listOf(Note(NoteId(notes.value.size + 1L), normalized, Instant.fromEpochMilliseconds(0))) + notes.value
-    }
-
-    override suspend fun delete(id: NoteId) {
-        notes.value = notes.value.filterNot { it.id == id }
+        assertEquals(null, store.state.toModel(TimeZone.UTC).rows.single().status)
     }
 }

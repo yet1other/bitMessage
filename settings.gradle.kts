@@ -58,3 +58,4 @@ include(":core:testing")
 // Features
 include(":feature:root")
 include(":feature:home")
+include(":feature:chat")

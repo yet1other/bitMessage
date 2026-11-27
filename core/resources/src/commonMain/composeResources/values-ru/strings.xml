@@ -1,8 +1,18 @@
 <resources>
     <string name="app_name">BitMessage</string>
-    <string name="home_title">Заметки</string>
-    <string name="home_input_hint">Напишите заметку</string>
-    <string name="home_add">Добавить</string>
-    <string name="home_empty">Заметок пока нет</string>
-    <string name="home_delete">Удалить</string>
+    <string name="home_title">Чаты</string>
+    <string name="home_empty_title">Чатов пока нет</string>
+    <string name="home_empty_body">Когда рядом телефон с BitMessage, его чат появится здесь.</string>
+    <string name="peer_name">Собеседник %1$s</string>
+    <string name="you_prefix">Вы: %1$s</string>
+    <string name="reach_nearby">Рядом</string>
+    <string name="reach_not_nearby">Не рядом</string>
+    <string name="chat_empty">Сообщений пока нет</string>
+    <string name="composer_hint">Сообщение</string>
+    <string name="action_send">Отправить</string>
+    <string name="action_back">Назад</string>
+    <string name="status_queued">В очереди</string>
+    <string name="status_sending">Отправляется</string>
+    <string name="status_sent">Отправлено</string>
+    <string name="status_delivered">Доставлено</string>
 </resources>

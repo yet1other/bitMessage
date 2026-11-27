@@ -2,26 +2,36 @@ package com.yet1other.bit.feature.home
 
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.Value
-import com.yet1other.bit.domain.note.Note
-import com.yet1other.bit.domain.note.NoteId
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.DeliveryStatus
 
-/** The sample screen: a list of notes with an input to add one. */
+/** C2 Home, M1 form: one row per private chat (sections, network chip and swipes come with M3). */
 interface HomeComponent {
     val model: Value<Model>
 
-    fun onTextChanged(text: String)
-
-    fun onAddClicked()
-
-    fun onDeleteClicked(id: NoteId)
+    fun onChatClicked(id: ChatId)
 
     data class Model(
-        val notes: List<Note>,
-        val text: String,
-        val canAdd: Boolean,
+        val rows: List<Row>,
     )
 
+    data class Row(
+        val id: ChatId,
+        val peerCode: String,
+        val nearby: Boolean,
+        /** Null when the chat has no message yet. */
+        val preview: String?,
+        val previewMine: Boolean,
+        /** Own last message only. */
+        val status: DeliveryStatus?,
+        val time: String,
+    )
+
+    sealed interface Output {
+        data class OpenChat(val id: ChatId) : Output
+    }
+
     fun interface Factory {
-        operator fun invoke(componentContext: ComponentContext): HomeComponent
+        operator fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): HomeComponent
     }
 }

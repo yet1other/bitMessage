@@ -2,21 +2,18 @@ package com.yet1other.bit.feature.home
 
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
-import com.yet1other.bit.domain.note.Note
-import com.yet1other.bit.domain.note.NoteId
-import kotlin.time.Instant
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.DeliveryStatus
 
 /** For Compose previews and UI tests. */
 class PreviewHomeComponent(
-    notes: List<Note> = listOf(
-        Note(NoteId(1), "Rename the template with scripts/rename.sh", Instant.fromEpochMilliseconds(0)),
-        Note(NoteId(2), "Replace the Note sample with your domain", Instant.fromEpochMilliseconds(0)),
+    rows: List<HomeComponent.Row> = listOf(
+        HomeComponent.Row(ChatId(1), "3F2A", nearby = true, preview = "On my way", previewMine = true,
+            status = DeliveryStatus.Delivered, time = "14:04"),
+        HomeComponent.Row(ChatId(2), "91C0", nearby = false, preview = "See you at the gate", previewMine = false,
+            status = null, time = "12:30"),
     ),
 ) : HomeComponent {
-    override val model: Value<HomeComponent.Model> =
-        MutableValue(HomeComponent.Model(notes = notes, text = "", canAdd = false))
-
-    override fun onTextChanged(text: String) = Unit
-    override fun onAddClicked() = Unit
-    override fun onDeleteClicked(id: NoteId) = Unit
+    override val model: Value<HomeComponent.Model> = MutableValue(HomeComponent.Model(rows))
+    override fun onChatClicked(id: ChatId) = Unit
 }

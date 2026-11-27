@@ -1,8 +1,18 @@
 <resources>
     <string name="app_name">BitMessage</string>
-    <string name="home_title">Notes</string>
-    <string name="home_input_hint">Write a note</string>
-    <string name="home_add">Add</string>
-    <string name="home_empty">No notes yet</string>
-    <string name="home_delete">Delete</string>
+    <string name="home_title">Chats</string>
+    <string name="home_empty_title">No chats yet</string>
+    <string name="home_empty_body">When a phone with BitMessage is nearby, its chat appears here.</string>
+    <string name="peer_name">Peer %1$s</string>
+    <string name="you_prefix">You: %1$s</string>
+    <string name="reach_nearby">Nearby</string>
+    <string name="reach_not_nearby">Not nearby</string>
+    <string name="chat_empty">No messages yet</string>
+    <string name="composer_hint">Message</string>
+    <string name="action_send">Send</string>
+    <string name="action_back">Back</string>
+    <string name="status_queued">Queued</string>
+    <string name="status_sending">Sending</string>
+    <string name="status_sent">Sent</string>
+    <string name="status_delivered">Delivered</string>
 </resources>

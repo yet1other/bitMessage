@@ -1,26 +1,30 @@
 package com.yet1other.bit.ui.home
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
@@ -28,11 +32,13 @@ import com.yet1other.bit.feature.home.HomeComponent
 import com.yet1other.bit.feature.home.PreviewHomeComponent
 import com.yet1other.bit.resources.AppTheme
 import com.yet1other.bit.resources.Res
-import com.yet1other.bit.resources.home_add
-import com.yet1other.bit.resources.home_delete
-import com.yet1other.bit.resources.home_empty
-import com.yet1other.bit.resources.home_input_hint
+import com.yet1other.bit.resources.home_empty_body
+import com.yet1other.bit.resources.home_empty_title
 import com.yet1other.bit.resources.home_title
+import com.yet1other.bit.resources.peer_name
+import com.yet1other.bit.resources.reach_nearby
+import com.yet1other.bit.resources.you_prefix
+import com.yet1other.bit.ui.common.DeliveryStatusIcon
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -43,68 +49,79 @@ fun HomeContent(component: HomeComponent, modifier: Modifier = Modifier) {
         modifier = modifier,
         topBar = { TopAppBar(title = { Text(stringResource(Res.string.home_title)) }) },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = padding.calculateTopPadding() + 8.dp,
-                bottom = padding.calculateBottomPadding() + 16.dp,
-            ),
-        ) {
-            item {
-                NoteInput(
-                    text = model.text,
-                    canAdd = model.canAdd,
-                    onTextChanged = component::onTextChanged,
-                    onAdd = component::onAddClicked,
-                )
-            }
-            if (model.notes.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(Res.string.home_empty),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+        if (model.rows.isEmpty()) {
+            EmptyHome(Modifier.padding(padding))
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
+            ) {
+                items(model.rows, key = { it.id.value }) { row ->
+                    ChatRow(row, onClick = { component.onChatClicked(row.id) })
+                    HorizontalDivider(Modifier.padding(start = 72.dp))
                 }
-            }
-            items(model.notes, key = { it.id.value }) { note ->
-                ListItem(
-                    headlineContent = { Text(note.text) },
-                    trailingContent = {
-                        TextButton(onClick = { component.onDeleteClicked(note.id) }) {
-                            Text(stringResource(Res.string.home_delete))
-                        }
-                    },
-                )
             }
         }
     }
 }
 
 @Composable
-private fun NoteInput(
-    text: String,
-    canAdd: Boolean,
-    onTextChanged: (String) -> Unit,
-    onAdd: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun ChatRow(row: HomeComponent.Row, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        leadingContent = { PeerAvatar(row.peerCode) },
+        overlineContent = if (row.nearby) {
+            { Text(stringResource(Res.string.reach_nearby), color = MaterialTheme.colorScheme.primary) }
+        } else {
+            null
+        },
+        headlineContent = { Text(stringResource(Res.string.peer_name, row.peerCode)) },
+        supportingContent = row.preview?.let { preview ->
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    row.status?.let { DeliveryStatusIcon(it, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text(
+                        text = if (row.previewMine) stringResource(Res.string.you_prefix, preview) else preview,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        trailingContent = { Text(row.time, style = MaterialTheme.typography.labelMedium) },
+    )
+}
+
+/** Initials from the peer code until avatars and nicknames arrive (M3, ADR-016). */
+@Composable
+internal fun PeerAvatar(peerCode: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.size(40.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
-        OutlinedTextField(
-            value = text,
-            onValueChange = onTextChanged,
-            placeholder = { Text(stringResource(Res.string.home_input_hint)) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-        )
-        Button(onClick = onAdd, enabled = canAdd) {
-            Text(stringResource(Res.string.home_add))
+        Box(contentAlignment = Alignment.Center) {
+            Text(peerCode.take(2), style = MaterialTheme.typography.titleSmall)
         }
+    }
+}
+
+@Composable
+private fun EmptyHome(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(Res.string.home_empty_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = stringResource(Res.string.home_empty_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 
@@ -113,5 +130,13 @@ private fun NoteInput(
 private fun HomeContentPreview() {
     AppTheme {
         HomeContent(PreviewHomeComponent())
+    }
+}
+
+@Preview
+@Composable
+private fun HomeContentEmptyPreview() {
+    AppTheme {
+        HomeContent(PreviewHomeComponent(rows = emptyList()))
     }
 }
