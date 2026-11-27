@@ -1,0 +1,69 @@
+package com.yet1other.bit.rawmode
+
+import com.yet1other.bit.common.Log
+import com.yet1other.bit.messaging.Messaging
+import com.yet1other.bit.messaging.SendTextResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Debug deep links for the device tests (debug builds only):
+ * - `bitmessage://debug/burst?count=100&intervalMs=0&tag=A` sends `count` numbered texts to the nearby peer,
+ *   "<tag> <i>/<count>", each committed like a typed one.
+ * - `bitmessage://debug/stats` logs the counters (no identifiers) and hands them to [report]
+ *   (iOS writes them to a file in the app container, where `devicectl` can copy it).
+ */
+class DebugTools(
+    private val messaging: Messaging,
+    private val diagnostics: () -> String,
+    private val report: (String) -> Unit = {},
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+) {
+    fun handle(uri: String) {
+        if (!uri.startsWith(PREFIX)) return
+        val path = uri.removePrefix(PREFIX).substringBefore('?')
+        val query = uri.substringAfter('?', "").split('&').filter { '=' in it }
+            .associate { it.substringBefore('=') to it.substringAfter('=') }
+        when (path) {
+            "burst" -> burst(
+                count = query["count"]?.toIntOrNull() ?: 100,
+                intervalMs = query["intervalMs"]?.toLongOrNull() ?: 0,
+                tag = query["tag"] ?: "burst",
+            )
+            "stats" -> {
+                val text = diagnostics()
+                Log.i(TAG, "stats $text")
+                report(text)
+            }
+            else -> Log.w(TAG, "unknown debug command")
+        }
+    }
+
+    private fun burst(count: Int, intervalMs: Long, tag: String) {
+        scope.launch {
+            val peer = withTimeoutOrNull(60_000) { messaging.nearby.first { it.isNotEmpty() }.first() }
+            if (peer == null) {
+                Log.w(TAG, "burst: no peer nearby in 60 s")
+                return@launch
+            }
+            val chat = messaging.chatWith(peer)
+            Log.i(TAG, "burst start: $count")
+            for (i in 1..count) {
+                val result = messaging.sendText(chat, "$tag $i/$count")
+                if (result !is SendTextResult.Committed) Log.w(TAG, "burst $i not committed")
+                if (intervalMs > 0) delay(intervalMs)
+            }
+            Log.i(TAG, "burst committed: $count")
+        }
+    }
+
+    private companion object {
+        const val TAG = "DebugTools"
+        const val PREFIX = "bitmessage://debug/"
+    }
+}
