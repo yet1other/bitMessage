@@ -26,12 +26,6 @@ jobs:
             17
             21
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: Blue Falcon fork in mavenLocal (ADR-026)
-        run: |
-          git clone --quiet https://github.com/yet300/blue-falcon.git ../blue-falcon
-          # The commit is the suffix of the pinned version, e.g. 3.7.17-f3d4d64.
-          git -C ../blue-falcon checkout --quiet "$(grep '^blueFalcon = ' gradle/libs.versions.toml | sed -E 's/.*-([0-9a-f]+)".*/\1/')"
-          scripts/blue-falcon-local.sh ../blue-falcon
       - name: Host tests
         run: ./gradlew testAndroidHostTest --continue
       - name: Debug APK
@@ -65,12 +59,6 @@ jobs:
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-      - name: Blue Falcon fork in mavenLocal (ADR-026)
-        run: |
-          git clone --quiet https://github.com/yet300/blue-falcon.git ../blue-falcon
-          # The commit is the suffix of the pinned version, e.g. 3.7.17-f3d4d64.
-          git -C ../blue-falcon checkout --quiet "$(grep '^blueFalcon = ' gradle/libs.versions.toml | sed -E 's/.*-([0-9a-f]+)".*/\1/')"
-          scripts/blue-falcon-local.sh ../blue-falcon
       - name: Simulator tests
         run: ./gradlew iosSimulatorArm64Test --continue
       - name: Simulator build of the app

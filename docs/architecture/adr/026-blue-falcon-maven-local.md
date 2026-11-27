@@ -1,6 +1,9 @@
 # ADR-026: Blue Falcon from mavenLocal while the fork is on AGP 8
 
-Status: **Decided** by the developer (M1, 2026-11-27) · changes the development setup of [ADR-003](003-blue-falcon.md)
+Status: **Superseded** (2026-11-27): Blue Falcon 3.8.0 is on Maven Central and contains the fork commit `f3d4d64`
+(plus #339). The catalog pins `blueFalcon = "3.8.0"`; the mavenLocal repository, `scripts/blue-falcon-local.sh` and
+the CI fork steps are removed. Was: **Decided** by the developer (M1, 2026-11-27), changing the development setup
+of [ADR-003](003-blue-falcon.md).
 
 ## Context
 ADR-003 fixes a composite build (`includeBuild("../blue-falcon/library")`) during development. In M1 the

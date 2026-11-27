@@ -1,6 +1,6 @@
 # ADR-003: Blue Falcon as the BLE layer
 
-Status: Accepted (fixed decision) · 2026-11-27 · development setup changed by [ADR-026](026-blue-falcon-maven-local.md) (mavenLocal until the fork is on AGP 9)
+Status: Accepted (fixed decision) · 2026-11-27 · development setup: published 3.8.0 from Maven Central since M1 (2026-11-27; the composite build failed on AGP 8 vs 9, [ADR-026](026-blue-falcon-maven-local.md), superseded)
 
 ## Context
 Fixed: Blue Falcon (core + peripheral); the phone is central and peripheral at the same time; composite build
