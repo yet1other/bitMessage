@@ -34,6 +34,7 @@ import dev.bluefalcon.peripheral.PeripheralConfig
 import dev.bluefalcon.peripheral.PeripheralManagerState
 import dev.bluefalcon.peripheral.PeripheralSession
 import dev.bluefalcon.peripheral.SessionState
+import dev.bluefalcon.core.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -42,6 +43,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
@@ -79,8 +81,8 @@ class BlueFalconRadio(
     @Volatile private var scanJob: Job? = null
     @Volatile private var wantAdvertising = false
 
-    private class CentralConnection(val peripheral: BluetoothPeripheral) {
-        var rx: BluetoothCharacteristic? = null
+    private class CentralConnection(var peripheral: BluetoothPeripheral) {
+        var ready = false
         var setup: Job? = null
     }
 
@@ -206,6 +208,7 @@ class BlueFalconRadio(
                     // A timeout is a failure; any other cancellation (the link went away) is not reported again.
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
                     Log.w(TAG, "central setup failed: ${e::class.simpleName}")
+                    Log.d(TAG, "central setup failed: ${e.message}")
                     stateLock.withLock { centrals.remove(ref.id) }
                     runCatching { engine.disconnect(target) }
                     emit(RadioEvent.GattFailed(ref, e::class.simpleName ?: "setup"))
@@ -241,8 +244,10 @@ class BlueFalconRadio(
                         it.service?.uuid == GattProfile.SERVICE
                 }.service ?: discovered.services.first { it.uuid == GattProfile.SERVICE }
             }
-            val rx = service.characteristics.first { it.uuid == GattProfile.RX }
-            val tx = service.characteristics.first { it.uuid == GattProfile.TX }
+            check(service.characteristics.any { it.uuid == GattProfile.RX } && service.characteristics.any { it.uuid == GattProfile.TX }) {
+                "characteristics missing"
+            }
+            stateLock.withLock { connection.peripheral = discovered }
 
             // Android starts at 23 and needs a request; Apple negotiates on its own (the call is a query there).
             val key = CharacteristicWriteKey(p.uuid, CharacteristicWriteType.WithoutResponse)
@@ -251,15 +256,45 @@ class BlueFalconRadio(
                 engine.characteristicWriteCapabilities.first { (it[key]?.maximumLength ?: 0) > DEFAULT_ATT_PAYLOAD }
             }
 
-            when (val sub = engine.setNotificationSubscription(p, tx, enabled = true)) {
-                is NotificationSubscriptionResult.Updated -> check(sub.enabled) { "notifications not enabled" }
-                else -> error("subscription: ${sub::class.simpleName}")
-            }
-            stateLock.withLock { connection.rx = rx }
+            subscribe(connection)
+            stateLock.withLock { connection.ready = true }
             (engine.maximumWriteValueLength(p, CharacteristicWriteType.WithoutResponse) ?: DEFAULT_ATT_PAYLOAD)
                 .coerceIn(DEFAULT_ATT_PAYLOAD, MAX_SEGMENT)
         }
     }
+
+    /**
+     * Enables notifications on TX. The characteristic is looked up at the moment of use: Android matches it by
+     * native identity, and a rediscovery (the remote GATT database changed) replaces the native objects in place.
+     * A stale or busy result is retried, the last time after a fresh service discovery.
+     */
+    private suspend fun subscribe(connection: CentralConnection) {
+        var attempt = 0
+        while (true) {
+            val p = stateLock.withLock { connection.peripheral }
+            val tx = current(p, GattProfile.TX) ?: error("tx missing")
+            val failure = when (val sub = engine.setNotificationSubscription(p, tx, enabled = true)) {
+                is NotificationSubscriptionResult.Updated -> if (sub.enabled) return else "notifications not enabled"
+                is NotificationSubscriptionResult.Failed -> "subscription failed: ${sub.cause?.let { it::class.simpleName }}"
+                NotificationSubscriptionResult.Disconnected -> error("disconnected")
+                NotificationSubscriptionResult.Unsupported -> error("subscription unsupported")
+            }
+            if (++attempt >= SUBSCRIBE_ATTEMPTS) error(failure)
+            Log.d(TAG, "retrying the subscription: $failure")
+            if (attempt == SUBSCRIBE_ATTEMPTS - 1) {
+                val fresh = awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }) {
+                    it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered &&
+                        it.peripheral.services.any { s -> s.uuid == GattProfile.SERVICE }
+                }.peripheral
+                stateLock.withLock { connection.peripheral = fresh }
+            } else {
+                delay(SUBSCRIBE_RETRY_MS.milliseconds)
+            }
+        }
+    }
+
+    private fun current(p: BluetoothPeripheral, uuid: Uuid): BluetoothCharacteristic? =
+        p.services.firstOrNull { it.uuid == GattProfile.SERVICE }?.characteristics?.firstOrNull { it.uuid == uuid }
 
     private suspend fun centralGone(uuid: String) {
         val connection = stateLock.withLock { centrals.remove(uuid) } ?: return
@@ -361,11 +396,14 @@ class BlueFalconRadio(
 
     private suspend fun writeCentral(ref: RadioDeviceRef.Remote, segment: ByteArray): WriteResult {
         val connection = stateLock.withLock { centrals[ref.id] } ?: return WriteResult.Disconnected
-        val rx = connection.rx ?: return WriteResult.Disconnected
+        if (!stateLock.withLock { connection.ready }) return WriteResult.Disconnected
         val key = CharacteristicWriteKey(ref.id, CharacteristicWriteType.WithoutResponse)
         repeat(MAX_WRITE_ATTEMPTS) {
+            // Looked up per write for the same reason as in subscribe().
+            val peripheral = stateLock.withLock { connection.peripheral }
+            val rx = current(peripheral, GattProfile.RX) ?: return WriteResult.Disconnected
             val result = runCatching {
-                engine.writeCharacteristic(connection.peripheral, rx, segment, CharacteristicWriteType.WithoutResponse)
+                engine.writeCharacteristic(peripheral, rx, segment, CharacteristicWriteType.WithoutResponse)
             }.getOrElse { return WriteResult.Failed(it::class.simpleName ?: "write") }
             when (result) {
                 CharacteristicWriteResult.Sent -> return WriteResult.Sent
@@ -419,6 +457,8 @@ class BlueFalconRadio(
         const val CONNECT_TIMEOUT_MS = 10_000L
         const val SETUP_TIMEOUT_MS = 15_000L
         const val MTU_WAIT_MS = 2_000L
+        const val SUBSCRIBE_ATTEMPTS = 4
+        const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L
         const val MAX_WRITE_ATTEMPTS = 20
         const val REQUESTED_MTU = 517
