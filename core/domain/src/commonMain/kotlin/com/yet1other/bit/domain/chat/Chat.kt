@@ -1,0 +1,62 @@
+package com.yet1other.bit.domain.chat
+
+import kotlin.jvm.JvmInline
+import kotlin.time.Instant
+
+@JvmInline
+value class ChatId(val value: Long)
+
+/** A message as the UI knows it; the id is opaque (hex of the 16-byte message id). */
+@JvmInline
+value class MessageKey(val value: String)
+
+/**
+ * Delivery of an own message (architecture §4.3, M1 states). Read, Failed and Cancelled come with M4.
+ * The UI maps each value to exactly one icon (13-ui-coverage.md, status icon map).
+ */
+enum class DeliveryStatus { Queued, Sending, Sent, Delivered }
+
+/** A Home row (C2). [peerCode] is "3F2A" until nicknames arrive with announces in M3 (ADR-027). */
+data class ChatSummary(
+    val id: ChatId,
+    val peerCode: String,
+    val nearby: Boolean,
+    val lastMessage: LastMessage?,
+    val lastActivity: Instant,
+)
+
+data class LastMessage(
+    val text: String,
+    val mine: Boolean,
+    /** Null for a message from the peer. */
+    val status: DeliveryStatus?,
+    val at: Instant,
+)
+
+/** The C3 header. */
+data class ChatHeader(
+    val id: ChatId,
+    val peerCode: String,
+    val nearby: Boolean,
+)
+
+data class ChatMessage(
+    val key: MessageKey,
+    val text: String,
+    val mine: Boolean,
+    /** Null for a message from the peer. */
+    val status: DeliveryStatus?,
+    val at: Instant,
+)
+
+/** Text rules shared by the composer (enable Send) and the sender (reject). Architecture §5.8: 4 096 B UTF-8. */
+object MessageText {
+    const val MAX_BYTES = 4_096
+
+    /** The text to send, or null when there is nothing to send or it is too long. */
+    fun normalize(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty() || text.encodeToByteArray().size > MAX_BYTES) return null
+        return text
+    }
+}

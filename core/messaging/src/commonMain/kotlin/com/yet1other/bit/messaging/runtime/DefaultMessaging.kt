@@ -14,7 +14,7 @@ import com.yet1other.bit.mesh.MeshRouter
 import com.yet1other.bit.mesh.MeshRouterFactory
 import com.yet1other.bit.messaging.MeshRuntime
 import com.yet1other.bit.messaging.MessageId
-import com.yet1other.bit.messaging.MessageText
+import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.RuntimeMode
 import com.yet1other.bit.messaging.SendTextResult
@@ -191,6 +191,8 @@ class DefaultMessaging(
         running?.delivery?.offer(DeliveryEvent.Enqueued(id, peer))
         return SendTextResult.Committed(id)
     }
+
+    override suspend fun chatWith(peer: PeerId): Long = chats.ensurePrivateChat(peer.toBytes(), wall.nowEpochMs())
 
     private fun fail(reason: String) {
         Log.e(TAG, "runtime failed: $reason")

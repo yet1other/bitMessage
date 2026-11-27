@@ -1,0 +1,95 @@
+package com.yet1other.bit.data.chat
+
+import com.yet1other.bit.common.bytes.toHex
+import com.yet1other.bit.database.ChatById
+import com.yet1other.bit.database.ChatSummaries
+import com.yet1other.bit.database.MessagesOfChat
+import com.yet1other.bit.database.chat.ChatDao
+import com.yet1other.bit.database.message.MessageDao
+import com.yet1other.bit.database.message.MessageStatus
+import com.yet1other.bit.domain.chat.ChatHeader
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.ChatMessage
+import com.yet1other.bit.domain.chat.ChatRepository
+import com.yet1other.bit.domain.chat.ChatSummary
+import com.yet1other.bit.domain.chat.DeliveryStatus
+import com.yet1other.bit.domain.chat.LastMessage
+import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.SendResult
+import com.yet1other.bit.messaging.Messaging
+import com.yet1other.bit.messaging.SendTextResult
+import com.yet1other.bit.transport.PeerId
+import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlin.time.Instant
+
+@Inject
+internal class DefaultChatRepository(
+    private val chats: ChatDao,
+    private val messages: MessageDao,
+    private val messaging: Messaging,
+) : ChatRepository {
+
+    override fun chats(): Flow<List<ChatSummary>> =
+        combine(chats.chatSummaries(), messaging.nearby) { rows, nearby -> rows.map { it.toDomain(nearby) } }
+
+    override fun chat(id: ChatId): Flow<ChatHeader?> =
+        combine(chats.chat(id.value), messaging.nearby) { row, nearby -> row?.toDomain(nearby) }
+
+    override fun messages(id: ChatId): Flow<List<ChatMessage>> =
+        messages.messages(id.value).map { rows -> rows.map { it.toDomain() } }
+
+    override suspend fun sendText(chat: ChatId, text: String): SendResult =
+        when (messaging.sendText(chat.value, text)) {
+            is SendTextResult.Committed -> SendResult.Committed
+            SendTextResult.Invalid -> SendResult.Invalid
+            SendTextResult.NoSuchChat -> SendResult.NoSuchChat
+        }
+}
+
+private fun peerOf(bytes: ByteArray?): PeerId? = bytes?.takeIf { it.size == PeerId.SIZE }?.let(PeerId::of)
+
+internal fun ChatSummaries.toDomain(nearby: Set<PeerId>): ChatSummary {
+    val peer = peerOf(peer_id)
+    return ChatSummary(
+        id = ChatId(chat_id),
+        peerCode = peer?.shortCode().orEmpty(),
+        nearby = peer != null && peer in nearby,
+        lastMessage = last_body?.let { body ->
+            val mine = last_mine == true
+            LastMessage(
+                text = body,
+                mine = mine,
+                status = if (mine) last_status?.toDeliveryStatus() else null,
+                at = Instant.fromEpochMilliseconds(last_at ?: last_activity),
+            )
+        },
+        lastActivity = Instant.fromEpochMilliseconds(last_activity),
+    )
+}
+
+internal fun ChatById.toDomain(nearby: Set<PeerId>): ChatHeader {
+    val peer = peerOf(peer_id)
+    return ChatHeader(ChatId(chat_id), peer?.shortCode().orEmpty(), peer != null && peer in nearby)
+}
+
+internal fun MessagesOfChat.toDomain(): ChatMessage {
+    val isMine = mine == true
+    return ChatMessage(
+        key = MessageKey(message_id.toHex()),
+        text = body,
+        mine = isMine,
+        status = if (isMine) status.toDeliveryStatus() else null,
+        at = Instant.fromEpochMilliseconds(sort_key),
+    )
+}
+
+internal fun String.toDeliveryStatus(): DeliveryStatus = when (this) {
+    MessageStatus.QUEUED -> DeliveryStatus.Queued
+    MessageStatus.SENDING -> DeliveryStatus.Sending
+    MessageStatus.SENT -> DeliveryStatus.Sent
+    MessageStatus.DELIVERED -> DeliveryStatus.Delivered
+    else -> DeliveryStatus.Queued
+}

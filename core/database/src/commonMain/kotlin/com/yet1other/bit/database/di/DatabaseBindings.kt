@@ -9,8 +9,6 @@ import com.yet1other.bit.database.identity.DefaultIdentityDao
 import com.yet1other.bit.database.identity.IdentityDao
 import com.yet1other.bit.database.message.DefaultMessageDao
 import com.yet1other.bit.database.message.MessageDao
-import com.yet1other.bit.database.note.DefaultNoteDao
-import com.yet1other.bit.database.note.NoteDao
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Binds
@@ -21,9 +19,6 @@ import dev.zacsweers.metro.SingleIn
 @ContributesTo(AppScope::class)
 @BindingContainer
 abstract class DatabaseBindings {
-    @Binds
-    internal abstract val DefaultNoteDao.bindNoteDao: NoteDao
-
     @Binds
     internal abstract val DefaultChatDao.bindChatDao: ChatDao
 

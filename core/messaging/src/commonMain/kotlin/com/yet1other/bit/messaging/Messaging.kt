@@ -13,6 +13,9 @@ interface Messaging {
      * returns. Delivery continues in the background, also across restarts.
      */
     suspend fun sendText(chatId: Long, text: String): SendTextResult
+
+    /** The private chat with [peer] (created when missing). */
+    suspend fun chatWith(peer: PeerId): Long
 }
 
 sealed interface SendTextResult {
@@ -31,15 +34,3 @@ interface MeshRuntime {
 
 /** M1 modes of architecture §7.2 (Background and Wiping come with M8 and M9). */
 enum class RuntimeMode { Stopped, Starting, Locked, Foreground, Failed }
-
-/** Text rules shared by the composer (enable Send) and the sender (reject). */
-object MessageText {
-    const val MAX_BYTES = 4_096
-
-    /** The text to send, or null when there is nothing to send or it is too long. */
-    fun normalize(raw: String): String? {
-        val text = raw.trim()
-        if (text.isEmpty() || text.encodeToByteArray().size > MAX_BYTES) return null
-        return text
-    }
-}
