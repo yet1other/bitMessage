@@ -56,6 +56,7 @@ include(":core:data")
 include(":core:database")
 include(":core:resources")
 include(":core:transport")
+include(":core:mesh")
 
 // Features
 include(":feature:root")
