@@ -6,7 +6,8 @@ import com.arkivanov.decompose.DefaultComponentContext
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
 import com.arkivanov.mvikotlin.core.utils.isAssertOnMainThreadEnabled
 import com.yet1other.bit.database.AppDatabase
-import com.yet1other.bit.database.driver.SqlDriverFactory
+import com.yet1other.bit.database.driver.DatabaseDriverFactory
+import com.yet1other.bit.database.driver.DriverResult
 import com.yet1other.bit.domain.note.NoteRepository
 import com.yet1other.bit.feature.root.RootComponent
 import dev.zacsweers.metro.AppScope
@@ -30,8 +31,8 @@ internal interface TestAppGraph : AppGraph {
     val noteRepository: NoteRepository
 
     @Provides
-    fun sqlDriverFactory(): SqlDriverFactory = SqlDriverFactory {
-        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.synchronous().create(it) }
+    fun databaseDriverFactory(): DatabaseDriverFactory = DatabaseDriverFactory {
+        DriverResult.Ok(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.synchronous().create(it) })
     }
 }
 

@@ -1,0 +1,54 @@
+-- The sender-side Outbox (architecture §6.1, ADR-009), basic M1 form: no expiry, no Failed (M4).
+-- state: PENDING (waits for a send), IN_FLIGHT (written to a link, waits for the ack), DONE (acked).
+CREATE TABLE outbox (
+    outbox_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    message_id BLOB NOT NULL UNIQUE REFERENCES message(message_id),
+    recipient BLOB NOT NULL,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER,
+    expires_at INTEGER NOT NULL,
+    last_packet_id INTEGER,
+    last_error TEXT
+);
+
+CREATE INDEX outbox_state ON outbox(state, next_attempt_at);
+CREATE INDEX outbox_recipient ON outbox(recipient, state);
+
+insert:
+INSERT INTO outbox(message_id, recipient, kind, state, attempts, next_attempt_at, expires_at, last_packet_id, last_error)
+VALUES (?, ?, 'PRIVATE_TEXT', 'PENDING', 0, NULL, ?, NULL, NULL);
+
+openEntries:
+SELECT message_id, recipient, state, attempts FROM outbox WHERE state IN ('PENDING', 'IN_FLIGHT') ORDER BY outbox_id;
+
+markInFlight:
+UPDATE outbox SET state = 'IN_FLIGHT', attempts = attempts + 1, last_packet_id = ? WHERE message_id = ? AND state <> 'DONE';
+
+markPending:
+UPDATE outbox SET state = 'PENDING' WHERE message_id = ? AND state = 'IN_FLIGHT';
+
+markDone:
+UPDATE outbox SET state = 'DONE' WHERE message_id = ? AND state <> 'DONE';
+
+stateOf:
+SELECT state FROM outbox WHERE message_id = ?;
+
+-- Receiver side: an ack owed after the commit (architecture §8.3), sent when the peer is reachable.
+CREATE TABLE pending_ack (
+    message_id BLOB NOT NULL,
+    to_peer BLOB NOT NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (message_id, to_peer, kind)
+);
+
+insertPendingAck:
+INSERT OR IGNORE INTO pending_ack(message_id, to_peer, kind, created_at) VALUES (?, ?, 'DELIVERY', ?);
+
+pendingAcksFor:
+SELECT message_id FROM pending_ack WHERE to_peer = ? AND kind = 'DELIVERY' ORDER BY created_at, message_id;
+
+deletePendingAck:
+DELETE FROM pending_ack WHERE message_id = ? AND to_peer = ? AND kind = 'DELIVERY';

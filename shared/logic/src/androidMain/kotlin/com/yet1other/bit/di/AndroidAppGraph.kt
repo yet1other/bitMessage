@@ -1,8 +1,8 @@
 package com.yet1other.bit.di
 
 import android.content.Context
-import com.yet1other.bit.database.driver.SqlDriverFactory
-import com.yet1other.bit.database.driver.androidSqlDriverFactory
+import com.yet1other.bit.database.driver.DatabaseDriverFactory
+import com.yet1other.bit.database.driver.androidDatabaseDriverFactory
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.DependencyGraph
 import dev.zacsweers.metro.Provides
@@ -12,7 +12,7 @@ import dev.zacsweers.metro.createGraphFactory
 internal interface AndroidAppGraph : AppGraph {
 
     @Provides
-    fun sqlDriverFactory(context: Context): SqlDriverFactory = androidSqlDriverFactory(context)
+    fun databaseDriverFactory(context: Context): DatabaseDriverFactory = androidDatabaseDriverFactory(context)
 
     @DependencyGraph.Factory
     fun interface Factory {

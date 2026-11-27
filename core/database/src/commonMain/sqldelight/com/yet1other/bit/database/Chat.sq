@@ -1,0 +1,47 @@
+-- Peers and chats (architecture §6.1), M1 columns only. M1 learns peers from LINK_HELLO (ADR-027);
+-- keys, trust, favorites and nicknames arrive with M2, M3 and M5.
+CREATE TABLE peer (
+    peer_id BLOB NOT NULL PRIMARY KEY,
+    nickname TEXT,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL
+);
+
+CREATE TABLE chat (
+    chat_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    peer_id BLOB UNIQUE REFERENCES peer(peer_id),
+    unread INTEGER NOT NULL DEFAULT 0,
+    last_activity INTEGER NOT NULL
+);
+
+CREATE INDEX chat_activity ON chat(last_activity);
+
+-- Android 10 ships SQLite 3.22: no UPSERT, so insert-or-ignore then update.
+insertPeer:
+INSERT OR IGNORE INTO peer(peer_id, nickname, first_seen, last_seen) VALUES (?, NULL, ?, ?);
+
+touchPeer:
+UPDATE peer SET last_seen = max(last_seen, ?) WHERE peer_id = ?;
+
+insertPrivateChat:
+INSERT OR IGNORE INTO chat(kind, peer_id, unread, last_activity) VALUES ('PRIVATE', ?, 0, ?);
+
+chatIdForPeer:
+SELECT chat_id FROM chat WHERE peer_id = ?;
+
+chatById:
+SELECT chat_id, peer_id FROM chat WHERE chat_id = ?;
+
+touchChat:
+UPDATE chat SET last_activity = max(last_activity, ?) WHERE chat_id = ?;
+
+-- The Home rows: every chat with its newest message (by the display order of §6.3).
+chatSummaries:
+SELECT c.chat_id, c.peer_id, c.last_activity,
+       m.body AS last_body, m.sender IS NULL AS last_mine, m.status AS last_status, m.sort_key AS last_at
+FROM chat c
+LEFT JOIN message m ON m.message_id = (
+    SELECT message_id FROM message WHERE chat_id = c.chat_id ORDER BY sort_key DESC, message_id DESC LIMIT 1
+)
+ORDER BY c.last_activity DESC, c.chat_id DESC;

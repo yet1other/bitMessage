@@ -1,0 +1,52 @@
+package com.yet1other.bit.database.chat
+
+import app.cash.sqldelight.async.coroutines.awaitAsOne
+import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOneOrNull
+import com.yet1other.bit.common.AppDispatchers
+import com.yet1other.bit.database.AppDatabase
+import com.yet1other.bit.database.ChatById
+import com.yet1other.bit.database.ChatSummaries
+import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+/** Peers and their private chats. */
+interface ChatDao {
+    /** Records the peer as seen and makes sure its private chat exists (one transaction). Returns the chat id. */
+    suspend fun ensurePrivateChat(peerId: ByteArray, nowMs: Long): Long
+
+    fun chatSummaries(): Flow<List<ChatSummaries>>
+
+    fun chat(chatId: Long): Flow<ChatById?>
+
+    suspend fun peerOf(chatId: Long): ByteArray?
+}
+
+@Inject
+internal class DefaultChatDao(
+    private val database: AppDatabase,
+    private val dispatchers: AppDispatchers,
+) : ChatDao {
+
+    override suspend fun ensurePrivateChat(peerId: ByteArray, nowMs: Long): Long = withContext(dispatchers.io) {
+        database.transactionWithResult {
+            database.chatQueries.insertPeer(peerId, nowMs, nowMs)
+            database.chatQueries.touchPeer(nowMs, peerId)
+            database.chatQueries.insertPrivateChat(peerId, nowMs)
+            database.chatQueries.chatIdForPeer(peerId).awaitAsOne()
+        }
+    }
+
+    override fun chatSummaries(): Flow<List<ChatSummaries>> =
+        database.chatQueries.chatSummaries().asFlow().mapToList(dispatchers.io)
+
+    override fun chat(chatId: Long): Flow<ChatById?> =
+        database.chatQueries.chatById(chatId).asFlow().mapToOneOrNull(dispatchers.io)
+
+    override suspend fun peerOf(chatId: Long): ByteArray? = withContext(dispatchers.io) {
+        database.chatQueries.chatById(chatId).awaitAsOneOrNull()?.peer_id
+    }
+}

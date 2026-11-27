@@ -1,7 +1,7 @@
 package com.yet1other.bit.di
 
-import com.yet1other.bit.database.driver.SqlDriverFactory
-import com.yet1other.bit.database.driver.nativeSqlDriverFactory
+import com.yet1other.bit.database.driver.DatabaseDriverFactory
+import com.yet1other.bit.database.driver.nativeDatabaseDriverFactory
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.DependencyGraph
 import dev.zacsweers.metro.Provides
@@ -12,7 +12,7 @@ import dev.zacsweers.metro.createGraph
 internal interface NativeAppGraph : AppGraph {
 
     @Provides
-    fun sqlDriverFactory(): SqlDriverFactory = nativeSqlDriverFactory()
+    fun databaseDriverFactory(): DatabaseDriverFactory = nativeDatabaseDriverFactory()
 }
 
 fun createNativeAppGraph(): AppGraph = createGraph<NativeAppGraph>()

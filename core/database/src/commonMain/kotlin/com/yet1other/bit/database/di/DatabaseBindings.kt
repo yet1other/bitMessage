@@ -1,7 +1,14 @@
 package com.yet1other.bit.database.di
 
 import com.yet1other.bit.database.AppDatabase
-import com.yet1other.bit.database.driver.SqlDriverFactory
+import com.yet1other.bit.database.chat.ChatDao
+import com.yet1other.bit.database.chat.DefaultChatDao
+import com.yet1other.bit.database.driver.DatabaseDriverFactory
+import com.yet1other.bit.database.driver.DriverResult
+import com.yet1other.bit.database.identity.DefaultIdentityDao
+import com.yet1other.bit.database.identity.IdentityDao
+import com.yet1other.bit.database.message.DefaultMessageDao
+import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.note.DefaultNoteDao
 import com.yet1other.bit.database.note.NoteDao
 import dev.zacsweers.metro.AppScope
@@ -17,10 +24,27 @@ abstract class DatabaseBindings {
     @Binds
     internal abstract val DefaultNoteDao.bindNoteDao: NoteDao
 
+    @Binds
+    internal abstract val DefaultChatDao.bindChatDao: ChatDao
+
+    @Binds
+    internal abstract val DefaultMessageDao.bindMessageDao: MessageDao
+
+    @Binds
+    internal abstract val DefaultIdentityDao.bindIdentityDao: IdentityDao
+
     companion object {
-        /** One database per process; the driver opens the file on first query. */
+        /**
+         * One database per process; the driver opens the file on first query. M1 has no locked launches
+         * (background is M8), so a driver that cannot be created is a programmer error here.
+         */
         @SingleIn(AppScope::class)
         @Provides
-        fun provideDatabase(driverFactory: SqlDriverFactory): AppDatabase = AppDatabase(driverFactory.create())
+        fun provideDatabase(driverFactory: DatabaseDriverFactory): AppDatabase =
+            when (val result = driverFactory.create(key = null)) {
+                is DriverResult.Ok -> AppDatabase(result.driver)
+                DriverResult.ProtectedDataUnavailable -> error("database: protected data unavailable")
+                is DriverResult.Failed -> throw IllegalStateException("database driver", result.cause)
+            }
     }
 }
