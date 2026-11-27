@@ -22,6 +22,12 @@ plugins {
 
 dependencyResolutionManagement {
     repositories {
+        // Blue Falcon from the developer's fork, published by scripts/blue-falcon-local.sh (ADR-026).
+        // Only this group comes from mavenLocal; everything else from the remote repositories.
+        exclusiveContent {
+            forRepository { mavenLocal() }
+            filter { includeGroup("dev.bluefalcon") }
+        }
         google {
             mavenContent {
                 includeGroupAndSubgroups("androidx")

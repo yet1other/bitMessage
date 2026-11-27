@@ -31,3 +31,5 @@ answered during the architecture work).
 | [023](023-ble-file-limit-per-hop.md) | BLE file size limit per hop count | Decided: direct link only in v1 |
 | [024](024-group-size.md) | Group size 16 or 32 | Decided: 16 |
 | [025](025-outbox-retention.md) | Outbox retention 24 h or 72 h | Decided: 24/48/72 h, default 72 h |
+| [026](026-blue-falcon-maven-local.md) | Blue Falcon from mavenLocal while the fork is on AGP 8 | Decided (M1) |
+| [027](027-m1-raw-mode.md) | The M1 slice without Noise (raw mode) | Decided (M1) |

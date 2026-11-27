@@ -1,7 +1,7 @@
 [versions]
 agp = "9.5.2"
 android-compileSdk = "37"
-android-minSdk = "24"
+android-minSdk = "29"
 android-targetSdk = "37"
 
 androidx-activity = "1.13.0"
@@ -25,6 +25,10 @@ mvi = "4.4.0"
 
 sqldelight = "2.4.1"
 kermit = "2.2.0"
+blueFalcon = "3.7.17-f3d4d64"
+
+kotlinx-io = "0.9.3"
+ksafe = "3.3.2"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
@@ -68,6 +72,14 @@ sqldelight-coroutines-extensions = { module = "app.cash.sqldelight:coroutines-ex
 sqldelight-async-extensions = { module = "app.cash.sqldelight:async-extensions", version.ref = "sqldelight" }
 
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
+kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinx-io" }
+ksafe = { module = "eu.anifantakis:ksafe", version.ref = "ksafe" }
+
+#blue-falcon (ADR-003, ADR-026)
+blueFalcon-core = { module = "dev.bluefalcon:blue-falcon-core", version.ref = "blueFalcon" }
+blueFalcon-peripheral = { module = "dev.bluefalcon:blue-falcon-peripheral", version.ref = "blueFalcon" }
+blueFalcon-engine-android = { module = "dev.bluefalcon:blue-falcon-engine-android", version.ref = "blueFalcon" }
+blueFalcon-engine-ios = { module = "dev.bluefalcon:blue-falcon-engine-ios", version.ref = "blueFalcon" }
 
 #test
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
