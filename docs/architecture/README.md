@@ -21,6 +21,7 @@ Its screen numbers (C1 to C13, B1 to B3, A1 to A6) are used everywhere in these 
 | 11 | [11-risks.md](11-risks.md) | Top 10 risks with mitigations |
 | 12 | [12-milestones.md](12-milestones.md) | M1 to beta, in order |
 | 13 | [13-ui-coverage.md](13-ui-coverage.md) | Every design screen and state mapped to its data source; status icon map |
+| 14 | [14-device-results.md](14-device-results.md) | Measured numbers from real phones, with date, devices and build |
 | — | [adr/](adr/README.md) | Decision records: accepted and open ones |
 
 ## Terms (from the design)
