@@ -6,7 +6,7 @@
     <string name="peer_name">Собеседник %1$s</string>
     <string name="you_prefix">Вы: %1$s</string>
     <string name="reach_nearby">Рядом</string>
-    <string name="reach_not_nearby">Не рядом</string>
+    <string name="reach_not_nearby">Вне зоны</string>
     <string name="chat_empty">Сообщений пока нет</string>
     <string name="composer_hint">Сообщение</string>
     <string name="action_send">Отправить</string>
@@ -75,4 +75,10 @@
     <string name="about_version">Версия</string>
     <string name="about_protocol">Версия протокола</string>
     <string name="nickname_title">Имя</string>
+    <string name="ob_location_title">Включите геолокацию</string>
+    <string name="ob_location_body">На Android 11 и старше Bluetooth не находит телефоны, пока геолокация выключена. Приложение не использует ваше местоположение.</string>
+    <string name="action_open_location">Открыть настройки геолокации</string>
+    <string name="chat_empty_body">Сообщения с %1$s защищены сквозным шифрованием.</string>
+    <string name="chat_empty_nearby">%1$s сейчас рядом.</string>
+    <string name="transport_ble">Bluetooth-сеть</string>
 </resources>

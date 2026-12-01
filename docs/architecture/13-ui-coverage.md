@@ -53,7 +53,7 @@ unless stated. The screen-reader label is the status name. Each icon maps to exa
 | Delivery | Read | `done_all` | primary in the chat only; in chat rows same as Delivered | `Read` |
 | Delivery | Queued | `outbox` | — | `Queued` |
 | Delivery | Failed | `error` | error | `Failed` |
-| Trust | Encrypted | `lock` | — | `SessionStatus.Established` / group member |
+| Trust | Encrypted | `lock` | — | the chat kind: every private chat (and group chat) is end-to-end encrypted, so its header always shows it; not the session state |
 | Trust | Public | `public` | — | live area |
 | Trust | Group | `group` | — | `ChatKind.Group` |
 | Trust | Verified | `verified` | — | `Trust.Verified` |

@@ -72,9 +72,8 @@ internal fun ChatSummaries.toDomain(nearby: Set<PeerId>): ChatSummary {
 
 internal fun ChatById.toDomain(nearby: Set<PeerId>): ChatHeader {
     val peer = peerOf(peer_id)
-    // M2: a peer is nearby exactly when its session is Established (ADR-029), so both come from one set.
-    val established = peer != null && peer in nearby
-    return ChatHeader(ChatId(chat_id), peer?.shortCode().orEmpty(), nearby = established, encrypted = established)
+    // M2: a peer is nearby (reachable) when its session is Established over a Ready link (ADR-029).
+    return ChatHeader(ChatId(chat_id), peer?.shortCode().orEmpty(), nearby = peer != null && peer in nearby)
 }
 
 internal fun MessagesOfChat.toDomain(): ChatMessage {

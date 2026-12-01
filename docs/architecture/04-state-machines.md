@@ -75,7 +75,7 @@ peer's session to None ([ADR-029](adr/029-identity-in-handshake.md)). Messages 2
 | Session state | UI |
 |---|---|
 | None, Initiating, Responding | message stays "Sending" (path exists) or "Queued" (no path) |
-| Established | lock icon in the C3 header, "End-to-end encrypted" in labels |
+| Established | the peer is reachable ("Nearby" in M2); the lock icon is not a session state, it shows the chat kind (13-ui-coverage) |
 | Failed (3 times in a row) | message stays "Queued"; counter `handshake_failures`; no new UI state |
 
 ## 4.3 Message delivery status (`DeliveryEngine`, one per outgoing message)

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
@@ -41,7 +42,13 @@ import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.action_back
 import com.yet1other.bit.resources.action_send
 import com.yet1other.bit.resources.chat_empty
+import com.yet1other.bit.resources.chat_empty_body
+import com.yet1other.bit.resources.chat_empty_nearby
 import com.yet1other.bit.resources.chat_encrypted
+import com.yet1other.bit.resources.ic_bluetooth
+import com.yet1other.bit.resources.ic_reach_nearby
+import com.yet1other.bit.resources.ic_reach_out_of_range
+import com.yet1other.bit.resources.transport_ble
 import com.yet1other.bit.resources.ic_lock
 import com.yet1other.bit.resources.composer_hint
 import com.yet1other.bit.resources.ic_arrow_back
@@ -70,22 +77,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier) {
                 title = {
                     Column {
                         Text(stringResource(Res.string.peer_name, model.peerCode))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = stringResource(if (model.nearby) Res.string.reach_nearby else Res.string.reach_not_nearby),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (model.nearby) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (model.encrypted) {
-                                // §4.2: Established session → lock icon, "End-to-end encrypted" as its label.
-                                Icon(
-                                    painterResource(Res.drawable.ic_lock),
-                                    contentDescription = stringResource(Res.string.chat_encrypted),
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        HeaderSubtitle(model.nearby)
                     }
                 },
             )
@@ -100,8 +92,21 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier) {
         },
     ) { padding ->
         if (model.messages.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.chat_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val name = stringResource(Res.string.peer_name, model.peerCode)
+                Icon(painterResource(Res.drawable.ic_lock), null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(Res.string.chat_empty), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(Res.string.chat_empty_body, name) +
+                        if (model.nearby) " " + stringResource(Res.string.chat_empty_nearby, name) else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         } else {
             // Newest at the bottom; reverse layout keeps it in view as messages arrive.
@@ -120,6 +125,35 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier) {
                 items(reversed, key = { it.key.value }) { message -> Bubble(message) }
             }
         }
+    }
+}
+
+/**
+ * The C3 header line (Chat.dc.html): reach icon and text, the transport while reachable, and the lock, which
+ * shows the chat kind (a private chat is always end-to-end encrypted), not the session state.
+ */
+@Composable
+private fun HeaderSubtitle(nearby: Boolean) {
+    val reach = stringResource(if (nearby) Res.string.reach_nearby else Res.string.reach_not_nearby)
+    val transport = stringResource(Res.string.transport_ble)
+    val encrypted = stringResource(Res.string.chat_encrypted)
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = listOfNotNull(reach, transport.takeIf { nearby }, encrypted).joinToString(". ")
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val small = Modifier.size(16.dp)
+        Icon(painterResource(if (nearby) Res.drawable.ic_reach_nearby else Res.drawable.ic_reach_out_of_range), null, small, tint = tint)
+        Text(reach, style = MaterialTheme.typography.labelMedium, color = tint)
+        if (nearby) {
+            Text("·", style = MaterialTheme.typography.labelMedium, color = tint)
+            Icon(painterResource(Res.drawable.ic_bluetooth), null, small, tint = tint)
+        }
+        Text("·", style = MaterialTheme.typography.labelMedium, color = tint)
+        Icon(painterResource(Res.drawable.ic_lock), null, small, tint = tint)
     }
 }
 

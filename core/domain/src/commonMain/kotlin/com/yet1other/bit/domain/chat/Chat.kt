@@ -34,12 +34,14 @@ data class LastMessage(
     val at: Instant,
 )
 
-/** The C3 header. [encrypted]: an Established Noise session, the lock icon (§4.2). */
+/**
+ * The C3 header. Reach is [nearby] (M3 adds "via N hops"). The lock is not here: it shows the chat kind, and every
+ * private chat is end-to-end encrypted (13-ui-coverage), whatever the session is doing right now.
+ */
 data class ChatHeader(
     val id: ChatId,
     val peerCode: String,
     val nearby: Boolean,
-    val encrypted: Boolean,
 )
 
 data class ChatMessage(

@@ -6,7 +6,7 @@
     <string name="peer_name">Peer %1$s</string>
     <string name="you_prefix">You: %1$s</string>
     <string name="reach_nearby">Nearby</string>
-    <string name="reach_not_nearby">Not nearby</string>
+    <string name="reach_not_nearby">Out of range</string>
     <string name="chat_empty">No messages yet</string>
     <string name="composer_hint">Message</string>
     <string name="action_send">Send</string>
@@ -75,4 +75,10 @@
     <string name="about_version">Version</string>
     <string name="about_protocol">Protocol version</string>
     <string name="nickname_title">Nickname</string>
+    <string name="ob_location_title">Turn on location</string>
+    <string name="ob_location_body">On Android 11 and earlier, Bluetooth finds no phones while location is off. The app does not use your location.</string>
+    <string name="action_open_location">Open location settings</string>
+    <string name="chat_empty_body">Messages with %1$s are end-to-end encrypted.</string>
+    <string name="chat_empty_nearby">%1$s is nearby now.</string>
+    <string name="transport_ble">Bluetooth mesh</string>
 </resources>
