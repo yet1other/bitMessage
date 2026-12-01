@@ -35,3 +35,4 @@ answered during the architecture work).
 | [027](027-m1-raw-mode.md) | The M1 slice without Noise (raw mode) | Decided (M1), removed in M2 |
 | [028](028-hop-ack.md) | Hop ack: "Sent" means the next phone has it | Decided (implemented in M2) |
 | [029](029-identity-in-handshake.md) | The signing key travels in the Noise handshake | Decided (M2) |
+| [030](030-transport-nonces-multi-hop.md) | Noise transport over multi-hop paths: explicit nonce, sliding replay window | Proposed (before M3) |

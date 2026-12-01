@@ -19,3 +19,13 @@ the M1 identity comes from, how a peer and its chat appear without announces, or
 - 0x1F RAW and the random `PeerId` are removed in M2; nothing else depends on them.
 - The session seam (`SessionLayer` in `:core:messaging`) is what `:core:protocol` implements in M2.
 - Unauthenticated `peerIdHint` names the peer in M1; anyone in range can claim any id. Debug builds only.
+
+## Cutoff for in-place schema changes (added 2026-12-01)
+M1 and M2 changed the database schema in place, because only the developer's two test phones ran the app and
+they are reset at each milestone. That stops with the first build that any other tester installs (TestFlight,
+the Play internal track, or a sideloaded APK on a third phone):
+- from that build on, every schema change is a numbered SQLDelight migration (`.sqm`), and the schema of every
+  released build is kept (`src/commonMain/sqldelight/databases/<version>.db`);
+- `verifyMigrations = true` is set in the SQLDelight convention plugin and its verify-migration task runs in CI;
+  a pull request whose migrations do not produce the current schema fails;
+- the release lanes refuse a build whose database version has no migration path from the previous release.
