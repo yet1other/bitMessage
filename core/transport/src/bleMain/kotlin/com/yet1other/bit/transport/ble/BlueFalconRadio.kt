@@ -135,16 +135,28 @@ class BlueFalconRadio(
 
     // --- scanning and advertising -----------------------------------------------------------------
 
+    /**
+     * Scans for our service. Blue Falcon scans unfiltered at the Android platform level (it filters in
+     * software, its issue #222), and Android moves an unfiltered scan to "opportunistic" after 30 minutes: it
+     * then sees nothing unless another app scans (device run 2026-12-01: no reconnect for 400 s). So the scan
+     * is restarted every [SCAN_REFRESH_MS]; one restart per 25 min is far from Android's 5 starts per 30 s.
+     */
     override fun startScan() {
         if (scanJob?.isActive == true) return
         scanJob = scope.launch {
-            runCatching {
-                engine.scan(listOf(ServiceFilter(GattProfile.SERVICE)), ScanConfig(allowDuplicates = true))
-            }.onFailure { Log.w(TAG, "scan failed: ${it::class.simpleName}") }
+            while (true) {
+                runCatching {
+                    engine.scan(listOf(ServiceFilter(GattProfile.SERVICE)), ScanConfig(allowDuplicates = true))
+                }.onFailure { Log.w(TAG, "scan failed: ${it::class.simpleName}") }
+                delay(SCAN_REFRESH_MS.milliseconds)
+                runCatching { engine.stopScanning() }
+                delay(SCAN_RESTART_GAP_MS.milliseconds)
+            }
         }
     }
 
     override fun stopScan() {
+        scanJob?.cancel()
         scanJob = null
         scope.launch { runCatching { engine.stopScanning() } }
     }
@@ -483,6 +495,8 @@ class BlueFalconRadio(
         const val SETUP_TIMEOUT_MS = 15_000L
         const val MTU_WAIT_MS = 2_000L
         const val AUTO_DISCOVERY_WAIT_MS = 5_000L
+        const val SCAN_REFRESH_MS = 25 * 60_000L
+        const val SCAN_RESTART_GAP_MS = 500L
         const val SUBSCRIBE_ATTEMPTS = 4
         const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L
