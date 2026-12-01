@@ -142,7 +142,9 @@ class BlueFalconRadio(
      * is restarted every [SCAN_REFRESH_MS]; one restart per 25 min is far from Android's 5 starts per 30 s.
      */
     override fun startScan() {
-        if (scanJob?.isActive == true) return
+        // Always a fresh scan: after Bluetooth off and on the platform scan is gone even though our refresh
+        // loop still waits (device run 2026-12-01: no reconnect after the adapter came back).
+        scanJob?.cancel()
         scanJob = scope.launch {
             while (true) {
                 runCatching {
@@ -401,7 +403,11 @@ class BlueFalconRadio(
     private suspend fun deliver(session: PeripheralSession, bytes: ByteArray) {
         val entry = stateLock.withLock { sessions[session.id.value] }
             ?: ServerSession(session).also { stateLock.withLock { sessions[session.id.value] = it } }
-        if (TX_ID in session.subscriptions.value) reportReady(entry)
+        // A write from the central proves it is connected now. After a quick reconnect iOS may still show the
+        // old subscription state (device run 2026-12-01: the HELLO arrived on a session with no link and got no
+        // answer), so the write opens the link even when the subscription flag lags; if the central is not
+        // subscribed after all, our HELLO notification fails and the link ends as before.
+        reportReady(entry)
         emit(RadioEvent.SegmentReceived(RadioDeviceRef.Session(session.id.value), bytes))
     }
 
