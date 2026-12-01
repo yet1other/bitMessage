@@ -15,7 +15,7 @@ package com.yet1other.bit.crypto
  * value.
  */
 class NoiseXxHandshake(
-    private val role: NoiseRole,
+    val role: NoiseRole,
     private val local: KeyPair,
     prologue: ByteArray,
 ) {
@@ -25,6 +25,9 @@ class NoiseXxHandshake(
     private var remoteStatic: ByteArray? = null
     private var message = 0
     private var failed = false
+
+    /** The peer's static key once a message carrying it was read (message 2 for the initiator, 3 for the responder). */
+    val remoteStaticKey: ByteArray? get() = remoteStatic?.copyOf()
 
     /** True when it is this side's turn to write. */
     val canWrite: Boolean get() = !failed && message < 3 && isMine(message)

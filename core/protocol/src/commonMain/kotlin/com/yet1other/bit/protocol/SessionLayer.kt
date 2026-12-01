@@ -1,0 +1,58 @@
+package com.yet1other.bit.protocol
+
+import com.yet1other.bit.mesh.MeshRouter
+import com.yet1other.bit.transport.LinkId
+import com.yet1other.bit.transport.PeerId
+import com.yet1other.bit.vault.IdentityKeys
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * What protects and carries inner payloads end to end (architecture §2.4): one Noise session per peer
+ * ([SessionManager]). `:core:messaging` sends and receives inner payloads through it and never sees a key.
+ */
+interface SessionLayer {
+    /** Seals [inner] for [to] and hands it to the mesh. Suspends only for the session owner's turn. */
+    suspend fun send(to: PeerId, inner: ByteArray): SessionSendResult
+
+    /** Opened inner payloads, after the replay window. */
+    val received: Flow<InboundPayload>
+
+    /** Peers with an Established session: M2 reachability ("Nearby") and the lock icon. */
+    val established: StateFlow<Set<PeerId>>
+
+    /** Each time a session is Established: the peer's proven keys (ADR-029), for its `peer` row. */
+    val peers: Flow<EstablishedPeer>
+
+    val counters: StateFlow<SessionCounters>
+}
+
+class InboundPayload(val from: PeerId, val hops: Int, val ingress: LinkId, val inner: ByteArray)
+
+/** A peer whose `PeerId` the handshake proved: fingerprint = SHA-256(domain ‖ noiseKey ‖ signingKey). */
+class EstablishedPeer(val peer: PeerId, val fingerprint: ByteArray, val noiseKey: ByteArray, val signingKey: ByteArray)
+
+sealed interface SessionSendResult {
+    /** Queued on [link]; the attempt is hop-acked when all [packetIds] are (ADR-028). */
+    data class Sent(val packetIds: List<Long>, val link: LinkId) : SessionSendResult
+
+    /** No Established session with the peer (yet). */
+    data object NoSession : SessionSendResult
+    data object NoRoute : SessionSendResult
+    data object Backpressure : SessionSendResult
+}
+
+/** Session counters of architecture §9.3 (no identifiers). */
+data class SessionCounters(
+    val handshakesCompleted: Long = 0,
+    val handshakeFailures: Long = 0,
+    val identityBindFailures: Long = 0,
+    val replays: Long = 0,
+    val openFailures: Long = 0,
+)
+
+/** Builds the session layer of one runtime run, for the identity the vault returned. */
+fun interface SessionLayerFactory {
+    fun create(identity: IdentityKeys, mesh: MeshRouter, scope: CoroutineScope): SessionLayer
+}
