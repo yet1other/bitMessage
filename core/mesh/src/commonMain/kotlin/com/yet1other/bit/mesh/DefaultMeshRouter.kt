@@ -60,6 +60,8 @@ class DefaultMeshRouter(
     private val owedAcks = HashMap<LinkId, MutableList<Long>>()
     private val scope = scope
 
+    private val writtenFlow = MutableSharedFlow<Long>(extraBufferCapacity = 1_024)
+    override val written: Flow<Long> = writtenFlow.asSharedFlow()
     override val received: Flow<ReceivedPacket> = receivedFlow.asSharedFlow()
     override val hopAcks: Flow<HopAck> = links.hopAcks.onEach { ack ->
         count { copy(hopAcksReceived = hopAcksReceived + ack.packetIds.size) }
@@ -83,7 +85,8 @@ class DefaultMeshRouter(
             Fragments.split(newId(), type, payload).map { packet(to, PacketType.Fragment, it.encode()) }
         }
         for (packet in packets) {
-            when (links.send(link.id, Channel.Mesh, PacketCodec.encode(packet), TrafficClass.Directed)) {
+            val id = packet.packetId.value
+            when (links.send(link.id, Channel.Mesh, PacketCodec.encode(packet), TrafficClass.Directed) { writtenFlow.tryEmit(id) }) {
                 SendResult.Queued -> mutableCounters.update { it.copy(packetsOut = it.packetsOut + 1) }
                 SendResult.QueueFull -> return MeshSendResult.Backpressure
                 SendResult.LinkGone -> return MeshSendResult.NoRoute

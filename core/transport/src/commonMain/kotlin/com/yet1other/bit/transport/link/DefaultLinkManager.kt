@@ -96,10 +96,10 @@ class DefaultLinkManager(
         offer(LinkEvent.Stop)
     }
 
-    override fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass): SendResult {
+    override fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass, onWritten: (() -> Unit)?): SendResult {
         val writer = writers.value[link] ?: return SendResult.LinkGone
         if (state.value.links[link]?.phase != LinkPhase.Ready) return SendResult.LinkGone
-        return writer.enqueue(channel, frame)
+        return writer.enqueue(channel, frame, onWritten)
     }
 
     override fun sendHopAck(link: LinkId, packetIds: List<Long>) {
@@ -185,19 +185,25 @@ class DefaultLinkManager(
         maxFrame = Segments.MAX_FRAME,
     )
 
-    /** One link's outbound side: bounded queues, one write outstanding, keepalive when idle. */
+    /** A queued frame; [onWritten] runs when its last segment went to the radio. */
+    private class Outgoing(val bytes: ByteArray, val onWritten: (() -> Unit)? = null)
+
+    /**
+     * One link's outbound side: bounded queues, one write outstanding, keepalive when idle. Control (hop acks
+     * included) always goes before Mesh, so an ack waits behind at most the one frame being written.
+     */
     private inner class LinkWriter(val id: LinkId, val ref: RadioDeviceRef, val maxSegment: Int) {
-        private val control = KChannel<ByteArray>(limits.controlQueue)
-        private val mesh = KChannel<ByteArray>(limits.meshQueue)
+        private val control = KChannel<Outgoing>(limits.controlQueue)
+        private val mesh = KChannel<Outgoing>(limits.meshQueue)
         private var closing = false
         private var closeReason: CloseReason? = null
         private var seq = 0
         private val job: Job = scope.launch { run() }
 
-        fun enqueue(channel: Channel, frame: ByteArray): SendResult {
+        fun enqueue(channel: Channel, frame: ByteArray, onWritten: (() -> Unit)? = null): SendResult {
             if (closing) return SendResult.LinkGone
             val queue = if (channel == Channel.Control) control else mesh
-            return if (queue.trySend(frame).isSuccess) SendResult.Queued else SendResult.QueueFull
+            return if (queue.trySend(Outgoing(frame, onWritten)).isSuccess) SendResult.Queued else SendResult.QueueFull
         }
 
         fun close(reason: CloseReason?) {
@@ -215,10 +221,11 @@ class DefaultLinkManager(
         private suspend fun run() {
             while (true) {
                 val next = nextFrame() ?: break
-                if (!writeFrame(next.first, next.second)) {
+                if (!writeFrame(next.first, next.second.bytes)) {
                     offer(LinkEvent.Disconnected(ref))
                     return
                 }
+                next.second.onWritten?.invoke()
             }
             // Closing: queues drained (bounded by drainMs in nextFrame), say goodbye, hang up.
             closeReason?.let { writeFrame(Channel.Control, ControlFrame.encode(ControlFrame.Close(it))) }
@@ -227,20 +234,20 @@ class DefaultLinkManager(
         }
 
         /** Control first, then Mesh; a keepalive after [LinkLimits.keepAliveAfterMs] idle; null once closed and empty. */
-        private suspend fun nextFrame(): Pair<Channel, ByteArray>? {
+        private suspend fun nextFrame(): Pair<Channel, Outgoing>? {
             control.tryReceive().getOrNull()?.let { return Channel.Control to it }
             mesh.tryReceive().getOrNull()?.let { return Channel.Mesh to it }
             if (closing) return null
             val waitMs = limits.keepAliveAfterMs
             return withTimeoutOrNull(waitMs) {
-                select<Pair<Channel, ByteArray>?> {
+                select<Pair<Channel, Outgoing>?> {
                     control.onReceiveCatching { r -> r.getOrNull()?.let { Channel.Control to it } }
                     mesh.onReceiveCatching { r -> r.getOrNull()?.let { Channel.Mesh to it } }
                 }
-            } ?: if (closing) drainRest() else Channel.Control to ControlFrame.encode(ControlFrame.KeepAlive)
+            } ?: if (closing) drainRest() else Channel.Control to Outgoing(ControlFrame.encode(ControlFrame.KeepAlive))
         }
 
-        private suspend fun drainRest(): Pair<Channel, ByteArray>? = withTimeoutOrNull(limits.drainMs) {
+        private suspend fun drainRest(): Pair<Channel, Outgoing>? = withTimeoutOrNull(limits.drainMs) {
             control.receiveCatching().getOrNull()?.let { Channel.Control to it }
                 ?: mesh.receiveCatching().getOrNull()?.let { Channel.Mesh to it }
         }

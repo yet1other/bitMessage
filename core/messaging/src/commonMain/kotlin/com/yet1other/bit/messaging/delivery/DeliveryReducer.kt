@@ -32,6 +32,10 @@ data class Delivery(
     /** The written attempt: the link it went out on and its packets still without a hop ack. */
     val link: LinkId? = null,
     val unacked: Set<Long> = emptySet(),
+    /** Packets of the attempt still in our link queue; the hop-ack timer starts when this is empty. */
+    val unwritten: Set<Long> = emptySet(),
+    /** Hop-ack timeouts in a row (backoff, ADR-028); a hop ack resets it. */
+    val hopTimeouts: Int = 0,
 ) {
     val written: Boolean get() = status == DeliveryStatus.Sending && link != null
 }
@@ -66,6 +70,9 @@ sealed interface DeliveryEvent {
     /** LINK_ACK: the next hop has these packets (ADR-028). */
     data class HopAcked(val packetIds: List<Long>) : DeliveryEvent
 
+    /** A packet's frame left our link queue: time spent queued never counts toward the hop-ack timeout. */
+    data class Written(val packetId: Long) : DeliveryEvent
+
     /** A Ready link is gone: its written, unacked attempts go back to Queued at once (ADR-028). */
     data class LinkDropped(val link: LinkId) : DeliveryEvent
 
@@ -96,6 +103,9 @@ object DeliveryLimits {
     /** Messages written and not yet acked end to end (or being written) per peer. */
     const val WINDOW = 16
     const val HOP_ACK_TIMEOUT_MS = 5_000L
+
+    /** 5 s, then 10 s, then 20 s for a message whose hop ack keeps not coming (ADR-028). */
+    fun hopAckTimeoutMs(timeouts: Int): Long = HOP_ACK_TIMEOUT_MS shl timeouts.coerceAtMost(2)
     const val ACK_TIMEOUT_MS = 30_000L
     const val BACKPRESSURE_RETRY_MS = 1_000L
 
@@ -118,6 +128,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
             is DeliveryEvent.Reachable -> reachable(state, event, effects)
             is DeliveryEvent.Transmitted -> transmitted(state, event, effects)
             is DeliveryEvent.HopAcked -> hopAcked(state, event, effects)
+            is DeliveryEvent.Written -> written(state, event, effects)
             is DeliveryEvent.LinkDropped -> linkDropped(state, event, effects)
             is DeliveryEvent.SessionEstablished -> sessionEstablished(state, event, effects)
             is DeliveryEvent.Acked -> acked(state, event, effects)
@@ -165,14 +176,15 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         if (!entry.transmitting) return null
         val next = when (val result = event.result) {
             is SessionSendResult.Sent -> {
+                // The hop-ack timer starts when the frames leave our queue (Written), not now.
                 effects += DeliveryEffect.Persist(entry.id, DeliveryStatus.Sending, result.packetIds.first())
-                effects += DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(entry.id), DeliveryLimits.HOP_ACK_TIMEOUT_MS)
                 state.put(
                     entry.copy(
                         transmitting = false,
                         attempts = entry.attempts + 1,
                         link = result.link,
                         unacked = result.packetIds.toSet(),
+                        unwritten = result.packetIds.toSet(),
                     ),
                 )
             }
@@ -199,12 +211,21 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
                 effects += DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(entry.id))
                 effects += DeliveryEffect.Persist(entry.id, DeliveryStatus.Sent)
                 effects += DeliveryEffect.StartTimer(DeliveryTimer.AckTimeout(entry.id), DeliveryLimits.ACK_TIMEOUT_MS)
-                next.put(entry.copy(status = DeliveryStatus.Sent, link = null, unacked = emptySet()))
+                next.put(entry.copy(status = DeliveryStatus.Sent, link = null, unacked = emptySet(), unwritten = emptySet(), hopTimeouts = 0))
             } else {
                 next.put(entry.copy(unacked = left))
             }
         }
         return next
+    }
+
+    private fun written(state: DeliveryState, event: DeliveryEvent.Written, effects: MutableList<DeliveryEffect>): DeliveryState {
+        val entry = state.entries.values.firstOrNull { it.written && event.packetId in it.unwritten } ?: return state
+        val left = entry.unwritten - event.packetId
+        if (left.isEmpty()) {
+            effects += DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(entry.id), DeliveryLimits.hopAckTimeoutMs(entry.hopTimeouts))
+        }
+        return state.put(entry.copy(unwritten = left))
     }
 
     private fun linkDropped(state: DeliveryState, event: DeliveryEvent.LinkDropped, effects: MutableList<DeliveryEffect>): DeliveryState {
@@ -257,7 +278,8 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         return when (timer) {
             is DeliveryTimer.HopAckTimeout -> {
                 val entry = state.entries[timer.id]?.takeIf { it.written } ?: return state
-                val next = requeue(state.copy(hopAckTimeouts = state.hopAckTimeouts + 1), entry, effects)
+                var next = requeue(state.copy(hopAckTimeouts = state.hopAckTimeouts + 1), entry, effects)
+                next = next.put(next.entries.getValue(entry.id).copy(hopTimeouts = entry.hopTimeouts + 1))
                 settle(next, entry.to, effects)
             }
             is DeliveryTimer.AckTimeout -> {
@@ -277,7 +299,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
     private fun requeue(state: DeliveryState, entry: Delivery, effects: MutableList<DeliveryEffect>): DeliveryState {
         effects += DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(entry.id))
         effects += DeliveryEffect.Persist(entry.id, DeliveryStatus.Queued)
-        return state.put(entry.copy(status = DeliveryStatus.Queued, link = null, unacked = emptySet()))
+        return state.put(entry.copy(status = DeliveryStatus.Queued, link = null, unacked = emptySet(), unwritten = emptySet()))
     }
 
     /**

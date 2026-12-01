@@ -29,6 +29,9 @@ interface MeshRouter {
     /** Hop acks from neighbors (ADR-028), by packet id. */
     val hopAcks: Flow<HopAck>
 
+    /** Packet ids whose frame left our link queue (the hop-ack timer starts then, ADR-028). */
+    val written: Flow<Long>
+
     /** Directed send to a neighbor; fragments when the packet would exceed 1 024 B. Never suspends. */
     fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean = false): MeshSendResult
 }

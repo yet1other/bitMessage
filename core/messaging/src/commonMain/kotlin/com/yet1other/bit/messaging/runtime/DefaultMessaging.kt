@@ -193,6 +193,7 @@ class DefaultMessaging(
             }
         }
         scope.launch { mesh.hopAcks.collect { delivery.offer(DeliveryEvent.HopAcked(it.packetIds)) } }
+        scope.launch { mesh.written.collect { delivery.offer(DeliveryEvent.Written(it)) } }
         scope.launch {
             var before = emptySet<LinkId>()
             links.links.collect { ready ->

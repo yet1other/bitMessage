@@ -24,6 +24,7 @@ data class Impairment(
     val reorder: Double = 0.0,
     val delayMs: IntRange = 5..40,
     val maxSegment: Int = 182,
+    val writeDelayMs: Long = 8,
 )
 
 /**
@@ -236,7 +237,7 @@ class FakeRadio internal constructor(
     }
 
     override suspend fun write(ref: RadioDeviceRef, segment: ByteArray): WriteResult {
-        delay(WRITE_DELAY_MS) // one connection event per write
+        delay(air.impairment.writeDelayMs) // one connection event per write
         val connection = air.connectionFor(this, ref) ?: return WriteResult.Disconnected
         if (segment.size > air.impairment.maxSegment) return WriteResult.Failed("payload too large")
         air.carry(this, connection, segment)
@@ -247,6 +248,5 @@ class FakeRadio internal constructor(
         const val SCAN_INTERVAL_MS = 1_000L
         const val CONNECT_DELAY_MS = 50L
         const val SETUP_DELAY_MS = 100L
-        const val WRITE_DELAY_MS = 8L
     }
 }

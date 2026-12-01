@@ -15,8 +15,11 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
     /** Whole frames from Ready links, Control frames excluded (the manager consumes them). */
     val inbound: Flow<InboundFrame>
 
-    /** Never suspends. [TrafficClass] picks the queue and its bound (architecture §8.5). */
-    fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass): SendResult
+    /**
+     * Never suspends. [TrafficClass] picks the queue and its bound (architecture §8.5). [onWritten] runs when
+     * the frame left the queue and went to the radio (the hop-ack timer starts then, ADR-028).
+     */
+    fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass, onWritten: (() -> Unit)? = null): SendResult
 
     /** Hop acks received: the neighbor on [HopAck.link] has custody of these packets (ADR-028). */
     val hopAcks: Flow<HopAck>

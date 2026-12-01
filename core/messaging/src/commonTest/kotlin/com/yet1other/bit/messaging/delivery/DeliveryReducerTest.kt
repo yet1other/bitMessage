@@ -29,11 +29,12 @@ class DeliveryReducerTest {
 
     private fun run() = Run(reducer, DeliveryState())
 
-    /** Reachable, enqueued, transmitted on [linkA] as packet [packet]; effects cleared. */
+    /** Reachable, enqueued, transmitted on [linkA] as packet [packet] and out of the queue; effects cleared. */
     private fun written(n: Int = 1, packet: Long = 100L + n) = run().on(
         DeliveryEvent.Reachable(setOf(sam)),
         DeliveryEvent.Enqueued(id(n), sam),
         DeliveryEvent.Transmitted(id(n), sent(packet)),
+        DeliveryEvent.Written(packet),
     ).also { it.take() }
 
     @Test
@@ -58,13 +59,10 @@ class DeliveryReducerTest {
 
         r.on(DeliveryEvent.Transmitted(id(1), sent(99)))
         assertEquals(DeliveryStatus.Sending, r.status(id(1)), "written is not Sent (ADR-028)")
-        assertEquals(
-            listOf(
-                DeliveryEffect.Persist(id(1), DeliveryStatus.Sending, 99),
-                DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 5_000),
-            ),
-            r.take(),
-        )
+        assertEquals(listOf(DeliveryEffect.Persist(id(1), DeliveryStatus.Sending, 99)), r.take(), "no timer while queued")
+
+        r.on(DeliveryEvent.Written(99))
+        assertEquals(listOf(DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 5_000)), r.take())
 
         r.on(DeliveryEvent.HopAcked(listOf(99)))
         assertEquals(DeliveryStatus.Sent, r.status(id(1)))
@@ -161,6 +159,31 @@ class DeliveryReducerTest {
 
         r.on(DeliveryEvent.HopAcked(listOf(7)))
         assertEquals(DeliveryStatus.Sending, r.status(id(1)), "the old attempt's ack is ignored")
+    }
+
+    @Test
+    fun theTimerStartsWhenTheLastPacketLeavesTheQueue() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
+        r.on(DeliveryEvent.Transmitted(id(1), sent(1, 2, 3))).take()
+
+        r.on(DeliveryEvent.Written(1), DeliveryEvent.Written(2))
+        assertTrue(r.take().isEmpty(), "packet 3 is still queued behind other data")
+        r.on(DeliveryEvent.Written(3))
+        assertEquals(listOf(DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 5_000)), r.take())
+    }
+
+    @Test
+    fun repeatedHopAckTimeoutsBackOffAndAHopAckResetsThem() {
+        val r = written(packet = 1)
+        r.on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(1))), DeliveryEvent.Transmitted(id(1), sent(2)), DeliveryEvent.Written(2))
+        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 10_000) in r.take())
+        r.on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(1))), DeliveryEvent.Transmitted(id(1), sent(3)), DeliveryEvent.Written(3))
+        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 20_000) in r.take())
+        r.on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(1))), DeliveryEvent.Transmitted(id(1), sent(4)), DeliveryEvent.Written(4))
+        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 20_000) in r.take(), "capped at 20 s")
+
+        r.on(DeliveryEvent.HopAcked(listOf(4)))
+        assertEquals(0, r.state.entries.getValue(id(1)).hopTimeouts)
     }
 
     @Test

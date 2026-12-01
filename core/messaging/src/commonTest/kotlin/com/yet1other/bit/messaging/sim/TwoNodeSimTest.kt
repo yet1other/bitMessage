@@ -223,6 +223,30 @@ class TwoNodeSimTest {
     }
 
     @Test
+    fun bulkDataAndATextOnOneSlowLinkCauseNoFalseRequeue() = runTest(timeout = 10.minutes) {
+        // A slow link (182-byte segments, 400 ms each, ~450 B/s): 6 long texts (~24 KB, the bulk stand-in until
+        // file transfer in M7) queue for well over 5 s, then a short text. ADR-028: the hop-ack timer starts when
+        // a frame leaves our queue, so time spent waiting behind the bulk never counts as a lost hop ack.
+        val p = pair(seed = 10, Impairment(maxSegment = 182, writeDelayMs = 400))
+        linked(p)
+        val chat = p.a.chatWith(p.b)
+        val bulk = (1..6).map { "bulk $it " + "x".repeat(4_000) }
+        bulk.forEach { p.a.send(chat, it) }
+        p.a.send(chat, "short text")
+        runCurrent()
+
+        awaitUntil("all delivered", maxMs = 3 * 60_000L) {
+            val status = p.a.sentStatus()
+            (bulk + "short text").all { status[it] == "DELIVERED" }
+        }
+        val d = p.a.runtime.diagnostics()
+        assertEquals(0, d.hopAckTimeouts, "no hop-ack timeout while the link works")
+        assertEquals(0, d.requeuedOnLinkDrop)
+        assertEquals(0, p.b.runtime.diagnostics().inbox.duplicateMessagesReceived, "nothing sent twice")
+        assertEquals(7, p.b.received().size)
+    }
+
+    @Test
     fun aLongTextIsFragmentedAndArrivesWhole() = runTest(timeout = 5.minutes) {
         val p = pair(seed = 8, Impairment(maxSegment = 182))
         linked(p)
