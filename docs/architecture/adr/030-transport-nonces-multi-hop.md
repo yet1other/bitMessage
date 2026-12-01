@@ -50,6 +50,23 @@ does not touch it (since M2 only a peer with no Ready link starts over; M3 repla
 directory). Rekey after 2^20 messages or 24 h; the previous receive keys are kept for 60 s for packets already
 on the way (§4.2).
 
+**A message that does not open.** It is dropped with no state change, with one exception: a new handshake
+starts only when all of these hold: (a) we are the responder of a handshake and still wait for message 3 (the
+initiator is done once it wrote message 3, so a transport message from it means message 3 was lost); (b) the
+packet came directly from that peer (hops = 0) on the link our session with it uses; (c) no such restart for this
+peer in the last 5 s. A relayed packet that does not open never changes state: anyone on the path could send one.
+
+**Handshakes over several hops.** Each message of the handshake is a directed packet like any other and may be
+lost:
+- the initiator sends message 1 again after 3 s, 6 s and 12 s while message 2 has not come (same ephemeral key,
+  so a late message 2 still matches);
+- the responder answers a repeated message 1 of the same handshake (same ephemeral key) with its stored message
+  2 instead of a new handshake;
+- message 3 is not repeated: the responder restarts by the rule above;
+- the whole attempt has a deadline of 20 s (§4.2), after which it fails and backs off 5, 15, 60 s;
+- an established session stays in use until a new handshake finishes and passes the ADR-029 check; a message 1
+  (also a replayed one) never replaces it.
+
 **Window size.** 1 024 covers the reorder depth of a 7-hop mesh at the M3 rates (a few messages per second per
 peer); the device runs of M3 check it with counter `replays` (too old).
 

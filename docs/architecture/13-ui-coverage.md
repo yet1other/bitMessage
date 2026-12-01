@@ -36,7 +36,9 @@ Every screen and state in the design canvas, mapped to the domain data and the m
 ## Status icon map
 
 From the design's status icon map (`Icons.dc.html`, given by the developer on 2026-11-27). Material Symbols
-Rounded, sizes 20 / 24 / 28 / 32, `opsz` = size, `wght` 400, `GRAD` 0. FILL 0 and colour `on-surface-variant`
+Rounded, sizes 20 / 24 / 28 / 32, `opsz` = size, `wght` 400, `GRAD` 0. In code the glyphs are vector XML from
+google/material-design-icons, which has opsz 20, 24, 40 and 48 only: 14-20 dp icons use opsz 20, 24 dp icons
+opsz 24, and the 32 dp heroes also use opsz 24 (decided by the developer, 2026-12-01). FILL 0 and colour `on-surface-variant`
 unless stated. The screen-reader label is the status name. Each icon maps to exactly one domain value.
 
 | Group | Status | Icon | Colour / fill | Domain source |
