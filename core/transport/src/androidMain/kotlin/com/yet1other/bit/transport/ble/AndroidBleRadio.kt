@@ -15,5 +15,6 @@ fun androidBleRadio(context: Context): BleRadio {
         engine = AndroidEngine(app),
         peripheral = createBlueFalconPeripheral(app),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        engineDiscoversOnConnect = true, // AndroidEngine's autoDiscoverAllServicesAndCharacteristics (default)
     )
 }

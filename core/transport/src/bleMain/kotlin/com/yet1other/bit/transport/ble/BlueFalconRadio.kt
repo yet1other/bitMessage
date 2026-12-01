@@ -16,6 +16,7 @@ import dev.bluefalcon.core.CharacteristicWriteType
 import dev.bluefalcon.core.NotificationSubscriptionResult
 import dev.bluefalcon.core.ScanConfig
 import dev.bluefalcon.core.ServiceDiscoveryPhase
+import dev.bluefalcon.core.ServiceDiscoveryUpdate
 import dev.bluefalcon.core.ServiceFilter
 import dev.bluefalcon.peripheral.AdvertiseConfig
 import dev.bluefalcon.peripheral.AdvertiseMode
@@ -67,6 +68,12 @@ class BlueFalconRadio(
     private val engine: BlueFalconEngine,
     private val peripheral: BlueFalconPeripheral,
     private val scope: CoroutineScope,
+    /**
+     * The engine discovers services by itself after connect (Blue Falcon's Android engine does, its Apple engine
+     * does not). Then we wait for that discovery and never start a second one: a second discovery replaces the
+     * characteristic objects under us (docs/drafts: the Blue Falcon issue).
+     */
+    private val engineDiscoversOnConnect: Boolean = false,
 ) : BleRadio {
 
     private val eventChannel = Channel<RadioEvent>(EVENT_BUFFER)
@@ -229,11 +236,16 @@ class BlueFalconRadio(
         return withTimeout(SETUP_TIMEOUT_MS.milliseconds) {
             // Read services from the peripheral object the discovery event carries: the engine updates that one.
             var discovered: BluetoothPeripheral = p
+            val ours: (ServiceDiscoveryUpdate) -> Boolean = {
+                it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered &&
+                    it.peripheral.services.any { s -> s.uuid == GattProfile.SERVICE }
+            }
+            if (engineDiscoversOnConnect && discovered.services.none { it.uuid == GattProfile.SERVICE }) {
+                withTimeoutOrNull(AUTO_DISCOVERY_WAIT_MS.milliseconds) { engine.serviceDiscoveryUpdates.first(ours) }
+                    ?.let { discovered = it.peripheral }
+            }
             if (discovered.services.none { it.uuid == GattProfile.SERVICE }) {
-                discovered = awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }) {
-                    it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered &&
-                        it.peripheral.services.any { s -> s.uuid == GattProfile.SERVICE }
-                }.peripheral
+                discovered = awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }, predicate = ours).peripheral
             }
             var service = discovered.services.first { it.uuid == GattProfile.SERVICE }
             if (service.characteristics.none { it.uuid == GattProfile.TX } || service.characteristics.none { it.uuid == GattProfile.RX }) {
@@ -457,6 +469,7 @@ class BlueFalconRadio(
         const val CONNECT_TIMEOUT_MS = 10_000L
         const val SETUP_TIMEOUT_MS = 15_000L
         const val MTU_WAIT_MS = 2_000L
+        const val AUTO_DISCOVERY_WAIT_MS = 5_000L
         const val SUBSCRIBE_ATTEMPTS = 4
         const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L
