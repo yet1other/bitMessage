@@ -6,6 +6,7 @@ import com.yet1other.bit.di.createAndroidAppGraph
 
 /** Owns the app graph for the process; activities take the root factory from it. */
 class BitMessageApplication : Application() {
-    val graph: AppGraph by lazy { createAndroidAppGraph(this, BuildMode.sessions) }
+    val bluetooth: AndroidBluetoothAccess by lazy { AndroidBluetoothAccess(this) }
+    val graph: AppGraph by lazy { createAndroidAppGraph(this, bluetooth) }
     val debugLinks: (String) -> Unit by lazy { BuildMode.debugLinks(graph) }
 }

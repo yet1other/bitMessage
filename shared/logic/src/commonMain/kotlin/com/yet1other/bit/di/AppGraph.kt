@@ -1,7 +1,7 @@
 package com.yet1other.bit.di
 
+import com.yet1other.bit.domain.identity.IdentityRepository
 import com.yet1other.bit.feature.root.RootComponent
-import com.yet1other.bit.messaging.MeshRuntime
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.runtime.DefaultMessaging
 
@@ -12,12 +12,15 @@ import com.yet1other.bit.messaging.runtime.DefaultMessaging
 interface AppGraph {
     val rootComponentFactory: RootComponent.Factory
 
-    /** Started once by the app (Android: after the Bluetooth permissions; iOS: at launch). */
-    val meshRuntime: MeshRuntime
+    /**
+     * Read at launch: it starts the mesh once an identity exists and Bluetooth is allowed (no app starts the
+     * runtime itself any more).
+     */
+    val identityRepository: IdentityRepository
 
-    /** For the debug tools of raw-mode builds. */
+    /** For the debug tools of debug builds. */
     val messaging: Messaging
 
-    /** The M1 counters as one line, no identifiers (debug tools). */
+    /** The counters as one line, no identifiers (debug tools). */
     fun diagnostics(): String = (messaging as? DefaultMessaging)?.diagnostics()?.toString().orEmpty()
 }

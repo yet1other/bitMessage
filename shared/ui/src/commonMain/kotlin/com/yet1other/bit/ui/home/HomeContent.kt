@@ -42,12 +42,13 @@ import com.yet1other.bit.ui.common.DeliveryStatusIcon
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun HomeContent(component: HomeComponent, modifier: Modifier = Modifier) {
+fun HomeContent(component: HomeComponent, modifier: Modifier = Modifier, bottomBar: @Composable () -> Unit = {}) {
     val model by component.model.subscribeAsState()
 
     Scaffold(
         modifier = modifier,
         topBar = { TopAppBar(title = { Text(stringResource(Res.string.home_title)) }) },
+        bottomBar = bottomBar,
     ) { padding ->
         if (model.rows.isEmpty()) {
             EmptyHome(Modifier.padding(padding))

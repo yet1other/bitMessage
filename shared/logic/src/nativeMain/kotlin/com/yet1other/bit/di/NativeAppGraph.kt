@@ -2,7 +2,8 @@ package com.yet1other.bit.di
 
 import com.yet1other.bit.database.driver.DatabaseDriverFactory
 import com.yet1other.bit.database.driver.nativeDatabaseDriverFactory
-import com.yet1other.bit.messaging.session.SessionLayerFactory
+import com.yet1other.bit.domain.device.BluetoothAccess
+import com.yet1other.bit.domain.settings.AppVersion
 import com.yet1other.bit.transport.radio.BleRadio
 import com.yet1other.bit.vault.SecretStore
 import com.yet1other.bit.vault.nativeSecretStore
@@ -11,6 +12,7 @@ import dev.zacsweers.metro.DependencyGraph
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.createGraphFactory
+import platform.Foundation.NSBundle
 
 /** The graph of the Apple apps (iOS now, macOS when its target is added). */
 @DependencyGraph(AppScope::class)
@@ -23,12 +25,16 @@ internal interface NativeAppGraph : AppGraph {
     @Provides
     fun secretStore(): SecretStore = nativeSecretStore()
 
+    @Provides
+    fun appVersion(): AppVersion =
+        AppVersion(NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: "")
+
     @DependencyGraph.Factory
     fun interface Factory {
-        fun create(@Provides radio: BleRadio, @Provides sessions: SessionLayerFactory): NativeAppGraph
+        fun create(@Provides radio: BleRadio, @Provides bluetooth: BluetoothAccess): NativeAppGraph
     }
 }
 
-/** [radio] is the platform radio (`appleBleRadio()` on iOS); [sessions] comes from the build (ADR-027). */
-fun createNativeAppGraph(radio: BleRadio, sessions: SessionLayerFactory): AppGraph =
-    createGraphFactory<NativeAppGraph.Factory>().create(radio, sessions)
+/** [radio] and [bluetooth] are platform parts (CoreBluetooth on iOS). */
+fun createNativeAppGraph(radio: BleRadio, bluetooth: BluetoothAccess): AppGraph =
+    createGraphFactory<NativeAppGraph.Factory>().create(radio, bluetooth)

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +41,8 @@ import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.action_back
 import com.yet1other.bit.resources.action_send
 import com.yet1other.bit.resources.chat_empty
+import com.yet1other.bit.resources.chat_encrypted
+import com.yet1other.bit.resources.ic_lock
 import com.yet1other.bit.resources.composer_hint
 import com.yet1other.bit.resources.ic_arrow_back
 import com.yet1other.bit.resources.ic_send
@@ -67,11 +70,22 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier) {
                 title = {
                     Column {
                         Text(stringResource(Res.string.peer_name, model.peerCode))
-                        Text(
-                            text = stringResource(if (model.nearby) Res.string.reach_nearby else Res.string.reach_not_nearby),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (model.nearby) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(if (model.nearby) Res.string.reach_nearby else Res.string.reach_not_nearby),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (model.nearby) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (model.encrypted) {
+                                // §4.2: Established session → lock icon, "End-to-end encrypted" as its label.
+                                Icon(
+                                    painterResource(Res.drawable.ic_lock),
+                                    contentDescription = stringResource(Res.string.chat_encrypted),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 },
             )

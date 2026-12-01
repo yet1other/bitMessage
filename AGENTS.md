@@ -4,8 +4,7 @@ A Kotlin Multiplatform app for **Android and iOS** with a shared **Compose Multi
 JetBrains KMP wizard (Android + iOS, shared Compose UI, tests); the build conventions, `core/` modules and
 architecture are the ones every project of ours uses (Decompose + MVIKotlin + Metro).
 
-The `Note` feature (`core/domain/.../note`, `feature/home`) is a sample that runs through every layer.
-Replace it with the real domain; keep the shape.
+The template's `Note` sample is gone (M1); `feature/home` and `feature/chat` show the shape every feature keeps.
 
 ## Architecture documents
 
@@ -36,9 +35,20 @@ Clean Architecture, SOLID, KISS, YAGNI. In practice:
 | `:core:domain` | `core/domain` | Entities, value classes, repository interfaces, pure rules. Plain Kotlin |
 | `:core:data` | `core/data` | Repository implementations over the database (and the network when there is one) |
 | `:core:database` | `core/database` | SQLDelight `AppDatabase`, DAO interfaces, `SqlDriverFactory` (platform drivers) |
-| `:core:resources` | `core/resources` | Compose resources (strings, images; `Res` is public) and `AppTheme` |
-| `:feature:root` | `feature/root` | `RootComponent`: the child stack of full-screen destinations |
-| `:feature:home` | `feature/home` | The sample feature: component, store, mapper, bindings |
+| `:core:resources` | `core/resources` | Compose resources (strings, images; `Res` is public), `AppTheme`, the identity palette |
+| `:core:transport` | `core/transport` | BLE links (Blue Falcon in `bleMain`), link frames incl. LINK_ACK, the link state machine |
+| `:core:mesh` | `core/mesh` | Packet codec, TLV, fragments, dedup, hop acks; 1 hop until M3 |
+| `:core:crypto` | `core/crypto` | Noise XX, transport cipher, fingerprint on cryptography-kotlin (JDK + BC / CryptoKit). No I/O, no coroutines |
+| `:core:vault` | `core/vault` | `KeyVault` over KSafe: the identity keys |
+| `:core:protocol` | `core/protocol` | `SessionManager` (one Noise session per peer) behind `SessionLayer` |
+| `:core:messaging` | `core/messaging` | Outbox, delivery state machine, receiver, the runtime that builds the stack |
+| `:core:debugtools` | `core/debugtools` | Device-test deep links; debug builds only (release checks guard it) |
+| `:core:testing` | `core/testing` | Fake radio, simulated air, in-memory stores (test source sets only) |
+| `:feature:root` | `feature/root` | `RootComponent`: onboarding until the identity is Ready, then the tabs and chats |
+| `:feature:onboarding` | `feature/onboarding` | C1 onboarding |
+| `:feature:home` | `feature/home` | C2 Home: the chat rows |
+| `:feature:chat` | `feature/chat` | C3 private chat |
+| `:feature:settings` | `feature/settings` | C10 Settings (M2: identity card, Appearance, About) |
 
 KMP targets: Android, `iosArm64`, `iosSimulatorArm64` (set once in `configureKotlinMultiplatform`).
 

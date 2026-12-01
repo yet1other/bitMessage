@@ -55,10 +55,13 @@ include(":core:vault")
 include(":core:messaging")
 include(":core:testing")
 include(":core:crypto")
-// Debug builds only (ADR-027): never a dependency of a release build.
-include(":core:rawmode")
+include(":core:protocol")
+// Debug builds only: the device-test deep links; never a dependency of a release build.
+include(":core:debugtools")
 
 // Features
 include(":feature:root")
 include(":feature:home")
 include(":feature:chat")
+include(":feature:onboarding")
+include(":feature:settings")

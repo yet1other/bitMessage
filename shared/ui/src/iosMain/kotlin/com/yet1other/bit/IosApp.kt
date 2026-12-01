@@ -12,12 +12,12 @@ import platform.UIKit.UIViewController
  * (ApplicationLifecycle, ComposeUIViewController); the graph, root and state live in `AppRoot` (nativeMain).
  */
 class IosApp {
-    private val appRoot = AppRoot(ApplicationLifecycle(), appleBleRadio())
+    private val appRoot = AppRoot(ApplicationLifecycle(), appleBleRadio(), IosBluetoothAccess())
 
     /** `application(_:didFinishLaunchingWithOptions:)` */
     fun start() = appRoot.start()
 
-    /** `.onOpenURL` (debug links of raw-mode builds; ignored otherwise). */
+    /** `.onOpenURL` (debug links of debug builds; ignored otherwise). */
     fun openUrl(url: String) = appRoot.openUrl(url)
 
     /** `application(_:shouldSaveSecureApplicationState:)` */

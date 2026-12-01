@@ -3,7 +3,8 @@ package com.yet1other.bit.di
 import android.content.Context
 import com.yet1other.bit.database.driver.DatabaseDriverFactory
 import com.yet1other.bit.database.driver.androidDatabaseDriverFactory
-import com.yet1other.bit.messaging.session.SessionLayerFactory
+import com.yet1other.bit.domain.device.BluetoothAccess
+import com.yet1other.bit.domain.settings.AppVersion
 import com.yet1other.bit.transport.ble.androidBleRadio
 import com.yet1other.bit.transport.radio.BleRadio
 import com.yet1other.bit.vault.SecretStore
@@ -28,12 +29,16 @@ internal interface AndroidAppGraph : AppGraph {
     @Provides
     fun secretStore(context: Context): SecretStore = androidSecretStore(context)
 
+    @Provides
+    fun appVersion(context: Context): AppVersion =
+        AppVersion(context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty())
+
     @DependencyGraph.Factory
     fun interface Factory {
-        fun create(@Provides context: Context, @Provides sessions: SessionLayerFactory): AndroidAppGraph
+        fun create(@Provides context: Context, @Provides bluetooth: BluetoothAccess): AndroidAppGraph
     }
 }
 
-/** [sessions] comes from the build type: raw mode in debug, [SessionLayerFactory.Unavailable] in release (ADR-027). */
-fun createAndroidAppGraph(context: Context, sessions: SessionLayerFactory): AppGraph =
-    createGraphFactory<AndroidAppGraph.Factory>().create(context.applicationContext, sessions)
+/** [bluetooth] is the app's permission controller (it needs an Activity to ask). */
+fun createAndroidAppGraph(context: Context, bluetooth: BluetoothAccess): AppGraph =
+    createGraphFactory<AndroidAppGraph.Factory>().create(context.applicationContext, bluetooth)

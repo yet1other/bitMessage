@@ -10,6 +10,7 @@ import kotlinx.datetime.toLocalDateTime
 internal fun ChatStore.State.toModel(zone: TimeZone) = ChatComponent.Model(
     peerCode = header?.peerCode.orEmpty(),
     nearby = header?.nearby == true,
+    encrypted = header?.encrypted == true,
     messages = messages.map { it.toRow(zone) },
     text = text,
     canSend = !committing && MessageText.normalize(text) != null,

@@ -10,7 +10,12 @@ import com.yet1other.bit.database.driver.DatabaseDriverFactory
 import com.yet1other.bit.database.driver.DriverResult
 import com.yet1other.bit.domain.chat.ChatRepository
 import com.yet1other.bit.feature.root.RootComponent
-import com.yet1other.bit.messaging.session.SessionLayerFactory
+import com.yet1other.bit.domain.device.BluetoothAccess
+import com.yet1other.bit.domain.device.BluetoothPermission
+import com.yet1other.bit.domain.identity.IdentityState
+import com.yet1other.bit.domain.settings.AppVersion
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import com.yet1other.bit.transport.radio.BleRadio
 import com.yet1other.bit.transport.radio.RadioDeviceRef
 import com.yet1other.bit.transport.radio.RadioEvent
@@ -68,7 +73,14 @@ internal interface TestAppGraph : AppGraph {
     }
 
     @Provides
-    fun sessions(): SessionLayerFactory = SessionLayerFactory.Unavailable
+    fun bluetooth(): BluetoothAccess = object : BluetoothAccess {
+        override val permission = MutableStateFlow(BluetoothPermission.Granted)
+        override suspend fun request() = BluetoothPermission.Granted
+        override fun openSettings() = Unit
+    }
+
+    @Provides
+    fun version(): AppVersion = AppVersion("test")
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -77,12 +89,12 @@ class AppGraphTest {
     private val graph = createGraph<TestAppGraph>()
 
     @Test
-    fun rootStartsOnHome() {
+    fun rootStartsOnOnboardingWithoutAnIdentity() {
         isAssertOnMainThreadEnabled = false
         Dispatchers.setMain(StandardTestDispatcher())
         try {
             val root = graph.rootComponentFactory(DefaultComponentContext(LifecycleRegistry()))
-            assertIs<RootComponent.Child.Home>(root.stack.value.active.instance)
+            assertIs<RootComponent.Child.Waiting>(root.stack.value.active.instance)
         } finally {
             Dispatchers.resetMain()
             isAssertOnMainThreadEnabled = true
@@ -90,8 +102,16 @@ class AppGraphTest {
     }
 
     @Test
-    fun aMessageGoesThroughTheWholeDataLayerAndStaysQueuedWithoutASessionLayer() = runTest {
-        // A chat exists once a peer was seen; here the graph's messaging makes it directly.
+    fun onboardingMakesTheIdentityAndAMessageWithoutASessionStaysQueued() = runTest {
+        assertEquals(IdentityState.NeedsOnboarding, graph.identityRepository.state.filter { it != IdentityState.Loading }.first())
+        val keys = graph.identityRepository.prepare()!!
+        assertEquals(keys, graph.identityRepository.prepare(), "the keys are made once")
+        assertEquals(true, graph.identityRepository.finish("Ruslan"))
+        val ready = graph.identityRepository.state.filter { it is IdentityState.Ready }.first() as IdentityState.Ready
+        assertEquals("Ruslan", ready.identity.nickname)
+        assertEquals(8, ready.identity.keys.fingerprint.split(" ").size)
+
+        // A chat exists once a peer's session was Established; here the graph's messaging makes it directly.
         val chat = graph.messaging.chatWith(com.yet1other.bit.transport.PeerId(0x3F2A000000000001))
 
         graph.chatRepository.sendText(com.yet1other.bit.domain.chat.ChatId(chat), "  hello ")

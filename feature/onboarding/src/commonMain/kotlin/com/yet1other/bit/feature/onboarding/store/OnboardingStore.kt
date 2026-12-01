@@ -1,0 +1,35 @@
+package com.yet1other.bit.feature.onboarding.store
+
+import com.arkivanov.mvikotlin.core.store.Store
+import com.yet1other.bit.domain.identity.IdentityKeysView
+import com.yet1other.bit.feature.onboarding.OnboardingComponent.Step
+
+internal interface OnboardingStore : Store<OnboardingStore.Intent, OnboardingStore.State, Nothing> {
+
+    sealed interface Intent {
+        data object Primary : Intent
+        data object Secondary : Intent
+        data object Back : Intent
+        data class ChangeNickname(val text: String) : Intent
+    }
+
+    data class State(
+        val step: Step = Step.Welcome,
+        val nickname: String = "",
+        val nicknameError: Boolean = false,
+        val keys: IdentityKeysView? = null,
+        val busy: Boolean = false,
+    )
+
+    sealed interface Action {
+        data object ObservePermission : Action
+    }
+
+    sealed interface Msg {
+        data class StepChanged(val step: Step) : Msg
+        data class NicknameChanged(val text: String) : Msg
+        data class NicknameError(val on: Boolean) : Msg
+        data class KeysReady(val keys: IdentityKeysView) : Msg
+        data class Busy(val on: Boolean) : Msg
+    }
+}

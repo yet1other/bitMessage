@@ -1,0 +1,120 @@
+package com.yet1other.bit.feature.onboarding.store
+
+import com.arkivanov.mvikotlin.core.store.Reducer
+import com.arkivanov.mvikotlin.core.store.SimpleBootstrapper
+import com.arkivanov.mvikotlin.core.store.Store
+import com.arkivanov.mvikotlin.core.store.StoreFactory
+import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineExecutor
+import com.yet1other.bit.domain.device.BluetoothAccess
+import com.yet1other.bit.domain.device.BluetoothPermission
+import com.yet1other.bit.domain.identity.IdentityRepository
+import com.yet1other.bit.domain.identity.Nickname
+import com.yet1other.bit.feature.onboarding.OnboardingComponent.Step
+import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.launch
+
+@Inject
+internal class OnboardingStoreFactory(
+    private val storeFactory: StoreFactory,
+    private val identity: IdentityRepository,
+    private val bluetooth: BluetoothAccess,
+) {
+    fun create(): OnboardingStore =
+        object : OnboardingStore, Store<OnboardingStore.Intent, OnboardingStore.State, Nothing> by storeFactory.create(
+            name = "OnboardingStore",
+            initialState = OnboardingStore.State(),
+            bootstrapper = SimpleBootstrapper(OnboardingStore.Action.ObservePermission),
+            executorFactory = { ExecutorImpl() },
+            reducer = ReducerImpl,
+        ) {}
+
+    private inner class ExecutorImpl :
+        CoroutineExecutor<OnboardingStore.Intent, OnboardingStore.Action, OnboardingStore.State, OnboardingStore.Msg, Nothing>() {
+
+        override fun executeAction(action: OnboardingStore.Action) {
+            // Back from the system settings with Bluetooth allowed: leave the blocking screen.
+            scope.launch {
+                bluetooth.permission.collect { permission ->
+                    if (permission == BluetoothPermission.Granted && state().step == Step.BluetoothRefused) toIdentity()
+                }
+            }
+        }
+
+        override fun executeIntent(intent: OnboardingStore.Intent) {
+            val state = state()
+            if (state.busy) return
+            when (intent) {
+                is OnboardingStore.Intent.ChangeNickname -> {
+                    dispatch(OnboardingStore.Msg.NicknameChanged(intent.text))
+                    if (state.nicknameError && Nickname.normalize(intent.text) != null) {
+                        dispatch(OnboardingStore.Msg.NicknameError(false))
+                    }
+                }
+                OnboardingStore.Intent.Primary -> when (state.step) {
+                    Step.Welcome -> dispatch(OnboardingStore.Msg.StepChanged(Step.HowItWorks))
+                    Step.HowItWorks -> dispatch(OnboardingStore.Msg.StepChanged(Step.Permissions))
+                    Step.Permissions -> askBluetooth()
+                    Step.BluetoothRefused -> bluetooth.openSettings()
+                    Step.Identity, Step.MyQrCode -> start()
+                }
+                OnboardingStore.Intent.Secondary -> if (state.step == Step.Identity) {
+                    dispatch(OnboardingStore.Msg.StepChanged(Step.MyQrCode))
+                }
+                OnboardingStore.Intent.Back -> back(state.step)?.let { dispatch(OnboardingStore.Msg.StepChanged(it)) }
+            }
+        }
+
+        private fun askBluetooth() {
+            dispatch(OnboardingStore.Msg.Busy(true))
+            scope.launch {
+                val result = bluetooth.request()
+                dispatch(OnboardingStore.Msg.Busy(false))
+                if (result == BluetoothPermission.Granted) toIdentity() else dispatch(OnboardingStore.Msg.StepChanged(Step.BluetoothRefused))
+            }
+        }
+
+        /** Step 4 shows the colour of the key, so the keys are made when it opens (ADR-005: only here). */
+        private fun toIdentity() {
+            dispatch(OnboardingStore.Msg.StepChanged(Step.Identity))
+            if (state().keys != null) return
+            dispatch(OnboardingStore.Msg.Busy(true))
+            scope.launch {
+                identity.prepare()?.let { dispatch(OnboardingStore.Msg.KeysReady(it)) }
+                dispatch(OnboardingStore.Msg.Busy(false))
+            }
+        }
+
+        private fun start() {
+            val state = state()
+            if (Nickname.normalize(state.nickname) == null) {
+                dispatch(OnboardingStore.Msg.NicknameError(true))
+                if (state.step == Step.MyQrCode) dispatch(OnboardingStore.Msg.StepChanged(Step.Identity))
+                return
+            }
+            dispatch(OnboardingStore.Msg.Busy(true))
+            scope.launch {
+                // Success moves the identity to Ready and the root leaves onboarding.
+                if (!identity.finish(state.nickname)) dispatch(OnboardingStore.Msg.Busy(false))
+            }
+        }
+
+        private fun back(step: Step): Step? = when (step) {
+            Step.Welcome -> null
+            Step.HowItWorks -> Step.Welcome
+            Step.Permissions -> Step.HowItWorks
+            Step.BluetoothRefused, Step.Identity -> Step.Permissions
+            Step.MyQrCode -> Step.Identity
+        }
+    }
+
+    private object ReducerImpl : Reducer<OnboardingStore.State, OnboardingStore.Msg> {
+        override fun OnboardingStore.State.reduce(msg: OnboardingStore.Msg): OnboardingStore.State =
+            when (msg) {
+                is OnboardingStore.Msg.StepChanged -> copy(step = msg.step)
+                is OnboardingStore.Msg.NicknameChanged -> copy(nickname = msg.text)
+                is OnboardingStore.Msg.NicknameError -> copy(nicknameError = msg.on)
+                is OnboardingStore.Msg.KeysReady -> copy(keys = msg.keys)
+                is OnboardingStore.Msg.Busy -> copy(busy = msg.on)
+            }
+    }
+}

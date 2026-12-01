@@ -10,6 +10,7 @@ class PreviewChatComponent(
     model: ChatComponent.Model = ChatComponent.Model(
         peerCode = "3F2A",
         nearby = true,
+        encrypted = true,
         messages = listOf(
             ChatComponent.Message(MessageKey("1"), "Are you at the station?", mine = false, status = null, time = "14:01"),
             ChatComponent.Message(MessageKey("2"), "On my way", mine = true, status = DeliveryStatus.Delivered, time = "14:02"),
