@@ -324,7 +324,14 @@ class BlueFalconRadio(
             val entry = ServerSession(session)
             stateLock.withLock { sessions[session.id.value] = entry }
             entry.watch = scope.launch {
-                launch { session.subscriptions.collect { if (TX_ID in it) reportReady(entry) } }
+                // iOS keeps the session of a central across its reconnects and has no disconnect callback for a
+                // peripheral: the unsubscribe is the only sign the central is gone, and a new subscribe on the
+                // same session is a new link (device run 2026-12-01: no LINK_HELLO after a reconnect).
+                launch {
+                    session.subscriptions.collect { subscribed ->
+                        if (TX_ID in subscribed) reportReady(entry) else linkEnded(entry)
+                    }
+                }
                 session.state.first { it == SessionState.Closed }
                 serverSessionGone(session.id.value)
             }
@@ -341,10 +348,16 @@ class BlueFalconRadio(
         emit(RadioEvent.PeripheralReady(RadioDeviceRef.Session(entry.session.id.value), max))
     }
 
+    /** The central unsubscribed from TX: its link is over (the session may get a new one later). */
+    private suspend fun linkEnded(entry: ServerSession) {
+        val wasOpen = stateLock.withLock { entry.reportedReady.also { entry.reportedReady = false } }
+        if (wasOpen) emit(RadioEvent.Disconnected(RadioDeviceRef.Session(entry.session.id.value)))
+    }
+
     private suspend fun serverSessionGone(id: String) {
         val entry = stateLock.withLock { sessions.remove(id) } ?: return
         entry.watch?.cancel()
-        emit(RadioEvent.Disconnected(RadioDeviceRef.Session(id)))
+        linkEnded(entry)
     }
 
     private suspend fun onRequest(request: GattServerRequest) {
