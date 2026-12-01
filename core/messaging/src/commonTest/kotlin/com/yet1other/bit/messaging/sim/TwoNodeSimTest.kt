@@ -247,6 +247,26 @@ class TwoNodeSimTest {
     }
 
     @Test
+    fun bothPhonesWithQueuedMessagesMeetAndEndWithOneSession() = runTest(timeout = 5.minutes) {
+        // Messages do not start handshakes: the link does (ADR-029), so queued messages on both sides change
+        // nothing in who initiates. One session forms, and both queues drain once.
+        val p = pair(seed = 11)
+        linked(p)
+        p.air.setInRange("A", "B", false)
+        awaitUntil("out of range", maxMs = 120_000) { p.a.runtime.nearby.value.isEmpty() && p.b.runtime.nearby.value.isEmpty() }
+        val ab = burst(p.a, p.b, 20, "A→B")
+        val ba = burst(p.b, p.a, 20, "B→A")
+        val handshakesBefore = listOf(p.a, p.b).sumOf { it.runtime.diagnostics().sessions.handshakesStarted }
+
+        p.air.setInRange("A", "B", true)
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 60_000)
+        assertExactlyOnce(p.b, p.a, ba, withinMs = 10_000)
+        val started = listOf(p.a, p.b).sumOf { it.runtime.diagnostics().sessions.handshakesStarted } - handshakesBefore
+        assertEquals(1, started, "one handshake for the new link")
+        assertEquals(0, listOf(p.a, p.b).sumOf { it.runtime.diagnostics().sessions.handshakeFailures })
+    }
+
+    @Test
     fun aLongTextIsFragmentedAndArrivesWhole() = runTest(timeout = 5.minutes) {
         val p = pair(seed = 8, Impairment(maxSegment = 182))
         linked(p)

@@ -45,6 +45,8 @@ sealed interface SessionSendResult {
 
 /** Session counters of architecture §9.3 (no identifiers). */
 data class SessionCounters(
+    /** Message 1 written (this side initiated). */
+    val handshakesStarted: Long = 0,
     val handshakesCompleted: Long = 0,
     val handshakeFailures: Long = 0,
     val identityBindFailures: Long = 0,

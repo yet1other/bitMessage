@@ -3,7 +3,6 @@ package com.yet1other.bit.protocol
 import com.yet1other.bit.common.Log
 import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.Timers
-import com.yet1other.bit.crypto.Fingerprint
 import com.yet1other.bit.crypto.HandshakeResult
 import com.yet1other.bit.crypto.HandshakeStep
 import com.yet1other.bit.crypto.IdentityProof
@@ -47,6 +46,8 @@ class SessionManager(
     private val scope: CoroutineScope,
     private val clock: MonotonicClock,
     private val ephemerals: () -> KeyPair = X25519::generate,
+    /** How long the higher PeerId waits for the lower one's message 1 before it initiates too. */
+    private val fallbackMs: Long = FALLBACK_MS,
 ) : SessionLayer {
 
     private val self = PeerId.of(identity.peerId)
@@ -140,7 +141,7 @@ class SessionManager(
             if (self < peer) {
                 initiate(session)
             } else {
-                timers.start(SessionTimer.Fallback(peer, session.generation), clock.nowMs() + FALLBACK_MS)
+                timers.start(SessionTimer.Fallback(peer, session.generation), clock.nowMs() + fallbackMs)
             }
         }
         for (session in sessions.values) {
@@ -167,6 +168,7 @@ class SessionManager(
         val step = handshake.writeMessage(ephemerals()) { ByteArray(0) }
         if (step !is HandshakeStep.Write) return failHandshake(session)
         session.handshake = handshake
+        countersFlow.update { it.copy(handshakesStarted = it.handshakesStarted + 1) }
         sendHandshake(session.peer, STAGE_1, step.message)
         timers.start(SessionTimer.HandshakeTimeout(session.peer, session.generation), clock.nowMs() + HANDSHAKE_TIMEOUT_MS)
     }
@@ -222,15 +224,8 @@ class SessionManager(
         bindSignature = IdentityProof.sign(identity.signing.privateKey, handshakeHash),
     ).encode()
 
-    /** ADR-029: the signature binds the signing key to this handshake; the fingerprint must give [sender]. */
-    private fun prove(sender: PeerId, remoteStatic: ByteArray, read: HandshakeStep.Read): EstablishedPeer? {
-        val payload = HandshakePayload.decode(read.payload) ?: return null
-        if (payload.protocolVersion != PROTOCOL_VERSION) return null
-        if (!IdentityProof.verify(payload.signingKey, read.hashBeforePayload, payload.bindSignature)) return null
-        val fingerprint = Fingerprint.of(remoteStatic, payload.signingKey)
-        if (PeerId(Fingerprint.peerId(fingerprint)) != sender) return null
-        return EstablishedPeer(sender, fingerprint, remoteStatic, payload.signingKey)
-    }
+    private fun prove(sender: PeerId, remoteStatic: ByteArray, read: HandshakeStep.Read): EstablishedPeer? =
+        IdentityBinding.prove(sender, remoteStatic, read.payload, read.hashBeforePayload)
 
     private fun establish(session: PeerSession, result: HandshakeResult, peer: EstablishedPeer) {
         timers.cancel(SessionTimer.HandshakeTimeout(session.peer, session.generation))
