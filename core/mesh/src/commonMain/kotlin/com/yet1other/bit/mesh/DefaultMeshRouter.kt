@@ -56,8 +56,11 @@ class DefaultMeshRouter(
     private val receivedFlow = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 64)
     private val mutableCounters = MutableStateFlow(MeshCounters())
 
-    /** Hop acks owed per link, flushed at [HOP_ACK_BATCH] ids or [HOP_ACK_DELAY_MS] after the first (ADR-028). */
-    private val owedAcks = HashMap<LinkId, MutableList<Long>>()
+    /** Hop acks owed per link and epoch, flushed at [HOP_ACK_BATCH] ids or [HOP_ACK_DELAY_MS] after the first. */
+    private val owedAcks = HashMap<Pair<LinkId, Int>, MutableList<Long>>()
+
+    /** Packets for us that the session layer opened, with their epoch: a duplicate is acked the same way. */
+    private val openedEpochs = LinkedHashMap<Long, Int>()
     private val scope = scope
 
     private val writtenFlow = MutableSharedFlow<Long>(extraBufferCapacity = 1_024)
@@ -129,7 +132,7 @@ class DefaultMeshRouter(
         if (!seen.firstSeen(packet.sender, packet.packetId, now)) {
             count { copy(dedupDrops = dedupDrops + 1) }
             // The sender did not get our first hop ack, or it would not have sent this again.
-            if (packet.recipient == self) owe(frame.link, packet.packetId)
+            if (packet.recipient == self) openedEpochs[packet.packetId.value]?.let { owe(frame.link, packet.packetId, it) }
             return
         }
         if (packet.recipient != self) {
@@ -146,35 +149,48 @@ class DefaultMeshRouter(
                     return
                 }
             }
-            owe(frame.link, packet.packetId) // custody: the fragment is in the assembler
             val whole = assembler.add(packet, fragment, now)
             count { copy(fragmentTimeouts = assembler.timeouts) }
             whole ?: return
-            ReceivedPacket(whole.type, whole.sender, whole.packetId, whole.hops, frame.link, whole.payload, whole.timestampMs)
+            ReceivedPacket(whole.type, whole.sender, whole.packetId, whole.hops, frame.link, whole.payload, whole.timestampMs, whole.parts)
         } else {
-            owe(frame.link, packet.packetId) // custody: handed to the session layer below
             ReceivedPacket(packet.type, packet.sender, packet.packetId, packet.hops, frame.link, packet.payload, packet.timestampMs)
         }
         receivedFlow.emit(received)
     }
 
-    /** Runs on the router's single coroutine context, like [onFrame], so [owedAcks] is confined to it. */
-    private fun owe(link: LinkId, packetId: PacketId) {
-        val owed = owedAcks.getOrPut(link) { mutableListOf() }
-        owed += packetId.value
-        when {
-            owed.size >= HOP_ACK_BATCH -> flush(link)
-            owed.size == 1 -> scope.launch {
-                delay(HOP_ACK_DELAY_MS)
-                flush(link)
+    /**
+     * ADR-028: a packet for us is hop-acked only once the session layer opened it, with the epoch of the session
+     * that opened it; every fragment that carried it is acked. Hops onto the router's own context.
+     */
+    override fun ackOpened(packet: ReceivedPacket, epoch: Int) {
+        scope.launch {
+            for (part in packet.parts) {
+                openedEpochs[part.value] = epoch
+                if (openedEpochs.size > OPENED_MEMORY) openedEpochs.remove(openedEpochs.keys.first())
+                owe(packet.ingress, part, epoch)
             }
         }
     }
 
-    private fun flush(link: LinkId) {
-        val owed = owedAcks.remove(link) ?: return
+    /** Runs on the router's single coroutine context, like [onFrame], so [owedAcks] is confined to it. */
+    private fun owe(link: LinkId, packetId: PacketId, epoch: Int) {
+        val key = link to epoch
+        val owed = owedAcks.getOrPut(key) { mutableListOf() }
+        owed += packetId.value
+        when {
+            owed.size >= HOP_ACK_BATCH -> flush(key)
+            owed.size == 1 -> scope.launch {
+                delay(HOP_ACK_DELAY_MS)
+                flush(key)
+            }
+        }
+    }
+
+    private fun flush(key: Pair<LinkId, Int>) {
+        val owed = owedAcks.remove(key) ?: return
         if (owed.isEmpty()) return
-        links.sendHopAck(link, owed)
+        links.sendHopAck(key.first, owed, key.second)
         count { copy(hopAcksSent = hopAcksSent + owed.size) }
     }
 
@@ -187,5 +203,8 @@ class DefaultMeshRouter(
         /** ADR-028: one LINK_ACK carries up to 32 ids; owed acks wait at most 50 ms. */
         const val HOP_ACK_BATCH = 32
         const val HOP_ACK_DELAY_MS = 50L
+
+        /** Opened packet ids remembered for re-acking duplicates (well over a window of in-flight packets). */
+        const val OPENED_MEMORY = 4_096
     }
 }

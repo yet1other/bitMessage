@@ -25,7 +25,7 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
     val hopAcks: Flow<HopAck>
 
     /** Sends LINK_ACK frames (32 ids each) for packets received on [link]. Never suspends; a full queue drops them. */
-    fun sendHopAck(link: LinkId, packetIds: List<Long>)
+    fun sendHopAck(link: LinkId, packetIds: List<Long>, epoch: Int)
 
     /** Starts scanning, advertising and the radio event loop. Idempotent. */
     fun start()

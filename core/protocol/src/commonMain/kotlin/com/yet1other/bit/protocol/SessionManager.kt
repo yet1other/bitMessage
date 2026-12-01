@@ -88,10 +88,12 @@ class SessionManager(
         var generation = 0
         var handshake: NoiseXxHandshake? = null
         var transport: TransportCipher? = null
+        var epoch = 0
         var establishedAtMs = 0L
 
         /** The cipher before the last (re)handshake, kept for packets already on the way (§4.2). */
         var previous: TransportCipher? = null
+        var previousEpoch = 0
         var previousUntilMs = 0L
         var failures = 0
 
@@ -235,14 +237,16 @@ class SessionManager(
         timers.cancel(SessionTimer.Fallback(session.peer, session.generation))
         session.transport?.let {
             session.previous = it
+            session.previousEpoch = session.epoch
             session.previousUntilMs = clock.nowMs() + PREVIOUS_KEYS_MS
         }
         session.transport = TransportCipher(result.keys)
+        session.epoch = epochOf(result.handshakeHash)
         session.handshake = null
         session.establishedAtMs = clock.nowMs()
         session.failures = 0
         countersFlow.update { it.copy(handshakesCompleted = it.handshakesCompleted + 1) }
-        peersFlow.tryEmit(peer)
+        peersFlow.tryEmit(EstablishedPeer(peer.peer, peer.fingerprint, peer.noiseKey, peer.signingKey, session.epoch))
         publishEstablished()
     }
 
@@ -275,7 +279,7 @@ class SessionManager(
         val (plaintext, padded) = TransportPadding.pad(inner)
         val sealed = cipher.seal(plaintext)
         return when (val result = mesh.sendDirected(to, PacketType.NoiseTransport, sealed, padded)) {
-            is MeshSendResult.Sent -> SessionSendResult.Sent(result.packetIds.map { it.value }, result.link)
+            is MeshSendResult.Sent -> SessionSendResult.Sent(result.packetIds.map { it.value }, result.link, session.epoch)
             MeshSendResult.NoRoute -> SessionSendResult.NoRoute
             MeshSendResult.Backpressure -> SessionSendResult.Backpressure
         }
@@ -297,7 +301,9 @@ class SessionManager(
             }
             return
         }
-        val inner = TransportPadding.unpad(opened) ?: return countBad()
+        val inner = TransportPadding.unpad(opened.second) ?: return countBad()
+        // ADR-028: the hop ack goes only now that the packet opened, with the epoch of the session that opened it.
+        mesh.ackOpened(packet, opened.first)
         receivedFlow.tryEmit(InboundPayload(packet.sender, packet.hops, packet.ingress, inner))
     }
 
@@ -314,14 +320,15 @@ class SessionManager(
         return waitingForMessage3 && direct && rested
     }
 
-    private fun open(session: PeerSession, payload: ByteArray): ByteArray? {
+    /** (epoch of the session that opened it, plaintext), or null. */
+    private fun open(session: PeerSession, payload: ByteArray): Pair<Int, ByteArray>? {
         val ciphers = listOfNotNull(
-            session.transport,
-            session.previous?.takeIf { clock.nowMs() < session.previousUntilMs },
+            session.transport?.let { it to session.epoch },
+            session.previous?.takeIf { clock.nowMs() < session.previousUntilMs }?.let { it to session.previousEpoch },
         )
-        for (cipher in ciphers) {
+        for ((cipher, epoch) in ciphers) {
             when (val result = cipher.open(payload)) {
-                is OpenResult.Ok -> return result.plaintext
+                is OpenResult.Ok -> return epoch to result.plaintext
                 OpenResult.Replay -> {
                     countersFlow.update { it.copy(replays = it.replays + 1) }
                     return null
@@ -342,6 +349,13 @@ class SessionManager(
             is SessionTimer.Retry, is SessionTimer.Fallback ->
                 if (session.link != null && session.handshake == null && session.transport == null) initiate(session)
         }
+    }
+
+    /** First 4 bytes of the handshake hash, never 0 (0 = a relay's custody ack). */
+    private fun epochOf(handshakeHash: ByteArray): Int {
+        var value = 0
+        for (i in 0 until 4) value = (value shl 8) or (handshakeHash[i].toInt() and 0xFF)
+        return if (value == 0) 1 else value
     }
 
     private fun publishEstablished() {

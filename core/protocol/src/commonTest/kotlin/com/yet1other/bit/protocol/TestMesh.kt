@@ -68,6 +68,13 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
         return MeshSendResult.Sent(listOf(id), link)
     }
 
+    /** Hop acks this side sent: (packet ids, epoch). */
+    val acked = mutableListOf<Pair<List<Long>, Int>>()
+
+    override fun ackOpened(packet: ReceivedPacket, epoch: Int) {
+        acked += packet.parts.map { it.value } to epoch
+    }
+
     /** Puts [packet] into this side's inbox as if it came over the air. */
     fun inject(packet: ReceivedPacket) {
         inbox.tryEmit(packet)

@@ -109,11 +109,11 @@ class DefaultLinkManager(
         return writer.enqueue(channel, frame, onWritten)
     }
 
-    override fun sendHopAck(link: LinkId, packetIds: List<Long>) {
+    override fun sendHopAck(link: LinkId, packetIds: List<Long>, epoch: Int) {
         val writer = writers.value[link] ?: return
         if (state.value.links[link]?.phase != LinkPhase.Ready) return
         packetIds.chunked(ControlFrame.MAX_ACK_IDS).forEach { ids ->
-            if (writer.enqueue(Channel.Control, ControlFrame.encode(ControlFrame.Ack(ids))) != SendResult.Queued) {
+            if (writer.enqueue(Channel.Control, ControlFrame.encode(ControlFrame.Ack(epoch, ids))) != SendResult.Queued) {
                 Log.w(TAG, "control queue full, hop ack dropped")
             }
         }
@@ -302,7 +302,7 @@ class DefaultLinkManager(
                         is Decoded.Ok -> when (val control = decoded.value) {
                             // Hop acks bypass the reducer: they change no link state.
                             is ControlFrame.Ack -> state.value.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.let {
-                                hopAckFlow.emit(HopAck(it.id, control.packetIds))
+                                hopAckFlow.emit(HopAck(it.id, control.packetIds, control.epoch))
                             }
                             else -> owner.offer(LinkEvent.Control(ref, control))
                         }

@@ -4,6 +4,7 @@ import com.yet1other.bit.common.bytes.Decoded
 import com.yet1other.bit.common.bytes.bytes
 import com.yet1other.bit.common.bytes.decodeTotal
 import com.yet1other.bit.common.bytes.malformed
+import com.yet1other.bit.common.bytes.s32
 import com.yet1other.bit.common.bytes.s64
 import com.yet1other.bit.common.bytes.u16
 import com.yet1other.bit.common.bytes.u8
@@ -138,8 +139,11 @@ sealed interface ControlFrame {
 
     data class Close(val reason: CloseReason) : ControlFrame
 
-    /** LINK_ACK (ADR-028): hop ack of mesh packets received on this link, by packet id. */
-    data class Ack(val packetIds: List<Long>) : ControlFrame {
+    /**
+     * LINK_ACK (ADR-028): hop ack of mesh packets received on this link, by packet id. [epoch]: the session in
+     * which the recipient opened them; 0 = custody only (a relay).
+     */
+    data class Ack(val epoch: Int, val packetIds: List<Long>) : ControlFrame {
         init {
             require(packetIds.size in 1..MAX_ACK_IDS) { "1 to $MAX_ACK_IDS packet ids" }
         }
@@ -173,6 +177,7 @@ sealed interface ControlFrame {
                 }
                 is Ack -> {
                     writeByte(ACK.toByte())
+                    writeInt(frame.epoch)
                     writeByte(frame.packetIds.size.toByte())
                     frame.packetIds.forEach { writeLong(it) }
                 }
@@ -193,9 +198,10 @@ sealed interface ControlFrame {
                 KEEPALIVE -> KeepAlive
                 CLOSE -> Close(CloseReason.of(u8("reason")))
                 ACK -> {
+                    val epoch = s32("epoch")
                     val count = u8("ack count")
                     if (count !in 1..MAX_ACK_IDS) malformed("ack count")
-                    Ack(List(count) { s64("packetId") })
+                    Ack(epoch, List(count) { s64("packetId") })
                 }
                 else -> malformed("control code")
             }

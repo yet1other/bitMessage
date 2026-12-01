@@ -30,12 +30,24 @@ interface SessionLayer {
 
 class InboundPayload(val from: PeerId, val hops: Int, val ingress: LinkId, val inner: ByteArray)
 
-/** A peer whose `PeerId` the handshake proved: fingerprint = SHA-256(domain ‖ noiseKey ‖ signingKey). */
-class EstablishedPeer(val peer: PeerId, val fingerprint: ByteArray, val noiseKey: ByteArray, val signingKey: ByteArray)
+/**
+ * A peer whose `PeerId` the handshake proved: fingerprint = SHA-256(domain ‖ noiseKey ‖ signingKey). [epoch]
+ * names this session (first 4 bytes of the handshake hash, never 0): hop acks carry it (ADR-028).
+ */
+class EstablishedPeer(
+    val peer: PeerId,
+    val fingerprint: ByteArray,
+    val noiseKey: ByteArray,
+    val signingKey: ByteArray,
+    val epoch: Int = 0,
+)
 
 sealed interface SessionSendResult {
-    /** Queued on [link]; the attempt is hop-acked when all [packetIds] are (ADR-028). */
-    data class Sent(val packetIds: List<Long>, val link: LinkId) : SessionSendResult
+    /**
+     * Queued on [link]; the attempt is hop-acked when all [packetIds] are, by acks of the same [epoch] (the session
+     * it was sealed in, ADR-028).
+     */
+    data class Sent(val packetIds: List<Long>, val link: LinkId, val epoch: Int = 0) : SessionSendResult
 
     /** No Established session with the peer (yet). */
     data object NoSession : SessionSendResult

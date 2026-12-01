@@ -80,6 +80,8 @@ data class Reassembled(
     val timestampMs: Long,
     val packetId: PacketId,
     val payload: ByteArray,
+    /** The packet id of every fragment that carried it, in index order. */
+    val parts: List<PacketId> = listOf(packetId),
 )
 
 /**
@@ -106,6 +108,7 @@ class FragmentAssembler(
         val startedAtMs: Long,
     ) {
         val parts = arrayOfNulls<ByteArray>(count)
+        val partIds = LongArray(count)
         var received = 0
         var bytes = 0
     }
@@ -137,6 +140,7 @@ class FragmentAssembler(
             return null
         }
         assembly.parts[fragment.index] = fragment.bytes
+        assembly.partIds[fragment.index] = packet.packetId.value
         assembly.received++
         assembly.bytes += fragment.bytes.size
         if (assembly.received < assembly.count) return null
@@ -151,6 +155,7 @@ class FragmentAssembler(
             timestampMs = assembly.timestampMs,
             packetId = PacketId(fragment.fragmentId),
             payload = payload,
+            parts = assembly.partIds.map(::PacketId),
         )
     }
 

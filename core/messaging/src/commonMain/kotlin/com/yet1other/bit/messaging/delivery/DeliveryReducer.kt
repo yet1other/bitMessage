@@ -36,6 +36,8 @@ data class Delivery(
     val unwritten: Set<Long> = emptySet(),
     /** Hop-ack timeouts in a row (backoff, ADR-028); a hop ack resets it. */
     val hopTimeouts: Int = 0,
+    /** The session the written attempt was sealed in; only hop acks of this epoch count (ADR-028). */
+    val epoch: Int = 0,
 ) {
     val written: Boolean get() = status == DeliveryStatus.Sending && link != null
 }
@@ -67,8 +69,8 @@ sealed interface DeliveryEvent {
     data class Reachable(val peers: Set<PeerId>) : DeliveryEvent
     data class Transmitted(val id: MessageId, val result: SessionSendResult) : DeliveryEvent
 
-    /** LINK_ACK: the next hop has these packets (ADR-028). */
-    data class HopAcked(val packetIds: List<Long>) : DeliveryEvent
+    /** LINK_ACK: the next hop opened these packets in the session [epoch] (ADR-028). */
+    data class HopAcked(val packetIds: List<Long>, val epoch: Int = 0) : DeliveryEvent
 
     /** A packet's frame left our link queue: time spent queued never counts toward the hop-ack timeout. */
     data class Written(val packetId: Long) : DeliveryEvent
@@ -77,12 +79,11 @@ sealed interface DeliveryEvent {
     data class LinkDropped(val link: LinkId) : DeliveryEvent
 
     /**
-     * A new Noise session with [peer] is Established. Its Sent messages were hop-acked, but the hop ack comes
-     * before the receiver opens a packet, so with a session change on the way they may never have been opened;
-     * written ones were sealed with the old keys. Both go back to Queued and are sent in the new session (the
-     * receiver dedups by message id).
+     * A new Noise session with [peer] is Established ([epoch]). Written attempts sealed in another session may
+     * never open there: they go back to Queued and are sealed again with the new keys (the receiver dedups by
+     * message id). Sent messages stay Sent: their hop ack came after the recipient opened them.
      */
-    data class SessionEstablished(val peer: PeerId) : DeliveryEvent
+    data class SessionEstablished(val peer: PeerId, val epoch: Int = 0) : DeliveryEvent
     data class Acked(val ids: List<MessageId>, val from: PeerId) : DeliveryEvent
     data class Timer(val timer: DeliveryTimer) : DeliveryEvent
 }
@@ -185,6 +186,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
                         link = result.link,
                         unacked = result.packetIds.toSet(),
                         unwritten = result.packetIds.toSet(),
+                        epoch = result.epoch,
                     ),
                 )
             }
@@ -205,7 +207,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         val acked = event.packetIds.toSet()
         var next = state
         for (entry in state.entries.values) {
-            if (!entry.written || entry.unacked.none { it in acked }) continue
+            if (!entry.written || entry.epoch != event.epoch || entry.unacked.none { it in acked }) continue
             val left = entry.unacked - acked
             next = if (left.isEmpty()) {
                 effects += DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(entry.id))
@@ -245,16 +247,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
     private fun sessionEstablished(state: DeliveryState, event: DeliveryEvent.SessionEstablished, effects: MutableList<DeliveryEffect>): DeliveryState {
         var next = state
         for (entry in state.entries.values) {
-            if (entry.to != event.peer) continue
-            when {
-                entry.status == DeliveryStatus.Sent -> {
-                    effects += DeliveryEffect.CancelTimer(DeliveryTimer.AckTimeout(entry.id))
-                    effects += DeliveryEffect.Persist(entry.id, DeliveryStatus.Queued)
-                    next = next.put(entry.copy(status = DeliveryStatus.Queued, held = false))
-                }
-                // Sealed with the old keys and not hop-acked yet: a late hop ack must not make it Sent.
-                entry.written -> next = requeue(next, entry, effects)
-            }
+            if (entry.to == event.peer && entry.written && entry.epoch != event.epoch) next = requeue(next, entry, effects)
         }
         return settle(next, event.peer, effects, releaseHeld = true)
     }

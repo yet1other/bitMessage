@@ -181,7 +181,7 @@ class DefaultMessaging(
 
         scope.launch {
             session.peers.collect { peer ->
-                delivery.offer(DeliveryEvent.SessionEstablished(peer.peer))
+                delivery.offer(DeliveryEvent.SessionEstablished(peer.peer, peer.epoch))
                 chats.recordPeer(
                     ProvenPeer(peer.peer.toBytes(), peer.fingerprint, peer.noiseKey, peer.signingKey),
                     wall.nowEpochMs(),
@@ -201,7 +201,12 @@ class DefaultMessaging(
                 delivery.offer(DeliveryEvent.Reachable(now))
             }
         }
-        scope.launch { mesh.hopAcks.collect { delivery.offer(DeliveryEvent.HopAcked(it.packetIds)) } }
+        scope.launch {
+            mesh.hopAcks.collect {
+                delivery.offer(DeliveryEvent.HopAcked(it.packetIds, it.epoch))
+                inbox.onHopAck(it.packetIds)
+            }
+        }
         scope.launch { mesh.written.collect { delivery.offer(DeliveryEvent.Written(it)) } }
         scope.launch {
             var before = emptySet<LinkId>()

@@ -34,8 +34,9 @@ data class InboxCounters(
 /**
  * The receiving side of architecture §3.1 / ADR-009: a PRIVATE_MESSAGE is stored with its pending ack in one
  * transaction, and only then acked. Duplicates (same message id) are acked again and shown once. Acks are
- * batched (≤ 32 ids, flushed after 200 ms); an ack that could not be sent stays in `pending_ack` and goes out
- * when the peer is reachable again. DELIVERY_ACKs go to the delivery engine.
+ * batched (≤ 32 ids, flushed after 200 ms). A `pending_ack` row is deleted only when the DELIVERY_ACK carrying
+ * it was hop-acked, i.e. the sender opened it (ADR-028); until then it goes out again whenever the peer is
+ * reachable, so an ack lost with a link is not lost. DELIVERY_ACKs go to the delivery engine.
  */
 class Inbox(
     private val scope: CoroutineScope,
@@ -46,12 +47,25 @@ class Inbox(
     private val onAck: (DeliveryEvent.Acked) -> Unit,
 ) {
     private val owed = Channel<Pair<PeerId, MessageId>>(Channel.UNLIMITED)
+
+    /** DELIVERY_ACK packets on the way: packet id → (peer, the message ids it acks). Confined to [scope]. */
+    private val acksInFlight = HashMap<Long, Pair<PeerId, List<MessageId>>>()
     private val mutableCounters = MutableStateFlow(InboxCounters())
     val counters: StateFlow<InboxCounters> = mutableCounters.asStateFlow()
 
     init {
         scope.launch { session.received.collect { receive(it) } }
         scope.launch { batchAcks() }
+    }
+
+    /** Hop acks: a DELIVERY_ACK the sender opened is done, its `pending_ack` rows go. */
+    fun onHopAck(packetIds: List<Long>) {
+        scope.launch {
+            for (id in packetIds) {
+                val (peer, acked) = acksInFlight.remove(id) ?: continue
+                messages.deletePendingAcks(peer.toBytes(), acked.map { it.toBytes() })
+            }
+        }
     }
 
     /** The peer has a path again: send every ack it is still owed (they survive restarts in the database). */
@@ -121,9 +135,9 @@ class Inbox(
         val result = session.send(peer, InnerPayload.encode(InnerPayload.DeliveryAck(ids)))
         if (result is SessionSendResult.Sent) {
             mutableCounters.update { it.copy(acksSent = it.acksSent + 1) }
-            messages.deletePendingAcks(peer.toBytes(), ids.map { it.toBytes() })
+            result.packetIds.forEach { acksInFlight[it] = peer to ids }
         }
-        // Otherwise the rows stay in pending_ack: peerReachable sends them later.
+        // The rows stay in pending_ack until the hop ack (onHopAck); peerReachable sends them again meanwhile.
     }
 
     private companion object {

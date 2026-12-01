@@ -16,7 +16,7 @@ class DeliveryReducerTest {
     private val linkB = LinkId(2)
     private val reducer = DeliveryReducer()
     private fun id(n: Int) = MessageId(0, n.toLong())
-    private fun sent(vararg packets: Long, link: LinkId = linkA) = SessionSendResult.Sent(packets.toList(), link)
+    private fun sent(vararg packets: Long, link: LinkId = linkA, epoch: Int = 0) = SessionSendResult.Sent(packets.toList(), link, epoch)
 
     private class Run(val reducer: DeliveryReducer, var state: DeliveryState) {
         val effects = mutableListOf<DeliveryEffect>()
@@ -134,31 +134,42 @@ class DeliveryReducerTest {
     }
 
     @Test
-    fun aNewSessionResendsSentMessagesThatMayNotHaveBeenOpened() {
+    fun aNewSessionLeavesSentMessagesSent() {
+        // ADR-028: a hop ack now comes after the recipient opened the packet, so Sent survives a session change.
         val r = written()
         r.on(DeliveryEvent.HopAcked(listOf(101))).take()
+
+        r.on(DeliveryEvent.SessionEstablished(sam, epoch = 9))
+
         assertEquals(DeliveryStatus.Sent, r.status(id(1)))
-
-        r.on(DeliveryEvent.SessionEstablished(other))
-        assertEquals(DeliveryStatus.Sent, r.status(id(1)), "another peer's session changes nothing")
-
-        r.on(DeliveryEvent.SessionEstablished(sam))
-        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
-        val effects = r.take()
-        assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.AckTimeout(id(1))) in effects)
-        assertTrue(DeliveryEffect.Transmit(id(1), sam) in effects)
+        assertTrue(r.take().none { it is DeliveryEffect.Transmit })
     }
 
     @Test
-    fun aNewSessionAlsoResendsWrittenMessagesAndIgnoresTheirLateHopAcks() {
-        val r = written(packet = 7)
+    fun aNewSessionResealsOnlyAttemptsOfAnotherEpoch() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam), DeliveryEvent.Enqueued(id(2), sam))
+        r.on(
+            DeliveryEvent.Transmitted(id(1), sent(7, epoch = 1)),
+            DeliveryEvent.Transmitted(id(2), sent(8, epoch = 2)),
+        ).take()
 
-        r.on(DeliveryEvent.SessionEstablished(sam))
-        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
-        assertTrue(DeliveryEffect.Transmit(id(1), sam) in r.take())
+        r.on(DeliveryEvent.SessionEstablished(sam, epoch = 2))
 
-        r.on(DeliveryEvent.HopAcked(listOf(7)))
-        assertEquals(DeliveryStatus.Sending, r.status(id(1)), "the old attempt's ack is ignored")
+        assertEquals(listOf(DeliveryEffect.Transmit(id(1), sam)), r.take().filterIsInstance<DeliveryEffect.Transmit>(), "only the epoch-1 attempt")
+        r.on(DeliveryEvent.SessionEstablished(other, epoch = 5))
+        assertTrue(r.take().isEmpty(), "another peer's session changes nothing")
+    }
+
+    @Test
+    fun aHopAckOfAnotherEpochIsDroppedByItsField() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
+        r.on(DeliveryEvent.Transmitted(id(1), sent(7, epoch = 3))).take()
+
+        r.on(DeliveryEvent.HopAcked(listOf(7), epoch = 4))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)), "opened in another session: not this attempt")
+
+        r.on(DeliveryEvent.HopAcked(listOf(7), epoch = 3))
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)))
     }
 
     @Test

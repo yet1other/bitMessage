@@ -32,6 +32,12 @@ interface MeshRouter {
     /** Packet ids whose frame left our link queue (the hop-ack timer starts then, ADR-028). */
     val written: Flow<Long>
 
+    /**
+     * The session layer opened [packet] (addressed to us) in the session with [epoch]: hop-ack it and every
+     * fragment that carried it (ADR-028). Packets for us are never acked before this.
+     */
+    fun ackOpened(packet: ReceivedPacket, epoch: Int)
+
     /** Directed send to a neighbor; fragments when the packet would exceed 1 024 B. Never suspends. */
     fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean = false): MeshSendResult
 }
@@ -45,6 +51,8 @@ data class ReceivedPacket(
     val ingress: LinkId,
     val payload: ByteArray,
     val sentAtEpochMs: Long,
+    /** The packet id of every packet that carried it (its fragments; itself when not fragmented). */
+    val parts: List<PacketId> = listOf(packetId),
 )
 
 sealed interface MeshSendResult {

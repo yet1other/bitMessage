@@ -62,3 +62,17 @@ it and acknowledged end to end.
   reset at M2 (ADR-027), so there is no mixed M1/M2 pair.
 - The device runs of M2 repeat the kill and Bluetooth runs of M1; both must recover in less than 30 s.
 - Counters: `hop_acks_sent`, `hop_acks_received`, `hop_ack_timeouts`, `requeued_on_link_drop`.
+
+## Amendment (2026-12-01, the developer's review of M2)
+- **Ack after open.** When the next hop is the recipient, it hop-acks a packet only after the session layer
+  opened it (for a fragmented message: every fragment, once the whole opened). "Sent" therefore means the
+  recipient's phone decrypted it. A relay (M3) acks on custody.
+- **Epoch in the ack.** LINK_ACK = `epoch(4) count(1) packetId(8) × count`. The epoch names the session that
+  opened the packets: the first 4 bytes of its handshake hash, which both sides share; 0 = a relay's custody ack.
+  The sender keeps the epoch of each attempt and counts an ack only when the epochs match: an ack for an old
+  session is dropped by that field, not by timing.
+- **Removed rules.** A new session no longer sends Sent messages again (their hop ack proves they were opened),
+  and the "a late hop ack must not make it Sent" special case is gone. What remains is an epoch rule: a written
+  attempt sealed in another session than the new one is sealed again at once.
+- **Owed delivery acks.** A `pending_ack` row is deleted only when the DELIVERY_ACK carrying it was hop-acked;
+  until then it goes out again whenever the peer is reachable (before, a DELIVERY_ACK lost with a link was gone).
