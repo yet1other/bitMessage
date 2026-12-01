@@ -12,7 +12,7 @@ kotlin {
     }
     sourceSets {
         commonMain.dependencies {
-            api(projects.core.mesh)
+            api(projects.core.protocol)
             implementation(projects.core.domain)
             implementation(projects.core.common)
             implementation(projects.core.database)

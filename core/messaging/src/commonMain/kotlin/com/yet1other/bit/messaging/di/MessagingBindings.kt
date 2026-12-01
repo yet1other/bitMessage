@@ -10,7 +10,7 @@ import com.yet1other.bit.mesh.MeshRouterFactory
 import com.yet1other.bit.messaging.MeshRuntime
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.runtime.DefaultMessaging
-import com.yet1other.bit.messaging.session.SessionLayerFactory
+import com.yet1other.bit.protocol.SessionLayerFactory
 import com.yet1other.bit.transport.LinkManagerFactory
 import com.yet1other.bit.vault.KeyVault
 import dev.zacsweers.metro.AppScope
@@ -19,7 +19,7 @@ import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
 
-/** The platform graphs provide [SessionLayerFactory]: raw mode in debug builds, nothing in release (ADR-027). */
+/** [SessionLayerFactory] comes from `:core:protocol` (Noise XX in every build since M2). */
 @ContributesTo(AppScope::class)
 @BindingContainer
 object MessagingBindings {

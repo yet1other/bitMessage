@@ -43,8 +43,13 @@ class TwoNodeSimTest {
         return texts
     }
 
-    private suspend fun TestScope.assertExactlyOnce(sender: SimNode, receiver: SimNode, texts: List<String>) {
-        awaitUntil("all delivered from ${sender.name}") {
+    private suspend fun TestScope.assertExactlyOnce(
+        sender: SimNode,
+        receiver: SimNode,
+        texts: List<String>,
+        withinMs: Long = 30 * 60_000L,
+    ) {
+        awaitUntil("all delivered from ${sender.name}", maxMs = withinMs) {
             val status = sender.sentStatus()
             texts.all { status[it] == "DELIVERED" }
         }
@@ -77,6 +82,31 @@ class TwoNodeSimTest {
         assertExactlyOnce(p.b, p.a, ba)
         assertNoUnexpectedEvents(p.a, p.b)
         assertEquals(0, p.a.runtime.diagnostics().inbox.duplicateMessagesReceived + p.b.runtime.diagnostics().inbox.duplicateMessagesReceived)
+        listOf(p.a, p.b).forEach { n ->
+            val sessions = n.runtime.diagnostics().sessions
+            assertTrue(sessions.handshakesCompleted >= 1, "${n.name}: Noise session")
+            assertEquals(0, sessions.identityBindFailures + sessions.openFailures + sessions.replays, "${n.name}: clean sessions")
+        }
+    }
+
+    @Test
+    fun aPhoneThatClaimsSomeoneElsesPeerIdGetsNoSession() = runTest(timeout = 5.minutes) {
+        // ADR-029: messages 2 and 3 prove the PeerId; LINK_HELLO and the mesh header are only claims.
+        val air = SimAir(backgroundScope, 9) { testScheduler.currentTime }
+        val honest = SimNode("A", air, this, 9 * 31 + 1).also { it.start() }
+        val impostor = SimNode("M", air, this, 9 * 31 + 2, claimedPeerId = com.yet1other.bit.transport.PeerId(0x0102030405060708)).also { it.start() }
+
+        advanceTimeBy(120_000)
+        runCurrent()
+
+        assertEquals(emptySet(), honest.runtime.nearby.value, "no session with an unproven PeerId")
+        val sessions = honest.runtime.diagnostics().sessions
+        assertEquals(0, sessions.handshakesCompleted)
+        // Keys are random per run: either the honest phone reads the impostor's proof and rejects it, or the
+        // tie-break (computed from the lie on one side, the truth on the other) never lets a handshake finish.
+        assertTrue(sessions.identityBindFailures + sessions.handshakeFailures > 0, "$sessions")
+        assertEquals(1, air.openConnections(), "the link itself is fine; only the session is refused")
+        impostor.kill()
     }
 
     @Test
@@ -122,7 +152,7 @@ class TwoNodeSimTest {
         runCurrent()
         assertEquals(0, p.air.openConnections())
 
-        assertExactlyOnce(p.a, p.b, ab)
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 25_000)
         assertNoUnexpectedEvents(p.a, p.b)
     }
 
@@ -140,7 +170,9 @@ class TwoNodeSimTest {
         runCurrent()
         p.b.start()
 
-        assertExactlyOnce(p.a, p.b, ab)
+        // ADR-028: unacked messages go back to Queued when the link drops, so recovery does not wait for the
+        // 30 s end-to-end ack timeout.
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 25_000)
         assertNoUnexpectedEvents(p.a, p.b)
         println("receiver kill: $before of 100 stored before the kill")
     }
@@ -172,7 +204,7 @@ class TwoNodeSimTest {
         assertEquals(emptySet(), p.a.runtime.nearby.value)
         p.b.radio.setAdapter(true)
 
-        assertExactlyOnce(p.a, p.b, ab)
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 25_000) // ADR-028: faster than the 30 s ack timeout
         awaitUntil("link back", maxMs = 60_000) { p.a.runtime.nearby.value.isNotEmpty() }
     }
 

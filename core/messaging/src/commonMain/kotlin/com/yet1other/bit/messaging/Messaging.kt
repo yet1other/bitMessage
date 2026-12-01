@@ -5,7 +5,10 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** What `:core:data` uses: send a text, see who is nearby. */
 interface Messaging {
-    /** Peers with a Ready link now (M1 reachability; the peer directory of M3 replaces it). */
+    /**
+     * Peers with an Established Noise session over a Ready link (M2: reachable, "Nearby", lock icon; the peer
+     * directory of M3 adds peers further away).
+     */
     val nearby: StateFlow<Set<PeerId>>
 
     /**
@@ -28,9 +31,15 @@ sealed interface SendTextResult {
 interface MeshRuntime {
     val mode: StateFlow<RuntimeMode>
 
-    /** Idempotent. Opens the vault, then builds and starts the stack. */
+    /**
+     * Opens the vault, then builds and starts the stack. Without an identity (onboarding not done) it stops in
+     * [RuntimeMode.NoIdentity] and may be started again later. Idempotent while running.
+     */
     fun start()
 }
 
-/** M1 modes of architecture §7.2 (Background and Wiping come with M8 and M9). */
-enum class RuntimeMode { Stopped, Starting, Locked, Foreground, Failed }
+/**
+ * Modes of architecture §7.2 so far (Background and Wiping come with M8 and M9). [NoIdentity]: the vault or the
+ * `identity` row is empty, so onboarding (C1) must run; the runtime never creates an identity (ADR-005).
+ */
+enum class RuntimeMode { Stopped, Starting, NoIdentity, Locked, Foreground, Failed }

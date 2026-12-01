@@ -9,8 +9,8 @@ import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.MessageStatus
 import com.yet1other.bit.messaging.inner.InnerPayload
-import com.yet1other.bit.messaging.session.SessionLayer
-import com.yet1other.bit.messaging.session.SessionSendResult
+import com.yet1other.bit.protocol.SessionLayer
+import com.yet1other.bit.protocol.SessionSendResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +35,7 @@ class DeliveryEngine(
 
     private val owner = ActorStateOwner(
         scope = scope,
-        initial = DeliveryState(sessionAvailable = session.available),
+        initial = DeliveryState(),
         reducer = DeliveryReducer(),
         onDrop = { Log.w(TAG, "inbox full, dropped ${it::class.simpleName}") },
         interpret = ::interpret,
@@ -80,8 +80,9 @@ class DeliveryEngine(
         val id = effect.id.toBytes()
         when (effect.status) {
             DeliveryStatus.Queued -> messages.markPending(id, MessageStatus.QUEUED)
-            DeliveryStatus.Sending -> messages.markPending(id, MessageStatus.SENDING)
-            DeliveryStatus.Sent -> messages.markInFlight(id, effect.packetId ?: 0)
+            DeliveryStatus.Sending -> effect.packetId?.let { messages.markInFlight(id, it) }
+                ?: messages.markPending(id, MessageStatus.SENDING)
+            DeliveryStatus.Sent -> messages.markSent(id)
             DeliveryStatus.Delivered -> messages.markDelivered(id, wall.nowEpochMs())
         }
     }

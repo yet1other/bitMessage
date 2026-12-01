@@ -9,9 +9,9 @@ import com.yet1other.bit.database.message.NewIncoming
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.delivery.DeliveryEvent
 import com.yet1other.bit.messaging.inner.InnerPayload
-import com.yet1other.bit.messaging.session.InboundPayload
-import com.yet1other.bit.messaging.session.SessionLayer
-import com.yet1other.bit.messaging.session.SessionSendResult
+import com.yet1other.bit.protocol.InboundPayload
+import com.yet1other.bit.protocol.SessionLayer
+import com.yet1other.bit.protocol.SessionSendResult
 import com.yet1other.bit.transport.PeerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel

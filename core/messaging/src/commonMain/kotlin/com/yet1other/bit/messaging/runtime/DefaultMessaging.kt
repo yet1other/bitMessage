@@ -5,16 +5,17 @@ import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.database.chat.ChatDao
+import com.yet1other.bit.database.chat.ProvenPeer
 import com.yet1other.bit.database.identity.IdentityDao
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.MessageStatus
 import com.yet1other.bit.database.message.NewOutgoing
+import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.mesh.MeshCounters
 import com.yet1other.bit.mesh.MeshRouter
 import com.yet1other.bit.mesh.MeshRouterFactory
 import com.yet1other.bit.messaging.MeshRuntime
 import com.yet1other.bit.messaging.MessageId
-import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.RuntimeMode
 import com.yet1other.bit.messaging.SendTextResult
@@ -23,11 +24,14 @@ import com.yet1other.bit.messaging.delivery.DeliveryEvent
 import com.yet1other.bit.messaging.delivery.RestoredEntry
 import com.yet1other.bit.messaging.inbox.Inbox
 import com.yet1other.bit.messaging.inbox.InboxCounters
-import com.yet1other.bit.messaging.session.SessionLayer
-import com.yet1other.bit.messaging.session.SessionLayerFactory
+import com.yet1other.bit.protocol.SessionCounters
+import com.yet1other.bit.protocol.SessionLayer
+import com.yet1other.bit.protocol.SessionLayerFactory
+import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkManager
 import com.yet1other.bit.transport.LinkManagerFactory
 import com.yet1other.bit.transport.PeerId
+import com.yet1other.bit.vault.IdentityKeys
 import com.yet1other.bit.vault.KeyVault
 import com.yet1other.bit.vault.KeyVaultResult
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,19 +43,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** A snapshot of the M1 counters for logs and the device tests (no identifiers, architecture §9.2). */
+/** A snapshot of the counters for logs and the device tests (no identifiers, architecture §9.2). */
 data class Diagnostics(
     val mesh: MeshCounters = MeshCounters(),
+    val sessions: SessionCounters = SessionCounters(),
     val inbox: InboxCounters = InboxCounters(),
     val linkUnexpectedEvents: Long = 0,
     val deliveryUnexpectedEvents: Long = 0,
+    val requeuedOnLinkDrop: Long = 0,
+    val hopAckTimeouts: Long = 0,
     val openDeliveries: Int = 0,
 )
 
 /**
- * The M1 runtime: opens the vault (creating the identity once, ADR-005), then builds the stack of one run —
- * link manager, mesh router, session layer, delivery engine, inbox — each owner on its own single-threaded
- * dispatcher (architecture §7.1). A peer with a Ready link gets its private chat (ADR-027).
+ * The runtime: opens the vault and the `identity` row (both written by onboarding, ADR-005), then builds the
+ * stack of one run — link manager, mesh router, Noise sessions, delivery engine, inbox — each owner on its own
+ * single-threaded dispatcher (architecture §7.1). A peer whose session is Established gets its `peer` row and
+ * private chat (ADR-029); Established peers are the reachable ones.
  */
 class DefaultMessaging(
     private val vault: KeyVault,
@@ -89,58 +97,60 @@ class DefaultMessaging(
 
     fun diagnostics(): Diagnostics {
         val s = stack ?: return Diagnostics()
+        val delivery = s.delivery.state.value
         return Diagnostics(
             mesh = s.mesh.counters.value,
+            sessions = s.session.counters.value,
             inbox = s.inbox.counters.value,
             linkUnexpectedEvents = s.links.state.value.unexpectedEvents,
-            deliveryUnexpectedEvents = s.delivery.state.value.unexpectedEvents,
-            openDeliveries = s.delivery.state.value.entries.size,
+            deliveryUnexpectedEvents = delivery.unexpectedEvents,
+            requeuedOnLinkDrop = delivery.requeuedOnLinkDrop,
+            hopAckTimeouts = delivery.hopAckTimeouts,
+            openDeliveries = delivery.entries.size,
         )
     }
 
     override fun start() {
-        if (!mutableMode.compareAndSet(RuntimeMode.Stopped, RuntimeMode.Starting)) return
+        val from = mutableMode.value
+        if (from != RuntimeMode.Stopped && from != RuntimeMode.NoIdentity) return
+        if (!mutableMode.compareAndSet(from, RuntimeMode.Starting)) return
         scope.launch {
-            val self = openIdentity() ?: return@launch
-            build(self)
+            val keys = openIdentity() ?: return@launch
+            build(keys)
             mutableMode.value = RuntimeMode.Foreground
         }
     }
 
-    private suspend fun openIdentity(): PeerId? {
-        val keys = when (val result = vault.identity()) {
-            is KeyVaultResult.Present -> result.value
+    private suspend fun openIdentity(): IdentityKeys? {
+        val row = identities.exists()
+        return when (val result = vault.identity()) {
+            is KeyVaultResult.Present -> if (row) {
+                result.value
+            } else {
+                mutableMode.value = RuntimeMode.NoIdentity // keys made, onboarding not finished
+                null
+            }
             KeyVaultResult.Absent -> {
-                if (identities.exists()) {
-                    // The database knows an identity the vault lost: never create a new one silently (ADR-005).
-                    fail("identity row without keys")
-                    return null
-                }
-                when (val created = vault.createIdentity()) {
-                    is KeyVaultResult.Present -> created.value
-                    else -> {
-                        fail("identity not created")
-                        return null
-                    }
-                }
+                // The database knows an identity the vault lost: never create a new one silently (ADR-005).
+                if (row) fail("identity row without keys") else mutableMode.value = RuntimeMode.NoIdentity
+                null
             }
             KeyVaultResult.Unavailable -> {
                 mutableMode.value = RuntimeMode.Locked
-                return null
+                null
             }
             is KeyVaultResult.Failed -> {
                 fail(result.cause)
-                return null
+                null
             }
         }
-        identities.create(wall.nowEpochMs())
-        return PeerId.of(keys.peerId)
     }
 
-    private suspend fun build(self: PeerId) {
+    private suspend fun build(keys: IdentityKeys) {
+        val self = PeerId.of(keys.peerId)
         val links = linkManagers.create(self, CoroutineScope(scope.coroutineContext + ownerDispatcher()))
         val mesh = routers.create(self, links, CoroutineScope(scope.coroutineContext + ownerDispatcher()))
-        val session = sessions.create(mesh)
+        val session = sessions.create(keys, mesh, CoroutineScope(scope.coroutineContext + ownerDispatcher()))
         val deliveryScope = CoroutineScope(scope.coroutineContext + ownerDispatcher())
         val delivery = DeliveryEngine(deliveryScope, session, messages, clock, wall)
         val inbox = Inbox(CoroutineScope(scope.coroutineContext + ownerDispatcher()), session, chats, messages, wall, delivery::offer)
@@ -149,23 +159,40 @@ class DefaultMessaging(
         stack = Stack(self, links, mesh, session, delivery, inbox)
 
         val open = messages.openOutbox().map { row ->
-            RestoredEntry(MessageId.of(row.message_id), PeerId.of(row.recipient), inFlight = row.state == "IN_FLIGHT")
+            RestoredEntry(
+                MessageId.of(row.message_id),
+                PeerId.of(row.recipient),
+                sent = row.state == "IN_FLIGHT" && row.status == MessageStatus.SENT,
+            )
         }
         delivery.offer(DeliveryEvent.Restored(open))
 
         scope.launch {
+            session.peers.collect { peer ->
+                chats.recordPeer(
+                    ProvenPeer(peer.peer.toBytes(), peer.fingerprint, peer.noiseKey, peer.signingKey),
+                    wall.nowEpochMs(),
+                )
+            }
+        }
+        scope.launch {
             var before = emptySet<PeerId>()
-            mesh.neighbors.collect { now ->
-                for (peer in now - before) {
-                    chats.ensurePrivateChat(peer.toBytes(), wall.nowEpochMs())
-                    inbox.peerReachable(peer)
-                }
+            session.established.collect { now ->
+                for (peer in now - before) inbox.peerReachable(peer)
                 before = now
                 mutableNearby.value = now
                 delivery.offer(DeliveryEvent.Reachable(now))
             }
         }
-        if (!session.available) Log.i(TAG, "no session layer in this build: messages stay queued")
+        scope.launch { mesh.hopAcks.collect { delivery.offer(DeliveryEvent.HopAcked(it.packetIds)) } }
+        scope.launch {
+            var before = emptySet<LinkId>()
+            links.links.collect { ready ->
+                val now = ready.keys
+                for (gone in before - now) delivery.offer(DeliveryEvent.LinkDropped(gone))
+                before = now
+            }
+        }
         links.start()
     }
 
@@ -176,7 +203,7 @@ class DefaultMessaging(
         val id = MessageId.of(random.next(MessageId.SIZE))
         val now = wall.nowEpochMs()
         val running = stack
-        val path = running != null && running.session.available && peer in mutableNearby.value
+        val path = running != null && peer in mutableNearby.value
         messages.insertOutgoing(
             NewOutgoing(
                 messageId = id.toBytes(),

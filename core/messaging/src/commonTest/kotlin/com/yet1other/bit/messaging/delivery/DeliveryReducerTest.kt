@@ -1,7 +1,8 @@
 package com.yet1other.bit.messaging.delivery
 
 import com.yet1other.bit.messaging.MessageId
-import com.yet1other.bit.messaging.session.SessionSendResult
+import com.yet1other.bit.protocol.SessionSendResult
+import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.PeerId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,8 +12,11 @@ class DeliveryReducerTest {
 
     private val sam = PeerId(7)
     private val other = PeerId(8)
+    private val linkA = LinkId(1)
+    private val linkB = LinkId(2)
     private val reducer = DeliveryReducer()
     private fun id(n: Int) = MessageId(0, n.toLong())
+    private fun sent(vararg packets: Long, link: LinkId = linkA) = SessionSendResult.Sent(packets.toList(), link)
 
     private class Run(val reducer: DeliveryReducer, var state: DeliveryState) {
         val effects = mutableListOf<DeliveryEffect>()
@@ -23,7 +27,14 @@ class DeliveryReducerTest {
         fun status(id: MessageId) = state.entries[id]?.status
     }
 
-    private fun run(available: Boolean = true) = Run(reducer, DeliveryState(sessionAvailable = available))
+    private fun run() = Run(reducer, DeliveryState())
+
+    /** Reachable, enqueued, transmitted on [linkA] as packet [packet]; effects cleared. */
+    private fun written(n: Int = 1, packet: Long = 100L + n) = run().on(
+        DeliveryEvent.Reachable(setOf(sam)),
+        DeliveryEvent.Enqueued(id(n), sam),
+        DeliveryEvent.Transmitted(id(n), sent(packet)),
+    ).also { it.take() }
 
     @Test
     fun enqueuedWithoutAPathIsQueued() {
@@ -42,28 +53,122 @@ class DeliveryReducerTest {
     }
 
     @Test
-    fun sendingToSentToDelivered() {
+    fun writtenStaysSendingUntilTheHopAckThenSentThenDelivered() {
         val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam)).also { it.take() }
 
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(packetId = 99)))
+        r.on(DeliveryEvent.Transmitted(id(1), sent(99)))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)), "written is not Sent (ADR-028)")
+        assertEquals(
+            listOf(
+                DeliveryEffect.Persist(id(1), DeliveryStatus.Sending, 99),
+                DeliveryEffect.StartTimer(DeliveryTimer.HopAckTimeout(id(1)), 5_000),
+            ),
+            r.take(),
+        )
+
+        r.on(DeliveryEvent.HopAcked(listOf(99)))
         assertEquals(DeliveryStatus.Sent, r.status(id(1)))
         assertEquals(
             listOf(
-                DeliveryEffect.Persist(id(1), DeliveryStatus.Sent, 99),
+                DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(id(1))),
+                DeliveryEffect.Persist(id(1), DeliveryStatus.Sent),
                 DeliveryEffect.StartTimer(DeliveryTimer.AckTimeout(id(1)), 30_000),
             ),
             r.take(),
         )
 
         r.on(DeliveryEvent.Acked(listOf(id(1)), from = sam))
-        assertTrue(r.state.entries.isEmpty(), "Delivered is terminal in M1")
+        assertTrue(r.state.entries.isEmpty(), "Delivered is terminal")
         assertTrue(DeliveryEffect.Persist(id(1), DeliveryStatus.Delivered) in r.take())
     }
 
     @Test
-    fun noAckIn30SecondsSendsAgainWhileThePathExists() {
+    fun aFragmentedMessageIsSentOnlyWhenEveryPacketIsHopAcked() {
         val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(1))).take()
+        r.on(DeliveryEvent.Transmitted(id(1), sent(1, 2, 3))).take()
+
+        r.on(DeliveryEvent.HopAcked(listOf(1, 3)))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
+        assertEquals(setOf(2L), r.state.entries.getValue(id(1)).unacked)
+
+        r.on(DeliveryEvent.HopAcked(listOf(2)))
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)))
+    }
+
+    @Test
+    fun aLinkDropRequeuesUnackedMessagesAtOnceAndKeepsHopAckedOnesSent() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)))
+        (1..3).forEach { r.on(DeliveryEvent.Enqueued(id(it), sam)) }
+        r.on(
+            DeliveryEvent.Transmitted(id(1), sent(11)),
+            DeliveryEvent.Transmitted(id(2), sent(12)),
+            DeliveryEvent.Transmitted(id(3), sent(13, link = linkB)),
+            DeliveryEvent.HopAcked(listOf(11)),
+        ).take()
+
+        r.on(DeliveryEvent.LinkDropped(linkA))
+
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)), "the next phone has it")
+        assertEquals(DeliveryStatus.Sending, r.status(id(2)), "requeued and sent again at once: the peer is still reachable")
+        assertEquals(DeliveryStatus.Sending, r.status(id(3)), "another link")
+        assertEquals(linkB, r.state.entries.getValue(id(3)).link)
+        val effects = r.take()
+        assertTrue(DeliveryEffect.Persist(id(2), DeliveryStatus.Queued) in effects)
+        assertTrue(DeliveryEffect.Transmit(id(2), sam) in effects)
+        assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(id(2))) in effects)
+        assertEquals(1, r.state.requeuedOnLinkDrop)
+    }
+
+    @Test
+    fun aLinkDropWithoutAPathLeavesItQueued() {
+        val r = written()
+        r.on(DeliveryEvent.Reachable(emptySet()))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)), "written: waits for the hop ack or the link drop")
+
+        r.on(DeliveryEvent.LinkDropped(linkA))
+
+        assertEquals(DeliveryStatus.Queued, r.status(id(1)))
+        assertTrue(r.take().none { it is DeliveryEffect.Transmit })
+    }
+
+    @Test
+    fun noHopAckIn5SecondsSendsAgain() {
+        val r = written()
+
+        r.on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(1))))
+
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
+        assertTrue(DeliveryEffect.Transmit(id(1), sam) in r.take())
+        assertEquals(1, r.state.hopAckTimeouts)
+    }
+
+    @Test
+    fun aDeliveryAckBeforeTheHopAckDelivers() {
+        val r = written()
+
+        r.on(DeliveryEvent.Acked(listOf(id(1)), sam))
+
+        assertTrue(r.state.entries.isEmpty())
+        val effects = r.take()
+        assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(id(1))) in effects)
+        assertTrue(DeliveryEffect.Persist(id(1), DeliveryStatus.Delivered) in effects)
+    }
+
+    @Test
+    fun aLateHopAckForAnOlderAttemptDoesNothing() {
+        val r = written(packet = 1)
+        r.on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(1))), DeliveryEvent.Transmitted(id(1), sent(2))).take()
+
+        r.on(DeliveryEvent.HopAcked(listOf(1)))
+
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)), "packet ids are per attempt")
+        assertTrue(r.take().isEmpty())
+    }
+
+    @Test
+    fun noAckIn30SecondsSendsAgainWhileThePathExists() {
+        val r = written()
+        r.on(DeliveryEvent.HopAcked(listOf(101))).take()
 
         r.on(DeliveryEvent.Timer(DeliveryTimer.AckTimeout(id(1))))
 
@@ -72,10 +177,10 @@ class DeliveryReducerTest {
     }
 
     @Test
-    fun noAckIn30SecondsWithoutAPathIsQueued() {
-        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(1)), DeliveryEvent.Reachable(emptySet())).take()
-        assertEquals(DeliveryStatus.Sent, r.status(id(1)), "a lost link does not undo Sent; the ack may still come")
+    fun aSentMessageWaitsForTheEndToEndTimeoutAfterALinkDrop() {
+        val r = written()
+        r.on(DeliveryEvent.HopAcked(listOf(101)), DeliveryEvent.LinkDropped(linkA), DeliveryEvent.Reachable(emptySet())).take()
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)), "the ack may still come")
 
         r.on(DeliveryEvent.Timer(DeliveryTimer.AckTimeout(id(1))))
 
@@ -96,18 +201,20 @@ class DeliveryReducerTest {
     }
 
     @Test
-    fun noRouteQueuesWithBackoffAndDoesNotSpin() {
-        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam)).also { it.take() }
+    fun noSessionOrNoRouteQueuesWithBackoffAndDoesNotSpin() {
+        for (result in listOf(SessionSendResult.NoRoute, SessionSendResult.NoSession)) {
+            val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam)).also { it.take() }
 
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.NoRoute))
+            r.on(DeliveryEvent.Transmitted(id(1), result))
 
-        assertEquals(DeliveryStatus.Queued, r.status(id(1)))
-        val effects = r.take()
-        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.Retry(id(1)), 5_000) in effects)
-        assertTrue(effects.none { it is DeliveryEffect.Transmit }, "the stale reachability must not resend at once")
+            assertEquals(DeliveryStatus.Queued, r.status(id(1)))
+            val effects = r.take()
+            assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.Retry(id(1)), 5_000) in effects)
+            assertTrue(effects.none { it is DeliveryEffect.Transmit }, "the stale reachability must not resend at once")
 
-        r.on(DeliveryEvent.Timer(DeliveryTimer.Retry(id(1))))
-        assertTrue(DeliveryEffect.Transmit(id(1), sam) in r.take(), "the backoff timer retries")
+            r.on(DeliveryEvent.Timer(DeliveryTimer.Retry(id(1))))
+            assertTrue(DeliveryEffect.Transmit(id(1), sam) in r.take(), "the backoff timer retries")
+        }
     }
 
     @Test
@@ -123,35 +230,30 @@ class DeliveryReducerTest {
     }
 
     @Test
-    fun theWindowLimitsMessagesInFlightPerPeer() {
+    fun theWindowCountsWrittenSentAndTransmittingMessagesPerPeer() {
         val r = run().on(DeliveryEvent.Reachable(setOf(sam)))
         (1..20).forEach { r.on(DeliveryEvent.Enqueued(id(it), sam)) }
 
         assertEquals(DeliveryLimits.WINDOW, r.take().count { it is DeliveryEffect.Transmit })
         assertTrue(r.state.entries.values.all { it.status == DeliveryStatus.Sending })
 
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(1)), DeliveryEvent.Acked(listOf(id(1)), sam))
+        r.on(DeliveryEvent.Transmitted(id(1), sent(1)), DeliveryEvent.HopAcked(listOf(1)))
+        assertTrue(r.take().none { it is DeliveryEffect.Transmit }, "written and Sent still count")
+
+        r.on(DeliveryEvent.Acked(listOf(id(1)), sam))
         assertEquals(listOf(DeliveryEffect.Transmit(id(17), sam)), r.take().filterIsInstance<DeliveryEffect.Transmit>())
-    }
-
-    @Test
-    fun withoutASessionLayerEverythingStaysQueued() {
-        val r = run(available = false).on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
-
-        assertEquals(DeliveryStatus.Queued, r.status(id(1)))
-        assertTrue(r.take().none { it is DeliveryEffect.Transmit })
     }
 
     @Test
     fun restoredEntriesResumeAfterARestart() {
         val r = run().on(
-            DeliveryEvent.Restored(
-                listOf(RestoredEntry(id(1), sam, inFlight = false), RestoredEntry(id(2), sam, inFlight = true)),
-            ),
+            DeliveryEvent.Restored(listOf(RestoredEntry(id(1), sam, sent = false), RestoredEntry(id(2), sam, sent = true))),
         )
-        assertEquals(DeliveryStatus.Queued, r.status(id(1)))
-        assertEquals(DeliveryStatus.Sent, r.status(id(2)), "written before the restart: wait for its ack")
-        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.AckTimeout(id(2)), 30_000) in r.take())
+        assertEquals(DeliveryStatus.Queued, r.status(id(1)), "unwritten or written without a hop ack: send again")
+        assertEquals(DeliveryStatus.Sent, r.status(id(2)), "hop-acked before the restart: wait for the end-to-end ack")
+        val effects = r.take()
+        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.AckTimeout(id(2)), 30_000) in effects)
+        assertTrue(DeliveryEffect.Persist(id(1), DeliveryStatus.Queued) in effects)
 
         r.on(DeliveryEvent.Reachable(setOf(sam)))
         assertEquals(listOf(DeliveryEffect.Transmit(id(1), sam)), r.take().filterIsInstance<DeliveryEffect.Transmit>())
@@ -159,21 +261,20 @@ class DeliveryReducerTest {
 
     @Test
     fun anAckFromAnotherPeerOrForAnUnknownIdChangesNothing() {
-        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(1))).take()
+        val r = written()
 
         r.on(DeliveryEvent.Acked(listOf(id(1)), from = other), DeliveryEvent.Acked(listOf(id(5)), from = sam))
 
-        assertEquals(DeliveryStatus.Sent, r.status(id(1)))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
         assertTrue(r.take().isEmpty())
     }
 
     @Test
     fun anAckWhileASecondWriteIsOutDeliversAndTheLateResultIsIgnored() {
-        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam))
-        r.on(DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(1)), DeliveryEvent.Timer(DeliveryTimer.AckTimeout(id(1)))).take()
+        val r = written()
+        r.on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(1)))).take()
 
-        r.on(DeliveryEvent.Acked(listOf(id(1)), sam), DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(2)))
+        r.on(DeliveryEvent.Acked(listOf(id(1)), sam), DeliveryEvent.Transmitted(id(1), sent(2)))
 
         assertTrue(r.state.entries.isEmpty())
         assertEquals(0, r.state.unexpectedEvents)
@@ -191,9 +292,10 @@ class DeliveryReducerTest {
     @Test
     fun replayGivesTheSameStateAndEffects() {
         val events = listOf(
-            DeliveryEvent.Restored(listOf(RestoredEntry(id(9), sam, inFlight = true))),
+            DeliveryEvent.Restored(listOf(RestoredEntry(id(9), sam, sent = true))),
             DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam),
-            DeliveryEvent.Transmitted(id(1), SessionSendResult.Sent(3)), DeliveryEvent.Timer(DeliveryTimer.AckTimeout(id(9))),
+            DeliveryEvent.Transmitted(id(1), sent(3)), DeliveryEvent.HopAcked(listOf(3)),
+            DeliveryEvent.Timer(DeliveryTimer.AckTimeout(id(9))), DeliveryEvent.LinkDropped(linkA),
             DeliveryEvent.Acked(listOf(id(1)), sam),
         )
         val a = run().on(*events.toTypedArray())
