@@ -36,6 +36,16 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
 
     /** True = the packet is lost on the way. */
     var drop: (PacketType, ByteArray) -> Boolean = { _, _ -> false }
+
+    /** While true, sent packets wait here; [release] delivers them. */
+    var hold = false
+    private val held = mutableListOf<ReceivedPacket>()
+
+    fun release() {
+        hold = false
+        held.forEach { other.inbox.tryEmit(it) }
+        held.clear()
+    }
     private var nextId = 1L
 
     override val received: Flow<ReceivedPacket> = inbox
@@ -50,7 +60,11 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
         val id = PacketId(nextId++)
         val packet = ReceivedPacket(type, self, id, 0, link, payload, 0)
         sent += packet
-        if (!drop(type, payload)) other.inbox.tryEmit(packet)
+        when {
+            drop(type, payload) -> Unit
+            hold -> held += packet
+            else -> other.inbox.tryEmit(packet)
+        }
         return MeshSendResult.Sent(listOf(id), link)
     }
 

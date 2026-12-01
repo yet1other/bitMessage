@@ -40,6 +40,15 @@ class SessionRaceTest {
     private fun TestScope.pair(fallbackMs: Long): Pair<SessionManager, SessionManager> =
         sessionPair(fallbackMs).let { it.a to it.b }
 
+    /** Both messages 1 are on the air before either arrives: a real crossing. */
+    private fun TestScope.crossingPair(): Pair<SessionManager, SessionManager> {
+        val p = sessionPair(fallbackMs = 0) { ma, mb -> ma.hold = true; mb.hold = true }
+        runCurrent()
+        p.ma.release()
+        p.mb.release()
+        return p.a to p.b
+    }
+
     private suspend fun TestScope.assertOneWorkingSession(a: SessionManager, b: SessionManager) {
         advanceTimeBy(1_000)
         runCurrent()
@@ -68,7 +77,7 @@ class SessionRaceTest {
     @Test
     fun bothInitiatingAtOnceEndsWithOneSessionTheLowerPeerIdsHandshake() = runTest {
         // fallback 0: the higher PeerId initiates at once too, so both messages 1 cross (§4.2 tie-break).
-        val (a, b) = pair(fallbackMs = 0)
+        val (a, b) = crossingPair()
         assertOneWorkingSession(a, b)
         assertEquals(2, a.counters.value.handshakesStarted + b.counters.value.handshakesStarted, "both initiated")
         assertEquals(2, a.counters.value.handshakesCompleted + b.counters.value.handshakesCompleted, "the higher one yielded")
