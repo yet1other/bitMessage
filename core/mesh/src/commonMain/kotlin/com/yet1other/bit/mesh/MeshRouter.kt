@@ -2,6 +2,7 @@ package com.yet1other.bit.mesh
 
 import com.yet1other.bit.mesh.wire.PacketId
 import com.yet1other.bit.mesh.wire.PacketType
+import com.yet1other.bit.transport.HopAck
 import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkManager
 import com.yet1other.bit.transport.PeerId
@@ -17,13 +18,19 @@ interface MeshRouter {
     /** After dedup, the clock-skew check and reassembly; only packets for this phone. */
     val received: Flow<ReceivedPacket>
 
-    /** M1 reachability: peers with a Ready link (the `PeerDirectory` of M3 replaces it). */
+    /** Peers with a Ready link, by their LINK_HELLO hint (unauthenticated; the `PeerDirectory` of M3 replaces it). */
     val neighbors: StateFlow<Set<PeerId>>
+
+    /** The Ready link to each neighbor. A new [LinkId] for a peer means a new link (ADR-029 resets its session). */
+    val neighborLinks: StateFlow<Map<PeerId, LinkId>>
 
     val counters: StateFlow<MeshCounters>
 
+    /** Hop acks from neighbors (ADR-028), by packet id. */
+    val hopAcks: Flow<HopAck>
+
     /** Directed send to a neighbor; fragments when the packet would exceed 1 024 B. Never suspends. */
-    fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray): MeshSendResult
+    fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean = false): MeshSendResult
 }
 
 data class ReceivedPacket(
@@ -38,8 +45,11 @@ data class ReceivedPacket(
 )
 
 sealed interface MeshSendResult {
-    /** Queued on a Ready link toward the peer; [packetId] of the first packet (the only one unless fragmented). */
-    data class Sent(val packetId: PacketId) : MeshSendResult
+    /**
+     * Queued on [link] toward the peer. [packetIds]: every packet of this attempt (one unless fragmented); the
+     * attempt is hop-acked when all of them are (ADR-028).
+     */
+    data class Sent(val packetIds: List<PacketId>, val link: LinkId) : MeshSendResult
     data object NoRoute : MeshSendResult
     data object Backpressure : MeshSendResult
 }
@@ -54,6 +64,8 @@ data class MeshCounters(
     val malformedDrops: Long = 0,
     val notForMeDrops: Long = 0,
     val fragmentTimeouts: Long = 0,
+    val hopAcksSent: Long = 0,
+    val hopAcksReceived: Long = 0,
 )
 
 /** One router per runtime run, for the identity the vault returned. */

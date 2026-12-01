@@ -7,6 +7,7 @@ import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.common.state.Timers
 import com.yet1other.bit.transport.Channel
+import com.yet1other.bit.transport.HopAck
 import com.yet1other.bit.transport.InboundFrame
 import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkInfo
@@ -67,6 +68,7 @@ class DefaultLinkManager(
     private val writers = MutableStateFlow<Map<LinkId, LinkWriter>>(emptyMap())
     private val readers = HashMap<RadioDeviceRef, LinkReader>() // used only from the radio collector
     private val inboundFlow = MutableSharedFlow<InboundFrame>(extraBufferCapacity = 256)
+    private val hopAckFlow = MutableSharedFlow<HopAck>(extraBufferCapacity = 256)
     private var radioJob: Job? = null
 
     private val owner = ActorStateOwner(
@@ -81,6 +83,7 @@ class DefaultLinkManager(
     override val links: StateFlow<Map<LinkId, LinkInfo>> =
         owner.state.map { it.readyLinks }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
     override val inbound: Flow<InboundFrame> = inboundFlow.asSharedFlow()
+    override val hopAcks: Flow<HopAck> = hopAckFlow.asSharedFlow()
 
     override fun offer(event: LinkEvent): Boolean = owner.offer(event)
 
@@ -97,6 +100,16 @@ class DefaultLinkManager(
         val writer = writers.value[link] ?: return SendResult.LinkGone
         if (state.value.links[link]?.phase != LinkPhase.Ready) return SendResult.LinkGone
         return writer.enqueue(channel, frame)
+    }
+
+    override fun sendHopAck(link: LinkId, packetIds: List<Long>) {
+        val writer = writers.value[link] ?: return
+        if (state.value.links[link]?.phase != LinkPhase.Ready) return
+        packetIds.chunked(ControlFrame.MAX_ACK_IDS).forEach { ids ->
+            if (writer.enqueue(Channel.Control, ControlFrame.encode(ControlFrame.Ack(ids))) != SendResult.Queued) {
+                Log.w(TAG, "control queue full, hop ack dropped")
+            }
+        }
     }
 
     private fun onRadio(event: RadioEvent) {
@@ -268,7 +281,13 @@ class DefaultLinkManager(
                 val frame = reassembler.add(bytes) ?: continue
                 when (frame.channel) {
                     Channel.Control -> when (val decoded = ControlFrame.decode(frame.bytes)) {
-                        is Decoded.Ok -> owner.offer(LinkEvent.Control(ref, decoded.value))
+                        is Decoded.Ok -> when (val control = decoded.value) {
+                            // Hop acks bypass the reducer: they change no link state.
+                            is ControlFrame.Ack -> state.value.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.let {
+                                hopAckFlow.emit(HopAck(it.id, control.packetIds))
+                            }
+                            else -> owner.offer(LinkEvent.Control(ref, control))
+                        }
                         is Decoded.Malformed -> Log.w(TAG, "malformed control frame: ${decoded.reason}")
                     }
                     Channel.Mesh, Channel.Bulk -> {

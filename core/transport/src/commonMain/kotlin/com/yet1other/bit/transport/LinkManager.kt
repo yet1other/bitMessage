@@ -18,6 +18,12 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
     /** Never suspends. [TrafficClass] picks the queue and its bound (architecture §8.5). */
     fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass): SendResult
 
+    /** Hop acks received: the neighbor on [HopAck.link] has custody of these packets (ADR-028). */
+    val hopAcks: Flow<HopAck>
+
+    /** Sends LINK_ACK frames (32 ids each) for packets received on [link]. Never suspends; a full queue drops them. */
+    fun sendHopAck(link: LinkId, packetIds: List<Long>)
+
     /** Starts scanning, advertising and the radio event loop. Idempotent. */
     fun start()
 

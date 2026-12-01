@@ -138,11 +138,22 @@ sealed interface ControlFrame {
 
     data class Close(val reason: CloseReason) : ControlFrame
 
+    /** LINK_ACK (ADR-028): hop ack of mesh packets received on this link, by packet id. */
+    data class Ack(val packetIds: List<Long>) : ControlFrame {
+        init {
+            require(packetIds.size in 1..MAX_ACK_IDS) { "1 to $MAX_ACK_IDS packet ids" }
+        }
+    }
+
     companion object {
         const val NONCE_SIZE = 16
         private const val HELLO = 0x01
         private const val KEEPALIVE = 0x02
         private const val CLOSE = 0x04
+        private const val ACK = 0x05
+
+        /** Packet ids per LINK_ACK frame. */
+        const val MAX_ACK_IDS = 32
 
         fun encode(frame: ControlFrame): ByteArray = Buffer().apply {
             when (frame) {
@@ -160,10 +171,15 @@ sealed interface ControlFrame {
                     writeByte(CLOSE.toByte())
                     writeByte(frame.reason.code.toByte())
                 }
+                is Ack -> {
+                    writeByte(ACK.toByte())
+                    writeByte(frame.packetIds.size.toByte())
+                    frame.packetIds.forEach { writeLong(it) }
+                }
             }
         }.readByteArray()
 
-        /** LINK_CREDIT (0x03, M7) and unknown codes are malformed in M1. */
+        /** LINK_CREDIT (0x03, M7) and unknown codes are malformed. */
         fun decode(bytes: ByteArray): Decoded<ControlFrame> = decodeTotal(bytes) {
             when (u8("control code")) {
                 HELLO -> Hello(
@@ -176,6 +192,11 @@ sealed interface ControlFrame {
                 )
                 KEEPALIVE -> KeepAlive
                 CLOSE -> Close(CloseReason.of(u8("reason")))
+                ACK -> {
+                    val count = u8("ack count")
+                    if (count !in 1..MAX_ACK_IDS) malformed("ack count")
+                    Ack(List(count) { s64("packetId") })
+                }
                 else -> malformed("control code")
             }
         }

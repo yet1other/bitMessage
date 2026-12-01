@@ -285,6 +285,7 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
                 )
             }
             ControlFrame.KeepAlive -> Next(state)
+            is ControlFrame.Ack -> Next(state) // the link manager routes acks around the reducer
         }
     }
 

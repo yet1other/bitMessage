@@ -41,5 +41,8 @@ data class LinkInfo(
     val maxSegment: Int,
 )
 
+/** The neighbor on [link] acknowledged [packetIds] (LINK_ACK, ADR-028). */
+class HopAck(val link: LinkId, val packetIds: List<Long>)
+
 /** One whole link frame from a Ready link. */
 class InboundFrame(val link: LinkId, val channel: Channel, val bytes: ByteArray)

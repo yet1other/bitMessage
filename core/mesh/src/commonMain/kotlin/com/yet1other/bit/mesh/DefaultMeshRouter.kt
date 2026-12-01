@@ -14,7 +14,9 @@ import com.yet1other.bit.mesh.wire.PacketId
 import com.yet1other.bit.mesh.wire.PacketType
 import com.yet1other.bit.mesh.wire.SeenSet
 import com.yet1other.bit.transport.Channel
+import com.yet1other.bit.transport.HopAck
 import com.yet1other.bit.transport.InboundFrame
+import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkManager
 import com.yet1other.bit.transport.PeerId
 import com.yet1other.bit.transport.SendResult
@@ -28,8 +30,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -52,20 +56,29 @@ class DefaultMeshRouter(
     private val receivedFlow = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 64)
     private val mutableCounters = MutableStateFlow(MeshCounters())
 
+    /** Hop acks owed per link, flushed at [HOP_ACK_BATCH] ids or [HOP_ACK_DELAY_MS] after the first (ADR-028). */
+    private val owedAcks = HashMap<LinkId, MutableList<Long>>()
+    private val scope = scope
+
     override val received: Flow<ReceivedPacket> = receivedFlow.asSharedFlow()
+    override val hopAcks: Flow<HopAck> = links.hopAcks.onEach { ack ->
+        count { copy(hopAcksReceived = hopAcksReceived + ack.packetIds.size) }
+    }
     override val counters: StateFlow<MeshCounters> = mutableCounters.asStateFlow()
+    override val neighborLinks: StateFlow<Map<PeerId, LinkId>> =
+        links.links.map { ready -> ready.values.associate { it.neighborHint to it.id } }
+            .stateIn(scope, SharingStarted.Eagerly, emptyMap())
     override val neighbors: StateFlow<Set<PeerId>> =
-        links.links.map { ready -> ready.values.map { it.neighborHint }.toSet() }
-            .stateIn(scope, SharingStarted.Eagerly, emptySet())
+        neighborLinks.map { it.keys }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     init {
         scope.launch { links.inbound.collect { onFrame(it) } }
     }
 
-    override fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray): MeshSendResult {
+    override fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean): MeshSendResult {
         val link = links.links.value.values.firstOrNull { it.neighborHint == to } ?: return MeshSendResult.NoRoute
         val packets = if (Fragments.fitsOnePacket(payload.size, directed = true)) {
-            listOf(packet(to, type, payload))
+            listOf(packet(to, type, payload, padded))
         } else {
             Fragments.split(newId(), type, payload).map { packet(to, PacketType.Fragment, it.encode()) }
         }
@@ -76,14 +89,14 @@ class DefaultMeshRouter(
                 SendResult.LinkGone -> return MeshSendResult.NoRoute
             }
         }
-        return MeshSendResult.Sent(packets.first().packetId)
+        return MeshSendResult.Sent(packets.map { it.packetId }, link.id)
     }
 
-    private fun packet(to: PeerId, type: PacketType, payload: ByteArray) = MeshPacket(
+    private fun packet(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean = false) = MeshPacket(
         type = type,
         initialTtl = MeshPacket.MAX_TTL,
         hops = 0,
-        padded = false,
+        padded = padded,
         fragmentOfSigned = false,
         timestampMs = wall.nowEpochMs(),
         packetId = PacketId(newId()),
@@ -112,6 +125,8 @@ class DefaultMeshRouter(
         val now = clock.nowMs()
         if (!seen.firstSeen(packet.sender, packet.packetId, now)) {
             count { copy(dedupDrops = dedupDrops + 1) }
+            // The sender did not get our first hop ack, or it would not have sent this again.
+            if (packet.recipient == self) owe(frame.link, packet.packetId)
             return
         }
         if (packet.recipient != self) {
@@ -128,14 +143,36 @@ class DefaultMeshRouter(
                     return
                 }
             }
+            owe(frame.link, packet.packetId) // custody: the fragment is in the assembler
             val whole = assembler.add(packet, fragment, now)
             count { copy(fragmentTimeouts = assembler.timeouts) }
             whole ?: return
             ReceivedPacket(whole.type, whole.sender, whole.packetId, whole.hops, frame.link, whole.payload, whole.timestampMs)
         } else {
+            owe(frame.link, packet.packetId) // custody: handed to the session layer below
             ReceivedPacket(packet.type, packet.sender, packet.packetId, packet.hops, frame.link, packet.payload, packet.timestampMs)
         }
         receivedFlow.emit(received)
+    }
+
+    /** Runs on the router's single coroutine context, like [onFrame], so [owedAcks] is confined to it. */
+    private fun owe(link: LinkId, packetId: PacketId) {
+        val owed = owedAcks.getOrPut(link) { mutableListOf() }
+        owed += packetId.value
+        when {
+            owed.size >= HOP_ACK_BATCH -> flush(link)
+            owed.size == 1 -> scope.launch {
+                delay(HOP_ACK_DELAY_MS)
+                flush(link)
+            }
+        }
+    }
+
+    private fun flush(link: LinkId) {
+        val owed = owedAcks.remove(link) ?: return
+        if (owed.isEmpty()) return
+        links.sendHopAck(link, owed)
+        count { copy(hopAcksSent = hopAcksSent + owed.size) }
     }
 
     private inline fun count(change: MeshCounters.() -> MeshCounters) = mutableCounters.update(change)
@@ -143,5 +180,9 @@ class DefaultMeshRouter(
     private companion object {
         /** Architecture §5.7: packets more than 15 min from local time are dropped. */
         const val MAX_SKEW_MS = 15 * 60_000L
+
+        /** ADR-028: one LINK_ACK carries up to 32 ids; owed acks wait at most 50 ms. */
+        const val HOP_ACK_BATCH = 32
+        const val HOP_ACK_DELAY_MS = 50L
     }
 }
