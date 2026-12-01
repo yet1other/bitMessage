@@ -201,7 +201,7 @@ private fun About(model: SettingsComponent.Model) {
         supportingContent = { Text(model.version) },
     )
     ListItem(
-        leadingContent = { Icon(painterResource(Res.drawable.ic_share), null) },
+        leadingContent = { Icon(painterResource(Res.drawable.ic_lan), null) },
         headlineContent = { Text(stringResource(Res.string.about_protocol)) },
         supportingContent = { Text(model.protocolVersion.toString()) },
     )

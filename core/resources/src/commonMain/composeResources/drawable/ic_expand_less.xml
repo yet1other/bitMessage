@@ -1,5 +1,8 @@
-<!-- Material Icons "expand_less" (Apache 2.0). -->
+<!-- Material Symbols Rounded "expand_less", wght 400, GRAD 0, FILL 0, opsz 24 (Apache 2.0;
+     google/material-design-icons 10ecc14). Status icon map: 13-ui-coverage.md. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FF000000" android:pathData="M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z" />
+    android:width="24dp" android:height="24dp" android:viewportWidth="960" android:viewportHeight="960">
+    <group android:translateY="960">
+        <path android:fillColor="#FF000000" android:pathData="M480-529 324-373q-11 11-28 11t-28-11q-11-11-11-28t11-28l184-184q6-6 13-8.5t15-2.5q8 0 15 2.5t13 8.5l184 184q11 11 11 28t-11 28q-11 11-28 11t-28-11L480-529Z" />
+    </group>
 </vector>

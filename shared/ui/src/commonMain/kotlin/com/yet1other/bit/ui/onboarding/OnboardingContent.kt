@@ -78,7 +78,7 @@ fun OnboardingContent(component: OnboardingComponent, modifier: Modifier = Modif
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 when (model.step) {
-                    Step.Welcome -> Hero(Res.drawable.ic_chat, Res.string.ob_welcome_title, Res.string.ob_welcome_body)
+                    Step.Welcome -> Hero(Res.drawable.ic_radar, Res.string.ob_welcome_title, Res.string.ob_welcome_body)
                     Step.HowItWorks -> HowItWorks()
                     Step.Permissions -> Permissions()
                     Step.BluetoothRefused -> Hero(
@@ -87,6 +87,7 @@ fun OnboardingContent(component: OnboardingComponent, modifier: Modifier = Modif
                         if (isApplePlatform) Res.string.ob_refused_ios else Res.string.ob_refused_android,
                         error = true,
                     )
+                    Step.LocationOff -> Hero(Res.drawable.ic_location_off, Res.string.ob_location_title, Res.string.ob_location_body, error = true)
                     Step.Identity -> Identity(model, component)
                     Step.MyQrCode -> MyQrCode(model)
                 }
@@ -118,6 +119,7 @@ private fun primaryLabel(step: Step): StringResource = when (step) {
     Step.Welcome, Step.HowItWorks -> Res.string.action_continue
     Step.Permissions -> Res.string.action_allow
     Step.BluetoothRefused -> if (isApplePlatform) Res.string.action_open_settings_ios else Res.string.action_open_settings_android
+    Step.LocationOff -> Res.string.action_open_location
     Step.Identity, Step.MyQrCode -> Res.string.action_start
 }
 
@@ -140,10 +142,10 @@ private fun Hero(icon: DrawableResource, title: StringResource, body: StringReso
 
 @Composable
 private fun HowItWorks() {
-    Hero(Res.drawable.ic_share, Res.string.ob_how_title, Res.string.ob_how_body)
+    Hero(Res.drawable.ic_route, Res.string.ob_how_title, Res.string.ob_how_body)
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        HowRow(Res.drawable.ic_share, Res.string.ob_how_hops)
-        HowRow(Res.drawable.ic_status_queued, Res.string.ob_how_outbox)
+        HowRow(Res.drawable.ic_route, Res.string.ob_how_hops)
+        HowRow(Res.drawable.ic_outbox, Res.string.ob_how_outbox)
         HowRow(Res.drawable.ic_info, if (isApplePlatform) Res.string.ob_how_ios else Res.string.ob_how_android)
     }
 }
