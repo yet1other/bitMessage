@@ -1,23 +1,30 @@
 package com.yet1other.bit.vault
 
-/**
- * Secrets of this phone (architecture §2.3, ADR-005). M1 has no keys yet (ADR-027): the identity is the
- * 8-byte `PeerId` alone. M2 adds the Noise and signing keys and derives the `PeerId` from them.
- */
+import com.yet1other.bit.crypto.Fingerprint
+import com.yet1other.bit.crypto.KeyPair
+
+/** Secrets of this phone (architecture §2.3, ADR-005): the identity keys of ADR-018 and ADR-029. */
 interface KeyVault {
     suspend fun identity(): KeyVaultResult<IdentityKeys>
 
-    /** Only after [identity] returned [KeyVaultResult.Absent] and the database has no identity row. */
+    /** Only after [identity] returned [KeyVaultResult.Absent] and the database has no identity row (ADR-005). */
     suspend fun createIdentity(): KeyVaultResult<IdentityKeys>
 }
 
-class IdentityKeys(val peerId: ByteArray) {
-    init {
-        require(peerId.size == PEER_ID_SIZE) { "PeerId is 8 bytes" }
-    }
+/**
+ * The identity: an X25519 static key pair (Noise) and an Ed25519 signing key pair. The fingerprint and the
+ * `PeerId` derive from the two public keys (ADR-018). Never printed.
+ */
+class IdentityKeys(val noiseStatic: KeyPair, val signing: KeyPair) {
+    val fingerprint: ByteArray = Fingerprint.of(noiseStatic.publicKey, signing.publicKey)
+
+    /** First 8 bytes of the fingerprint. */
+    val peerId: ByteArray get() = fingerprint.copyOf(PEER_ID_SIZE)
+
+    override fun toString(): String = "IdentityKeys(***)"
 
     companion object {
-        const val PEER_ID_SIZE = 8
+        const val PEER_ID_SIZE = Fingerprint.PEER_ID_SIZE
     }
 }
 

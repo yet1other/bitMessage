@@ -1,6 +1,5 @@
 package com.yet1other.bit.vault.di
 
-import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.vault.DefaultKeyVault
 import com.yet1other.bit.vault.KeyVault
 import com.yet1other.bit.vault.SecretStore
@@ -16,5 +15,5 @@ import dev.zacsweers.metro.SingleIn
 object VaultBindings {
     @SingleIn(AppScope::class)
     @Provides
-    fun provideKeyVault(store: SecretStore, random: RandomBytes): KeyVault = DefaultKeyVault(store, random)
+    fun provideKeyVault(store: SecretStore): KeyVault = DefaultKeyVault(store)
 }

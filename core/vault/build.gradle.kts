@@ -8,6 +8,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.core.common)
+            api(projects.core.crypto)
             implementation(libs.ksafe)
         }
     }
