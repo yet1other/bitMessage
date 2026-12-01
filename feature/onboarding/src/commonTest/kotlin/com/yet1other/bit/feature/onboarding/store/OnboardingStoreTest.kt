@@ -104,6 +104,18 @@ class OnboardingStoreTest {
     }
 
     @Test
+    fun android10WithLocationOffAsksForLocationThenContinues() {
+        answer = BluetoothPermission.LocationOff
+        val store = store()
+        repeat(3) { store.accept(OnboardingStore.Intent.Primary) }
+        assertEquals(Step.LocationOff, store.state.step)
+        assertEquals(3, store.state.toModel().stepNumber)
+
+        permission.value = BluetoothPermission.Granted // location turned on in the settings
+        assertEquals(Step.Identity, store.state.step)
+    }
+
+    @Test
     fun refusedBluetoothBlocksUntilItIsAllowedInTheSettings() {
         answer = BluetoothPermission.Denied
         val store = store()

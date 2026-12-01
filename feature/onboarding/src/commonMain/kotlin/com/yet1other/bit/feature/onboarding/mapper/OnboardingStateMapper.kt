@@ -9,7 +9,7 @@ internal fun OnboardingStore.State.toModel() = OnboardingComponent.Model(
     stepNumber = when (step) {
         Step.Welcome -> 1
         Step.HowItWorks -> 2
-        Step.Permissions, Step.BluetoothRefused -> 3
+        Step.Permissions, Step.BluetoothRefused, Step.LocationOff -> 3
         Step.Identity, Step.MyQrCode -> 4
     },
     canGoBack = step != Step.Welcome,

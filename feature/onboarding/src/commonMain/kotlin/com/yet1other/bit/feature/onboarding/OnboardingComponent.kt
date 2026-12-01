@@ -19,7 +19,8 @@ interface OnboardingComponent {
 
     fun onNicknameChanged(text: String)
 
-    enum class Step { Welcome, HowItWorks, Permissions, BluetoothRefused, Identity, MyQrCode }
+    /** [LocationOff]: Android 10 and 11, the permission is granted but location services are off. */
+    enum class Step { Welcome, HowItWorks, Permissions, BluetoothRefused, LocationOff, Identity, MyQrCode }
 
     data class Model(
         val step: Step,

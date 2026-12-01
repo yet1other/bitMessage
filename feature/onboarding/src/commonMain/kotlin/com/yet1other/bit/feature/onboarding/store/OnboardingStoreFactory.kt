@@ -35,7 +35,11 @@ internal class OnboardingStoreFactory(
             // Back from the system settings with Bluetooth allowed: leave the blocking screen.
             scope.launch {
                 bluetooth.permission.collect { permission ->
-                    if (permission == BluetoothPermission.Granted && state().step == Step.BluetoothRefused) toIdentity()
+                    val step = state().step
+                    if (permission == BluetoothPermission.Granted && (step == Step.BluetoothRefused || step == Step.LocationOff)) toIdentity()
+                    if (permission == BluetoothPermission.LocationOff && step == Step.BluetoothRefused) {
+                        dispatch(OnboardingStore.Msg.StepChanged(Step.LocationOff))
+                    }
                 }
             }
         }
@@ -55,6 +59,7 @@ internal class OnboardingStoreFactory(
                     Step.HowItWorks -> dispatch(OnboardingStore.Msg.StepChanged(Step.Permissions))
                     Step.Permissions -> askBluetooth()
                     Step.BluetoothRefused -> bluetooth.openSettings()
+                    Step.LocationOff -> bluetooth.openLocationSettings()
                     Step.Identity, Step.MyQrCode -> start()
                 }
                 OnboardingStore.Intent.Secondary -> if (state.step == Step.Identity) {
@@ -69,7 +74,11 @@ internal class OnboardingStoreFactory(
             scope.launch {
                 val result = bluetooth.request()
                 dispatch(OnboardingStore.Msg.Busy(false))
-                if (result == BluetoothPermission.Granted) toIdentity() else dispatch(OnboardingStore.Msg.StepChanged(Step.BluetoothRefused))
+                when (result) {
+                    BluetoothPermission.Granted -> toIdentity()
+                    BluetoothPermission.LocationOff -> dispatch(OnboardingStore.Msg.StepChanged(Step.LocationOff))
+                    BluetoothPermission.Denied, BluetoothPermission.NotAsked -> dispatch(OnboardingStore.Msg.StepChanged(Step.BluetoothRefused))
+                }
             }
         }
 
@@ -102,7 +111,7 @@ internal class OnboardingStoreFactory(
             Step.Welcome -> null
             Step.HowItWorks -> Step.Welcome
             Step.Permissions -> Step.HowItWorks
-            Step.BluetoothRefused, Step.Identity -> Step.Permissions
+            Step.BluetoothRefused, Step.LocationOff, Step.Identity -> Step.Permissions
             Step.MyQrCode -> Step.Identity
         }
     }
