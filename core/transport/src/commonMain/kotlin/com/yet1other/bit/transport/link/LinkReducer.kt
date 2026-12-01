@@ -30,6 +30,8 @@ data class Link(
     val neighbor: PeerId? = null,
     /** Closing links that we close on purpose (duplicate, version, shutdown) do not back off. */
     val closeReason: CloseReason? = null,
+    /** The neighbor's LINK_HELLO nonce: a HELLO with another one on a Ready link is a new link. */
+    val peerNonce: List<Byte>? = null,
 )
 
 data class BackoffEntry(
@@ -290,6 +292,9 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
     }
 
     private fun hello(state: LinkManagerState, link: Link, hello: ControlFrame.Hello): Next<LinkManagerState, LinkEffect> {
+        if (link.phase == LinkPhase.Ready && link.peerNonce != null && link.peerNonce != hello.linkNonce.toList()) {
+            return reopened(state, link, hello)
+        }
         if (link.phase != LinkPhase.Hello) return unexpected(state)
         val effects = mutableListOf<LinkEffect>(LinkEffect.CancelTimer(LinkTimer.HelloTimeout(link.id)))
         val versionOk = LinkTimeouts.PROTOCOL_VERSION in hello.protoMin..hello.protoMax
@@ -298,7 +303,7 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
             return Next(state.update(closing), effects + LinkEffect.CloseLink(link.id, link.ref, CloseReason.Version))
         }
         val neighbor = hello.peerIdHint
-        var next = state.update(link.copy(neighbor = neighbor))
+        var next = state.update(link.copy(neighbor = neighbor, peerNonce = hello.linkNonce.toList()))
         if (link.ref is RadioDeviceRef.Remote) next = next.copy(knownPeer = next.knownPeer + (link.ref to neighbor))
 
         // Duplicate links (architecture §4.1): keep the one whose central is the lower PeerId, so both phones
@@ -321,6 +326,22 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
             effects += LinkEffect.StartTimer(LinkTimer.Healthy(link.id), LinkTimeouts.HEALTHY_MS)
         }
         return Next(next, effects)
+    }
+
+    /**
+     * The neighbor sent a new LINK_HELLO on a link we count as Ready: it reconnected over the same radio ref
+     * before we saw the old connection go (an iOS peripheral keeps the session of a central and is not told it
+     * left). Drop the stale link without a goodbye and answer on a new one (device run 2026-12-01: 17 s lost).
+     */
+    private fun reopened(state: LinkManagerState, stale: Link, hello: ControlFrame.Hello): Next<LinkManagerState, LinkEffect> {
+        val id = LinkId(state.nextLinkId)
+        val fresh = Link(id, stale.ref, stale.role, LinkPhase.Hello, maxSegment = stale.maxSegment)
+        val effects = timersOf(stale.id).map(LinkEffect::CancelTimer) +
+            LinkEffect.DropLink(stale.id) +
+            LinkEffect.OpenLink(id, stale.ref, stale.maxSegment)
+        val next = state.copy(links = state.links - stale.id + (id to fresh), nextLinkId = state.nextLinkId + 1)
+        val answered = hello(next, fresh, hello)
+        return Next(answered.state, effects + answered.effects)
     }
 
     private fun silent(state: LinkManagerState, ref: RadioDeviceRef): Next<LinkManagerState, LinkEffect> {

@@ -30,8 +30,8 @@ class LinkReducerTest {
 
     private fun run(self: PeerId = low) = Run(reducer, LinkManagerState(self = self))
 
-    private fun hello(from: PeerId, min: Int = 1, max: Int = 1) =
-        ControlFrame.Hello(min, max, from, ByteArray(16), 0, 2048)
+    private fun hello(from: PeerId, min: Int = 1, max: Int = 1, nonce: Byte = 0) =
+        ControlFrame.Hello(min, max, from, ByteArray(16) { nonce }, 0, 2048)
 
     private fun Run.readyCentral(ref: RadioDeviceRef.Remote = remote, neighbor: PeerId = high) = on(
         LinkEvent.Discovered(ref, 0),
@@ -103,6 +103,29 @@ class LinkReducerTest {
         r.on(LinkEvent.Discovered(remote, 0), LinkEvent.Discovered(RadioDeviceRef.Remote("other"), 0))
 
         assertEquals(1, r.state.links.size, "M1 budget: one central link")
+    }
+
+    @Test
+    fun aNewHelloOnAReadyLinkIsANewLinkAndIsAnswered() {
+        // The central reconnected over the same session before this peripheral saw it leave (iOS): its new
+        // LINK_HELLO must get our HELLO back, or it hangs up after 5 s.
+        val p = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        val session = RadioDeviceRef.Session("H-central")
+        p.on(LinkEvent.PeripheralReady(session, 100), LinkEvent.Control(session, hello(high, nonce = 1))).take()
+        val stale = p.state.linkFor(session)!!
+
+        p.on(LinkEvent.Control(session, hello(high, nonce = 2)))
+
+        val fresh = p.state.linkFor(session)!!
+        assertTrue(fresh.id != stale.id)
+        assertEquals(LinkPhase.Ready, fresh.phase)
+        assertEquals(1, p.state.links.size, "the stale link is gone")
+        val effects = p.take()
+        assertTrue(LinkEffect.DropLink(stale.id) in effects)
+        assertTrue(effects.any { it is LinkEffect.OpenLink && it.link == fresh.id }, "our HELLO goes out on the new link")
+
+        p.on(LinkEvent.Control(session, hello(high, nonce = 2)))
+        assertEquals(fresh.id, p.state.linkFor(session)!!.id, "the same HELLO again changes nothing")
     }
 
     @Test
