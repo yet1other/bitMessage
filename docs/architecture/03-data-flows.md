@@ -23,8 +23,11 @@ sequenceDiagram
   DE->>SM: seal(PRIVATE_MESSAGE{M, seq, text})
   DE->>MR: sendDirected(Sam, packetId=P1)
   MR-->>DE: written to ≥1 link
-  DE->>Out: markInFlight(M, P1) → "Sent"
+  DE->>Out: markInFlight(M, P1) → "Sending"
   MR->>R: NOISE_TRANSPORT
+  R->>MR: LINK_ACK{P1} (hop ack, ADR-028)
+  MR->>DE: hop ack P1
+  DE->>Out: markSent(M) → "Sent"
   R->>R: open, dedup by M, insert message + pending ack (1 tx)
   R->>MR: DELIVERY_ACK{M}
   MR->>DE: ack

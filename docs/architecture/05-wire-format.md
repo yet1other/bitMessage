@@ -32,6 +32,11 @@ Control frames (channel 0):
 | 0x02 | LINK_KEEPALIVE | — (sent only when idle 20 s) |
 | 0x03 | LINK_CREDIT | bulkBytes(4) |
 | 0x04 | LINK_CLOSE | reason(1) |
+| 0x05 | LINK_ACK | count(1, 1..32) packetId(8) × count: hop ack of mesh packets received on this link (ADR-028) |
+
+LINK_ACK: the next hop acknowledges a mesh packet once it has custody of it (handed to the session layer or
+reassembly, or queued for relay), also for a duplicate; never for a dropped packet. Batched per link: 32 ids
+or 50 ms after the first. Outside Noise, like every control frame: it can mark a message Sent, never Delivered.
 
 ## 5.3 Mesh packet header
 

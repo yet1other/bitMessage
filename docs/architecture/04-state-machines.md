@@ -81,10 +81,11 @@ Sessions live in memory only. A restart starts at `None`. Nothing is lost: messa
 stateDiagram-v2
   [*] --> Sending: enqueued and a path exists
   [*] --> Queued: enqueued, no path
-  Sending --> Sent: written to ≥ 1 link
-  Sending --> Queued: no path / session failed
+  Sending --> Sent: LINK_ACK for every packet of the attempt (ADR-028)
+  Sending --> Queued: no path / session failed / every link it was written to dropped before the hop ack / no hop ack in 5 s
+  Sending --> Delivered: DELIVERY_ACK (the hop ack was lost)
   Sent --> Delivered: DELIVERY_ACK
-  Sent --> Queued: no ack in 30 s (retry with backoff)
+  Sent --> Queued: no end-to-end ack in 30 s (retry with backoff); a link drop does not move it
   Queued --> Sending: path found / Retry now / backoff timer
   Delivered --> Read: READ_RECEIPT (only if the peer has read receipts on)
   Queued --> Failed: expiresAt
@@ -97,12 +98,14 @@ stateDiagram-v2
 
 | State | C3 bubble | C2 row | C9 Outbox |
 |---|---|---|---|
-| Sending | Sending icon | Sending | — |
-| Sent | Sent icon | Sent | — |
-| Delivered | Delivered icon | Delivered icon | — |
+| Sending (on the way to the next phone) | Sending icon | Sending | — |
+| Sent (the next phone has it: hop ack, ADR-028) | Sent icon | Sent | — |
+| Delivered (the recipient stored it: end-to-end ack) | Delivered icon | Delivered icon | — |
 | Read | "Read 14:04" | same icon as Delivered | — |
 | Queued | queued icon, "Queued in the Outbox · fails in 47 h" | Queued | waiting card: reason + "Fails in 70 h", Cancel, Retry now |
 | Failed | "Not delivered. The Outbox time limit ended." + Send again | Failed | failed card: Delete, Send again; tab badge |
+
+On a restart, Sending goes back to Queued and Sent restarts its 30 s end-to-end ack timer (ADR-028).
 
 Group message (one row per message): `0 acks` → "Waiting for N members"; `k acks` → "Delivered to k of N";
 expired with missing members → "Not delivered to m members" + Send again (to those m only).

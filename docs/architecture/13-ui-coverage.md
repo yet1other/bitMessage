@@ -47,9 +47,9 @@ unless stated. The screen-reader label is the status name. Each icon maps to exa
 | Reach | Nearby / peer count | `radar` | — | `Reachability.Nearby`, `AreaSummary.inArea` |
 | Reach | Via N hops | `route` | — | `Reachability.ViaHops(n)` |
 | Reach | Out of range | `link_off` | — | `Reachability.OutOfRange` |
-| Delivery | Sending | `schedule` | — | `DeliveryStatus.Sending` |
-| Delivery | Sent | `check` | — | `Sent` |
-| Delivery | Delivered | `done_all` | — | `Delivered` |
+| Delivery | Sending | `schedule` | — | `DeliveryStatus.Sending`: on the way to the next phone |
+| Delivery | Sent | `check` | — | `Sent`: the next phone has it (hop ack, ADR-028) |
+| Delivery | Delivered | `done_all` | — | `Delivered`: the recipient stored it (end-to-end ack) |
 | Delivery | Read | `done_all` | primary in the chat only; in chat rows same as Delivered | `Read` |
 | Delivery | Queued | `outbox` | — | `Queued` |
 | Delivery | Failed | `error` | error | `Failed` |

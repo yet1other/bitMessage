@@ -33,3 +33,4 @@ answered during the architecture work).
 | [025](025-outbox-retention.md) | Outbox retention 24 h or 72 h | Decided: 24/48/72 h, default 72 h |
 | [026](026-blue-falcon-maven-local.md) | Blue Falcon from mavenLocal while the fork is on AGP 8 | Superseded by the 3.8.0 release |
 | [027](027-m1-raw-mode.md) | The M1 slice without Noise (raw mode) | Decided (M1) |
+| [028](028-hop-ack.md) | Hop ack: "Sent" means the next phone has it | Decided (implemented in M2) |
