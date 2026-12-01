@@ -1,0 +1,113 @@
+package com.yet1other.bit.data.identity
+
+import com.yet1other.bit.common.bytes.toHex
+import com.yet1other.bit.common.state.WallClock
+import com.yet1other.bit.crypto.Fingerprint
+import com.yet1other.bit.database.identity.IdentityDao
+import com.yet1other.bit.domain.device.BluetoothAccess
+import com.yet1other.bit.domain.device.BluetoothPermission
+import com.yet1other.bit.domain.identity.IdentityKeysView
+import com.yet1other.bit.domain.identity.IdentityRepository
+import com.yet1other.bit.domain.identity.IdentityState
+import com.yet1other.bit.domain.identity.MyIdentity
+import com.yet1other.bit.domain.identity.Nickname
+import com.yet1other.bit.messaging.MeshRuntime
+import com.yet1other.bit.vault.IdentityKeys
+import com.yet1other.bit.vault.KeyVault
+import com.yet1other.bit.vault.KeyVaultResult
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The identity of this phone: keys in the vault, nickname in the `identity` row. Onboarding makes the keys
+ * ([prepare], only when the vault has none, ADR-005) and then the row ([finish]). This class also starts the mesh,
+ * once, when the identity is Ready and Bluetooth is allowed, so neither app has to.
+ */
+@SingleIn(AppScope::class)
+@Inject
+internal class DefaultIdentityRepository(
+    private val vault: KeyVault,
+    private val identities: IdentityDao,
+    private val runtime: MeshRuntime,
+    private val bluetooth: BluetoothAccess,
+    private val wall: WallClock,
+) : IdentityRepository {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mutableState = MutableStateFlow<IdentityState>(IdentityState.Loading)
+    private val lock = Mutex()
+    private var keys: IdentityKeys? = null
+
+    override val state: StateFlow<IdentityState> = mutableState.asStateFlow()
+
+    init {
+        scope.launch {
+            identities.nickname().collect { nickname -> refresh(nickname) }
+        }
+        scope.launch {
+            combine(mutableState, bluetooth.permission) { state, permission ->
+                state is IdentityState.Ready && permission == BluetoothPermission.Granted
+            }.collect { ready -> if (ready) runtime.start() }
+        }
+    }
+
+    private suspend fun refresh(nickname: String?) = lock.withLock {
+        mutableState.value = when (val result = vault.identity()) {
+            is KeyVaultResult.Present -> {
+                keys = result.value
+                if (nickname == null) IdentityState.NeedsOnboarding else IdentityState.Ready(MyIdentity(nickname, view(result.value)))
+            }
+            // No keys: onboarding. A row without keys is the runtime's Failed case (ADR-005), never a new identity.
+            KeyVaultResult.Absent -> if (nickname == null) IdentityState.NeedsOnboarding else IdentityState.Failed
+            KeyVaultResult.Unavailable -> IdentityState.Locked
+            is KeyVaultResult.Failed -> IdentityState.Failed
+        }
+    }
+
+    override suspend fun prepare(): IdentityKeysView? = lock.withLock {
+        keys?.let { return@withLock view(it) }
+        if (identities.exists()) return@withLock null
+        val made = when (val current = vault.identity()) {
+            is KeyVaultResult.Present -> current.value
+            KeyVaultResult.Absent -> (vault.createIdentity() as? KeyVaultResult.Present)?.value
+            else -> null
+        } ?: return@withLock null
+        keys = made
+        view(made)
+    }
+
+    override suspend fun finish(nickname: String): Boolean {
+        val name = Nickname.normalize(nickname) ?: return false
+        if (prepare() == null) return false
+        identities.create(name, wall.nowEpochMs()) // the nickname flow moves the state to Ready
+        return true
+    }
+
+    override suspend fun rename(nickname: String): Boolean {
+        val name = Nickname.normalize(nickname) ?: return false
+        identities.setNickname(name)
+        return true
+    }
+
+    private fun view(keys: IdentityKeys) = IdentityKeysView(
+        fingerprint = Fingerprint.display(keys.fingerprint),
+        colorIndex = (keys.fingerprint[0].toInt() and 0xFF) % IDENTITY_COLORS,
+        // Placeholder until verification (M5) defines the rotating QR payload (ADR-013).
+        qrText = "bitmessage:fp:" + keys.fingerprint.toHex(),
+    )
+
+    private companion object {
+        const val IDENTITY_COLORS = 8
+    }
+}

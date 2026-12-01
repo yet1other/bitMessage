@@ -1,0 +1,50 @@
+package com.yet1other.bit.domain.identity
+
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * This phone's identity as people see it (C1, C10). [fingerprint]: 8 groups of 4 hex digits (ADR-018);
+ * [colorIndex]: the identity colour, first fingerprint byte mod 8, the same on every phone.
+ */
+data class MyIdentity(val nickname: String, val keys: IdentityKeysView)
+
+/** What the keys show: fingerprint, colour and the QR text (a fingerprint placeholder until M5 verification). */
+data class IdentityKeysView(val fingerprint: String, val colorIndex: Int, val qrText: String)
+
+sealed interface IdentityState {
+    data object Loading : IdentityState
+
+    /** No identity yet (or onboarding not finished): show C1. */
+    data object NeedsOnboarding : IdentityState
+    data class Ready(val identity: MyIdentity) : IdentityState
+
+    /** The device was not unlocked since boot: keys are not readable now (architecture §3.8). */
+    data object Locked : IdentityState
+    data object Failed : IdentityState
+}
+
+interface IdentityRepository {
+    val state: StateFlow<IdentityState>
+
+    /**
+     * Makes the identity keys when the vault has none (onboarding only, ADR-005) and returns what they show, so
+     * step 4 can show the colour before the nickname is set. Null when the vault cannot be read or written.
+     */
+    suspend fun prepare(): IdentityKeysView?
+
+    /** Ends onboarding: stores the nickname; the mesh starts once Bluetooth is allowed. */
+    suspend fun finish(nickname: String): Boolean
+
+    suspend fun rename(nickname: String): Boolean
+}
+
+/** Nickname rules (C1, §5.8): trimmed, not empty, at most 32 bytes of UTF-8. Not unique. */
+object Nickname {
+    const val MAX_BYTES = 32
+
+    fun normalize(raw: String): String? {
+        val nickname = raw.trim()
+        if (nickname.isEmpty() || nickname.encodeToByteArray().size > MAX_BYTES) return null
+        return nickname
+    }
+}

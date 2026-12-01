@@ -10,6 +10,8 @@ kotlin {
             implementation(projects.core.domain)
             implementation(projects.core.database)
             implementation(projects.core.messaging)
+            implementation(projects.core.vault)
+            implementation(projects.core.crypto)
             implementation(projects.core.common)
         }
     }

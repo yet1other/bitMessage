@@ -11,12 +11,13 @@ value class ChatId(val value: Long)
 value class MessageKey(val value: String)
 
 /**
- * Delivery of an own message (architecture §4.3, M1 states). Read, Failed and Cancelled come with M4.
+ * Delivery of an own message (architecture §4.3; Sent = the next phone has it, ADR-028). Read, Failed and
+ * Cancelled come with M4.
  * The UI maps each value to exactly one icon (13-ui-coverage.md, status icon map).
  */
 enum class DeliveryStatus { Queued, Sending, Sent, Delivered }
 
-/** A Home row (C2). [peerCode] is "3F2A" until nicknames arrive with announces in M3 (ADR-027). */
+/** A Home row (C2). [peerCode] is "3F2A" until nicknames arrive with announces in M3 (ADR-029). */
 data class ChatSummary(
     val id: ChatId,
     val peerCode: String,
@@ -33,11 +34,12 @@ data class LastMessage(
     val at: Instant,
 )
 
-/** The C3 header. */
+/** The C3 header. [encrypted]: an Established Noise session, the lock icon (§4.2). */
 data class ChatHeader(
     val id: ChatId,
     val peerCode: String,
     val nearby: Boolean,
+    val encrypted: Boolean,
 )
 
 data class ChatMessage(
