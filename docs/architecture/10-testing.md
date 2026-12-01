@@ -51,6 +51,8 @@ Scenarios (each with fixed seeds; a failing test prints its seed):
 ## 10.3 Device test matrix
 
 Phones are unpaired (no bond) for every run ([Blue Falcon #330](https://github.com/Reedyuk/blue-falcon/pull/330)).
+Every run records the distance between the phones (and walls or bodies between them) next to its numbers in
+[14-device-results.md](14-device-results.md).
 
 | Device | OS | Why |
 |---|---|---|

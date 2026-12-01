@@ -1,7 +1,8 @@
 # 14. Device results
 
-Measured numbers from real phones, one section per run. Each section names the date, the devices and the
-build. The scripts are `scripts/device-test/dt.sh` (drives both phones) and `scripts/device-test/report.py`
+Measured numbers from real phones, one section per run. Each section names the date, the devices, the build
+and the distance between the phones (with anything between them). The M1 run on 2026-11-27 did not record the
+distance. The scripts are `scripts/device-test/dt.sh` (drives both phones) and `scripts/device-test/report.py`
 (counts from the two pulled databases).
 
 ## M1: 2026-11-27
@@ -70,3 +71,28 @@ chat screen in both directions (Cyrillic and emoji included). Neither database h
   `BlueFalconRadio`: TX and RX are looked up from the peripheral's current services at each use, and the
   subscription is retried, the last time after a fresh discovery. No Blue Falcon change.
 - Android uses a rollback journal, not WAL: `dt.sh pull` copies only database files that exist.
+
+## Manual run: iPhone Bluetooth off and on during a send
+
+iOS has no command to turn Bluetooth off, so this run is done by hand. It mirrors B1 and B2 above with the
+iPhone's radio. Use the debug build of the milestone under test on both phones, both apps in the foreground.
+
+1. Note the date, the build (commit), both OS versions and the **distance between the phones**.
+2. On the Mac: `export ANDROID_SERIAL=<serial> IOS_UDID=<udid>`. Open the chat on both phones and check that the
+   header shows "Nearby".
+3. **iPhone sends.** Start the burst and a stopwatch at the same moment:
+   `scripts/device-test/dt.sh burst i 100 M1 100` (100 texts, 100 ms apart; the launch takes 10-20 s before
+   the first text, so start the stopwatch when the first "M1 1/100" appears on the Pixel).
+4. About 3 s after the first text, turn Bluetooth off in **Settings > Bluetooth** on the iPhone. Control Center
+   only disconnects accessories and leaves the radio on, so it does not test this. Write down the stopwatch time.
+5. After 10 s, turn Bluetooth on again in Settings > Bluetooth and go back to the app. Write down the time.
+6. Note when the Pixel shows the first new message after Bluetooth came back, and when "M1 100/100" arrives.
+7. **Android sends.** Repeat steps 3-6 with `scripts/device-test/dt.sh burst a 100 M2 100`, again turning off
+   the iPhone's Bluetooth; watch the iPhone's chat for the messages and the Pixel's bubbles for Sent and
+   Delivered.
+8. Wait until the sender shows Delivered on the last message (or 5 min), then copy the databases and count:
+   `scripts/device-test/dt.sh pull <dir>` and
+   `scripts/device-test/report.py <dir> M1 100 i` / `scripts/device-test/report.py <dir> M2 100 a`.
+9. Add a section here: delivered / duplicated / lost for each direction, the off and on times, the time to
+   the first message after Bluetooth came back, the time of the last message, and the distance.
+10. Clean up: `scripts/device-test/dt.sh uninstall`, and check that Bluetooth is on on both phones.
