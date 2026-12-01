@@ -45,6 +45,8 @@ Scenarios (each with fixed seeds; a failing test prints its seed):
 ## 10.2 CI gates
 
 - `testAndroidHostTest` and `iosSimulatorArm64Test` (template CI) run all of the above except the device matrix.
+- `checkNoKotlinRandom`: no `kotlin.random` (or another non-cryptographic random) in production sources, so
+  keys, nonces and IDs come only from `RandomBytes` (the platform CSPRNG).
 - Release build gate: raw (no Noise) mode is a debug-only source set; a test asserts it is absent in release.
 - Before beta: a test asserts the database file does not start with `SQLite format 3` (encryption on).
 

@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
 
 /** Queue bounds and liveness windows (architecture §8.1, §8.5). */
 data class LinkLimits(
@@ -62,7 +61,6 @@ class DefaultLinkManager(
     private val clock: MonotonicClock,
     private val random: RandomBytes,
     private val limits: LinkLimits = LinkLimits(),
-    private val jitter: Random = Random.Default,
 ) : LinkManager {
 
     private val timers = Timers<LinkTimer>(scope, clock) { offer(LinkEvent.Timer(it, clock.nowMs())) }
@@ -149,7 +147,7 @@ class DefaultLinkManager(
             }
             is LinkEffect.StartTimer -> {
                 val delay = if (effect.jitter) {
-                    (effect.delayMs * (0.8 + 0.4 * jitter.nextDouble())).toLong()
+                    (effect.delayMs * (0.8 + 0.4 * unitFraction())).toLong()
                 } else {
                     effect.delayMs
                 }
@@ -157,6 +155,12 @@ class DefaultLinkManager(
             }
             is LinkEffect.CancelTimer -> timers.cancel(effect.timer)
         }
+    }
+
+    /** A value in [0, 1) for the backoff jitter, from [random] like every other random input. */
+    private fun unitFraction(): Double {
+        val b = random.next(2)
+        return ((b[0].toInt() and 0xFF) shl 8 or (b[1].toInt() and 0xFF)) / 65_536.0
     }
 
     private fun hello() = ControlFrame.Hello(

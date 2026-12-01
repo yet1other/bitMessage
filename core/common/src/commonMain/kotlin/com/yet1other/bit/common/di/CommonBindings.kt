@@ -12,7 +12,7 @@ import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
-import kotlin.random.Random
+import dev.whyoleg.cryptography.random.CryptographyRandom
 
 @ContributesTo(AppScope::class)
 @BindingContainer
@@ -32,9 +32,10 @@ object CommonBindings {
     fun provideWallClock(): WallClock = SystemClocks.wall
 
     /**
-     * M1: message ids, packet ids, link nonces and the raw-mode PeerId (ADR-027). Not a CSPRNG; M2 replaces it
-     * with the platform secure random from cryptography-kotlin before any key is made.
+     * Every random byte of the app: keys, nonces, message ids, packet ids, link nonces. The platform CSPRNG
+     * (SecureRandom on Android, SecRandomCopyBytes on Apple) through cryptography-kotlin. The stdlib Random is
+     * banned in production code (`checkNoKotlinRandom`).
      */
     @Provides
-    fun provideRandomBytes(): RandomBytes = RandomBytes { size -> Random.Default.nextBytes(size) }
+    fun provideRandomBytes(): RandomBytes = RandomBytes { size -> CryptographyRandom.nextBytes(size) }
 }

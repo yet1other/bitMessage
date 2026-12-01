@@ -11,6 +11,7 @@ kotlin {
             implementation(libs.bundles.mvi)
             implementation(libs.kermit)
             api(libs.kotlinx.io.core)
+            implementation(libs.cryptography.random)
         }
     }
 }

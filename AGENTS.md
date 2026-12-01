@@ -135,6 +135,8 @@ for a device build.
 - Verify a change with the narrowest Gradle task that covers it; run the iOS compile task too when you change
   `commonMain` or `iosMain`.
 - Never log, print or persist secrets.
+- Every random byte comes from `RandomBytes` (the platform CSPRNG). `kotlin.random`, `java.util.Random` and
+  similar are banned in production sources; `./gradlew checkNoKotlinRandom` enforces it (tests are exempt).
 - Do not edit the generated `Res` class or SQLDelight output; change `composeResources/` or `.sq` files.
 - Skills for this stack are in `.agents/skills/` (index: `.agents/AGENTS.md`). Use them before writing
   Decompose, MVIKotlin, Metro or Compose code.
