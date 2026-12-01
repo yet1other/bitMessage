@@ -68,6 +68,9 @@ stateDiagram-v2
 ```
 
 Sessions live in memory only. A restart starts at `None`. Nothing is lost: messages wait in the Outbox.
+M2 (one hop): a session starts when a link to the peer reaches Ready, and a new Ready link resets the
+peer's session to None ([ADR-029](adr/029-identity-in-handshake.md)). Messages 2 and 3 prove the `PeerId`
+(signing key + bind signature); a mismatch is `Failed`.
 
 | Session state | UI |
 |---|---|

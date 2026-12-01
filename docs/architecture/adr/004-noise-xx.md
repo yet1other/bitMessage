@@ -1,6 +1,6 @@
 # ADR-004: Own Noise XX on cryptography-kotlin
 
-Status: Accepted (fixed decision) · 2026-11-27
+Status: Accepted (fixed decision) · 2026-11-27 · handshake payload extended by [ADR-029](029-identity-in-handshake.md) (signing key and bind signature)
 
 ## Context
 Fixed: own Noise XX in commonMain on cryptography-kotlin (CryptoKit on iOS, JDK + BouncyCastle on Android),

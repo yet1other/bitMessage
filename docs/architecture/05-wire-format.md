@@ -68,8 +68,8 @@ are critical: unknown → reject the payload. Duplicate types → reject. This i
 | 0x01 | ANNOUNCE | broadcast, TTL 7 (clamped, ADR-020) | yes | TLV: 0x01 nickname (≤ 32 B UTF-8), 0x82 noiseStaticKey(32), 0x83 signingKey(32), 0x04 announceSeq(4) |
 | 0x02 | LEAVE | broadcast, TTL 3 | yes | — |
 | 0x03 | LIVE_MESSAGE | broadcast, TTL 7 | yes ([ADR-011](adr/011-signed-live-messages.md)) | TLV: 0x81 messageId(16), 0x82 text (≤ 500 B), 0x03 replyTo(16) |
-| 0x10 | NOISE_HANDSHAKE | directed | no | stage(1) + Noise message |
-| 0x11 | NOISE_TRANSPORT | directed | no | nonce(8) + ciphertext + tag(16); padded 256/512/1 024 |
+| 0x10 | NOISE_HANDSHAKE | directed | no | stage(1) + Noise message; payload of messages 2 and 3: protocolVersion, signingKey, bindSignature, capabilities ([ADR-029](adr/029-identity-in-handshake.md)) |
+| 0x11 | NOISE_TRANSPORT | directed | no | nonce(8) + ciphertext + tag(16); plaintext `length(2) ‖ inner ‖ zeros`, packet padded to 256/512/1 024 (ADR-029) |
 | 0x20 | GROUP_MESSAGE | broadcast, TTL 7 | yes (sender) | groupTag(8) epoch(4) senderIndex(1) counter(4) ciphertext (padded 256/512) |
 | 0x21 | GROUP_ACK | directed to sender | yes | groupTag(8) epoch(4) messageId-ciphertext |
 | 0x30 | FRAGMENT | as the original | inherits | fragmentId(8) index(2) count(2) origType(1) bytes |
