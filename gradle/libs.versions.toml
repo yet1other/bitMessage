@@ -76,6 +76,9 @@ kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinx-io" }
 ksafe = { module = "eu.anifantakis:ksafe", version.ref = "ksafe" }
 cryptography-random = { module = "dev.whyoleg.cryptography:cryptography-random", version.ref = "cryptography" }
+cryptography-core = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cryptography" }
+cryptography-provider-jdk-bc = { module = "dev.whyoleg.cryptography:cryptography-provider-jdk-bc", version.ref = "cryptography" }
+cryptography-provider-cryptokit = { module = "dev.whyoleg.cryptography:cryptography-provider-cryptokit", version.ref = "cryptography" }
 
 #blue-falcon (ADR-003, ADR-026)
 blueFalcon-core = { module = "dev.bluefalcon:blue-falcon-core", version.ref = "blueFalcon" }

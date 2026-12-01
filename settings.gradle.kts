@@ -54,6 +54,7 @@ include(":core:mesh")
 include(":core:vault")
 include(":core:messaging")
 include(":core:testing")
+include(":core:crypto")
 // Debug builds only (ADR-027): never a dependency of a release build.
 include(":core:rawmode")
 
