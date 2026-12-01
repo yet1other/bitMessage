@@ -5,13 +5,13 @@ plugins {
     alias(libs.plugins.metro)
 }
 
-// Raw mode (ADR-027) on Apple targets: one Gradle run builds one Xcode configuration, so the session layer is
-// chosen here. The Xcode build phase passes -Pbitmessage.rawMode=true for Debug only; a Release build with it
-// is refused. Android chooses per build type in :androidApp (debugImplementation).
-val rawMode = providers.gradleProperty("bitmessage.rawMode").map(String::toBoolean).getOrElse(false)
+// Debug tools (the device-test deep links) on Apple targets: one Gradle run builds one Xcode configuration, so
+// they are chosen here. The Xcode build phase passes -Pbitmessage.debugTools=true for Debug only; a Release build
+// with it is refused. Android chooses per build type in :androidApp (debugImplementation).
+val debugTools = providers.gradleProperty("bitmessage.debugTools").map(String::toBoolean).getOrElse(false)
 val xcodeConfiguration = providers.environmentVariable("CONFIGURATION").orNull
-if (rawMode && xcodeConfiguration?.startsWith("Release") == true) {
-    throw GradleException("Raw mode (no Noise) must not be built into a Release configuration (ADR-027).")
+if (debugTools && xcodeConfiguration?.startsWith("Release") == true) {
+    throw GradleException("Debug tools must not be built into a Release configuration.")
 }
 
 kotlin {
@@ -31,8 +31,8 @@ kotlin {
             implementation(projects.core.vault)
         }
         nativeMain {
-            kotlin.srcDir(if (rawMode) "src/nativeRawMode/kotlin" else "src/nativeNoRawMode/kotlin")
-            if (rawMode) dependencies { implementation(projects.core.rawmode) }
+            kotlin.srcDir(if (debugTools) "src/nativeDebugTools/kotlin" else "src/nativeRelease/kotlin")
+            if (debugTools) dependencies { implementation(projects.core.debugtools) }
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.sqldelight.driver)

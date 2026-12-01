@@ -152,7 +152,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\ncd \"$SRCROOT/../..\"\n# Raw mode (no Noise) only for the Debug configuration (ADR-027); Gradle refuses it for Release.\nRAW_MODE=\"\"\nif [ \"$CONFIGURATION\" = \"Debug\" ]; then RAW_MODE=\"-Pbitmessage.rawMode=true\"; fi\n./gradlew :sharedUI:embedAndSignAppleFrameworkForXcode $RAW_MODE\n";
+			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\ncd \"$SRCROOT/../..\"\n# The device-test deep links only for the Debug configuration; Gradle refuses them for Release.\nDEBUG_TOOLS=\"\"\nif [ \"$CONFIGURATION\" = \"Debug\" ]; then DEBUG_TOOLS=\"-Pbitmessage.debugTools=true\"; fi\n./gradlew :sharedUI:embedAndSignAppleFrameworkForXcode $DEBUG_TOOLS\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

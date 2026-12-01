@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Device tests of M1 (docs/architecture/14-device-results.md): one Android phone over adb, one iPhone over
-# devicectl, both running the debug build (raw mode, ADR-027). Unpaired phones (architecture §10.3).
+# devicectl, both running the debug build (its debug deep links: :core:debugtools). Unpaired phones (architecture §10.3).
+# Record the distance between the phones for every run (14-device-results.md).
 #
 #   ANDROID_SERIAL=<adb serial> IOS_UDID=<udid> TEAM_ID=<team> scripts/device-test/dt.sh <command> [args]
 #

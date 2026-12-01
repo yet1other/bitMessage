@@ -6,7 +6,7 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>BitMessage sends and receives messages over Bluetooth with phones nearby, without the internet.</string>
-	<!-- Debug links of the device tests (bitmessage://debug/...); release builds ignore them (ADR-027). -->
+	<!-- Debug links of the device tests (bitmessage://debug/...); release builds ignore them. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -34,6 +34,7 @@ kotlin {
             api(projects.sharedLogic)
             implementation(projects.core.resources)
             implementation(libs.decompose.compose)
+            implementation(libs.qrose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
         }
     }
@@ -44,9 +45,9 @@ composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
 }
 
-// ADR-027: the iOS release framework never contains raw mode. Links the release framework without the
-// raw-mode property (as Xcode Release does) and scans the binary for the raw-mode package.
-abstract class VerifyFrameworkHasNoRawMode : DefaultTask() {
+// The iOS release framework never contains the debug tools (raw mode before M2, ADR-027). Links the release
+// framework without the debug-tools property (as Xcode Release does) and scans the binary for their package.
+abstract class VerifyFrameworkHasNoDebugTools : DefaultTask() {
     @get:InputDirectory abstract val frameworkDir: DirectoryProperty
     @get:Input abstract val forbidden: Property<String>
 
@@ -55,15 +56,15 @@ abstract class VerifyFrameworkHasNoRawMode : DefaultTask() {
         val binary = frameworkDir.get().asFile.resolve("SharedUI")
         if (!binary.exists()) throw GradleException("no framework binary at $binary")
         val text = String(binary.readBytes(), Charsets.ISO_8859_1)
-        if (forbidden.get() in text) throw GradleException("${binary.name} contains ${forbidden.get()} (ADR-027)")
-        logger.lifecycle("No raw mode in ${binary.path}")
+        if (forbidden.get() in text) throw GradleException("${binary.name} contains ${forbidden.get()}")
+        logger.lifecycle("No ${forbidden.get()} in ${binary.path}")
     }
 }
 
-tasks.register<VerifyFrameworkHasNoRawMode>("verifyReleaseFrameworkHasNoRawMode") {
+tasks.register<VerifyFrameworkHasNoDebugTools>("verifyReleaseFrameworkHasNoDebugTools") {
     group = "verification"
-    description = "Links the iosArm64 release framework and fails if it contains the raw-mode package (ADR-027)."
+    description = "Links the iosArm64 release framework and fails if it contains the debug-tools package."
     dependsOn("linkReleaseFrameworkIosArm64")
     frameworkDir.set(layout.buildDirectory.dir("bin/iosArm64/releaseFramework/SharedUI.framework"))
-    forbidden.set(providers.gradleProperty("app.basePackage").get() + ".rawmode")
+    forbidden.set(providers.gradleProperty("app.basePackage").get() + ".debugtools")
 }

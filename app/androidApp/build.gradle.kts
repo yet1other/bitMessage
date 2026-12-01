@@ -21,8 +21,8 @@ dependencies {
     implementation(projects.sharedUI)
     implementation(projects.core.messaging)
     implementation(libs.androidx.activity.compose)
-    // Raw mode (no Noise) exists only in debug builds (ADR-027); checkReleaseHasNoRawMode guards it.
-    debugImplementation(projects.core.rawmode)
+    // The device-test deep links exist only in debug builds; checkReleaseHasNoDebugTools guards it.
+    debugImplementation(projects.core.debugtools)
 }
 
 android {
@@ -77,20 +77,20 @@ android {
     }
 }
 
-// --- ADR-027: a release build never contains raw mode ------------------------------------------------------
+// --- A release build never contains the debug tools (raw mode before M2, ADR-027) ---------------------------
 
-/** Fails if the resolved release runtime classpath contains :core:rawmode. Runs before every release build. */
-abstract class CheckNoRawModeOnClasspath : DefaultTask() {
+/** Fails if the resolved release runtime classpath contains :core:debugtools. Runs before every release build. */
+abstract class CheckNoDebugToolsOnClasspath : DefaultTask() {
     @get:Input abstract val components: ListProperty<String>
 
     @TaskAction
     fun check() {
-        val raw = components.get().filter { it == ":core:rawmode" }
-        if (raw.isNotEmpty()) throw GradleException("Release runtime classpath contains raw mode: $raw (ADR-027)")
+        val found = components.get().filter { it == ":core:debugtools" }
+        if (found.isNotEmpty()) throw GradleException("Release runtime classpath contains the debug tools: $found")
     }
 }
 
-/** Project paths (":core:rawmode") for projects, display names for modules. */
+/** Project paths (":core:debugtools") for projects, display names for modules. */
 fun ResolvedComponentResult.allComponentIds(seen: MutableSet<String> = mutableSetOf()): Set<String> {
     val key = (id as? ProjectComponentIdentifier)?.projectPath ?: id.displayName
     if (!seen.add(key)) return seen
@@ -98,9 +98,9 @@ fun ResolvedComponentResult.allComponentIds(seen: MutableSet<String> = mutableSe
     return seen
 }
 
-val checkReleaseHasNoRawMode = tasks.register<CheckNoRawModeOnClasspath>("checkReleaseHasNoRawMode") {
+val checkReleaseHasNoDebugTools = tasks.register<CheckNoDebugToolsOnClasspath>("checkReleaseHasNoDebugTools") {
     group = "verification"
-    description = "Fails if :core:rawmode is on the release runtime classpath (ADR-027)."
+    description = "Fails if :core:debugtools is on the release runtime classpath."
     components.set(
         configurations.named("releaseRuntimeClasspath").flatMap { config ->
             config.incoming.resolutionResult.rootComponent.map { it.allComponentIds().toList() }
@@ -108,8 +108,8 @@ val checkReleaseHasNoRawMode = tasks.register<CheckNoRawModeOnClasspath>("checkR
     )
 }
 
-/** Scans the classes of a built APK for the raw-mode package. */
-abstract class VerifyApkHasNoRawMode : DefaultTask() {
+/** Scans the classes of a built APK for a forbidden package. */
+abstract class VerifyApkHasNoDebugTools : DefaultTask() {
     @get:InputDirectory abstract val apkDir: DirectoryProperty
     @get:Input abstract val forbiddenPath: Property<String>
 
@@ -122,11 +122,11 @@ abstract class VerifyApkHasNoRawMode : DefaultTask() {
             zip.entries().asSequence().filter { it.name.endsWith(".dex") }.forEach { entry ->
                 val bytes = zip.getInputStream(entry).readBytes()
                 if (bytes.indexOf(needle) >= 0) {
-                    throw GradleException("${apk.name}/${entry.name} contains ${forbiddenPath.get()} (ADR-027)")
+                    throw GradleException("${apk.name}/${entry.name} contains ${forbiddenPath.get()}")
                 }
             }
         }
-        logger.lifecycle("No raw mode in ${apks.joinToString { it.name }}")
+        logger.lifecycle("No ${forbiddenPath.get()} in ${apks.joinToString { it.name }}")
     }
 
     private fun ByteArray.indexOf(needle: ByteArray): Int {
@@ -138,12 +138,12 @@ abstract class VerifyApkHasNoRawMode : DefaultTask() {
     }
 }
 
-tasks.register<VerifyApkHasNoRawMode>("verifyReleaseApkHasNoRawMode") {
+tasks.register<VerifyApkHasNoDebugTools>("verifyReleaseApkHasNoDebugTools") {
     group = "verification"
-    description = "Builds the release APK and fails if its dex files contain the raw-mode package (ADR-027)."
+    description = "Builds the release APK and fails if its dex files contain the debug-tools package."
     dependsOn("assembleRelease")
     apkDir.set(layout.buildDirectory.dir("outputs/apk/release"))
-    forbiddenPath.set("L" + basePackage.replace('.', '/') + "/rawmode/")
+    forbiddenPath.set("L" + basePackage.replace('.', '/') + "/debugtools/")
 }
 
-tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseHasNoRawMode) }
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseHasNoDebugTools) }

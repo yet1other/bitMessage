@@ -1,9 +1,7 @@
 package com.yet1other.bit
 
 import com.yet1other.bit.di.AppGraph
-import com.yet1other.bit.messaging.session.SessionLayerFactory
-import com.yet1other.bit.rawmode.DebugTools
-import com.yet1other.bit.rawmode.RawSessionLayer
+import com.yet1other.bit.debugtools.DebugTools
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSFileManager
@@ -13,10 +11,8 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.writeToFile
 
-/** Xcode Debug (-Pbitmessage.rawMode=true): raw mode and the debug deep links (ADR-027). */
+/** Xcode Debug (-Pbitmessage.debugTools=true): the debug deep links of the device tests. */
 internal object BuildMode {
-    val sessions: SessionLayerFactory = RawSessionLayer.factory
-
     fun debugLinks(graph: AppGraph): ((String) -> Unit) =
         DebugTools(graph.messaging, graph::diagnostics, ::writeReport)::handle
 

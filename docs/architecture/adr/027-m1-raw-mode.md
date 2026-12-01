@@ -1,6 +1,6 @@
 # ADR-027: The M1 slice without Noise (raw mode)
 
-Status: **Decided** by the developer (M1, 2026-11-27) · removed again in M2 ([12-milestones.md](../12-milestones.md))
+Status: **Decided** by the developer (M1, 2026-11-27) · **removed in M2** (2026-12-01): 0x1F RAW and `RawSessionLayer` are gone, every build uses Noise (`:core:protocol`); the device-test deep links live on in the debug-only `:core:debugtools`, which the release checks now guard; peers come from Established sessions ([ADR-029](029-identity-in-handshake.md))
 
 ## Context
 M1 sends one private text over BLE without Noise ("raw mode, debug builds only"). M1 has no `:core:crypto`

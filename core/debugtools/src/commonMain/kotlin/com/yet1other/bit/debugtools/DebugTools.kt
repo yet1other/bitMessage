@@ -1,4 +1,4 @@
-package com.yet1other.bit.rawmode
+package com.yet1other.bit.debugtools
 
 import com.yet1other.bit.common.Log
 import com.yet1other.bit.messaging.Messaging
