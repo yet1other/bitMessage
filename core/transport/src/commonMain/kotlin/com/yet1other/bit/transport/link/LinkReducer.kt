@@ -301,12 +301,15 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
         var next = state.update(link.copy(neighbor = neighbor))
         if (link.ref is RadioDeviceRef.Remote) next = next.copy(knownPeer = next.knownPeer + (link.ref to neighbor))
 
-        // Duplicate links (architecture §4.1): keep the one whose central is the lower PeerId; with the same
-        // central on both, the older one. Both phones compute the same answer without a round trip.
+        // Duplicate links (architecture §4.1): keep the one whose central is the lower PeerId, so both phones
+        // pick the same link without a round trip. With the same central on both, keep the newer one: a central
+        // opens a second connection to the same peripheral only after its first one is gone, and an iOS
+        // peripheral gets no disconnect callback, so the older link is a dead one it still counts as Ready
+        // (measured: 45 s of refused reconnects until its silence timeout, device run 2026-12-01).
         val candidates = next.links.values.filter {
             it.neighbor == neighbor && (it.phase == LinkPhase.Ready || it.id == link.id)
         }
-        val winner = candidates.minWith(compareBy<Link>({ centralOf(state.self, it) }, { it.id.value }))
+        val winner = candidates.minWith(compareBy<Link>({ centralOf(state.self, it) }, { -it.id.value }))
         for (loser in candidates) {
             if (loser.id == winner.id) continue
             next = next.update(loser.copy(phase = LinkPhase.Closing, closeReason = CloseReason.Duplicate))

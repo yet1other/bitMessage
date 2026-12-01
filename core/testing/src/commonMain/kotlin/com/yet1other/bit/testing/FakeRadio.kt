@@ -24,7 +24,10 @@ data class Impairment(
     val reorder: Double = 0.0,
     val delayMs: IntRange = 5..40,
     val maxSegment: Int = 182,
+    /** Time one write takes (one connection event); larger = a slower link. */
     val writeDelayMs: Long = 8,
+    /** False = like an iOS peripheral: it is not told when a central's connection drops. */
+    val peripheralToldOfDisconnect: Boolean = true,
 )
 
 /**
@@ -104,7 +107,9 @@ class SimAir(private val scope: CoroutineScope, seed: Long, private val now: () 
         if (!connection.open) return
         connection.open = false
         connection.central.deliver(RadioEvent.Disconnected(RadioDeviceRef.Remote(connection.peripheral.name)))
-        connection.peripheral.deliver(RadioEvent.Disconnected(RadioDeviceRef.Session(connection.sessionId)))
+        if (impairment.peripheralToldOfDisconnect) {
+            connection.peripheral.deliver(RadioEvent.Disconnected(RadioDeviceRef.Session(connection.sessionId)))
+        }
     }
 
     internal fun dropAll(radio: FakeRadio) {
@@ -238,7 +243,12 @@ class FakeRadio internal constructor(
 
     override suspend fun write(ref: RadioDeviceRef, segment: ByteArray): WriteResult {
         delay(air.impairment.writeDelayMs) // one connection event per write
-        val connection = air.connectionFor(this, ref) ?: return WriteResult.Disconnected
+        val connection = air.connectionFor(this, ref)
+            ?: return if (ref is RadioDeviceRef.Session && !air.impairment.peripheralToldOfDisconnect) {
+                WriteResult.Sent // an iOS peripheral cannot tell: notifications to a gone central just vanish
+            } else {
+                WriteResult.Disconnected
+            }
         if (segment.size > air.impairment.maxSegment) return WriteResult.Failed("payload too large")
         air.carry(this, connection, segment)
         return WriteResult.Sent

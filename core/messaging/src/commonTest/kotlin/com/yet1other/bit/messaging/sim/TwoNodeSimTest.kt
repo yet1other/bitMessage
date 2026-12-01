@@ -166,6 +166,26 @@ class TwoNodeSimTest {
     }
 
     @Test
+    fun aLinkDropThatThePeripheralIsNotToldOfRecoversAtOnce() = runTest(timeout = 5.minutes) {
+        // Like an iPhone as peripheral: its central's connection drops and it gets no callback, so it still
+        // counts the dead link as Ready. The central's next link must replace it (device run 2026-12-01: 45 s).
+        val p = pair(seed = 12, Impairment(peripheralToldOfDisconnect = false))
+        linked(p)
+        advanceTimeBy(5_000) // duplicate links resolved
+        runCurrent()
+
+        val ab = burst(p.a, p.b, 100, "A→B")
+        advanceTimeBy(300)
+        runCurrent()
+        val dropAt = testScheduler.currentTime
+        p.air.dropLinks("A", "B")
+        runCurrent()
+
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 6_000)
+        timeline(p.a, dropAt, "link drop, peripheral not told")
+    }
+
+    @Test
     fun theReceiverKilledDuringASendGetsEachMessageOnceAfterItsRestart() = runTest(timeout = 5.minutes) {
         val p = pair(seed = 4)
         linked(p)

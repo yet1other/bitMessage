@@ -287,7 +287,7 @@ class BlueFalconRadio(
             val tx = current(p, GattProfile.TX) ?: error("tx missing")
             val failure = when (val sub = engine.setNotificationSubscription(p, tx, enabled = true)) {
                 is NotificationSubscriptionResult.Updated -> if (sub.enabled) return else "notifications not enabled"
-                is NotificationSubscriptionResult.Failed -> "subscription failed: ${sub.cause?.let { it::class.simpleName }}"
+                is NotificationSubscriptionResult.Failed -> "subscription failed: ${sub.cause?.let { it::class.simpleName + " " + it.message }}"
                 NotificationSubscriptionResult.Disconnected -> error("disconnected")
                 NotificationSubscriptionResult.Unsupported -> error("subscription unsupported")
             }

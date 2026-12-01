@@ -22,7 +22,11 @@ interface AppGraph {
     val messaging: Messaging
 
     /** The counters as one line, no identifiers (debug tools). */
-    fun diagnostics(): String = (messaging as? DefaultMessaging)?.diagnostics()?.toString().orEmpty()
+    fun diagnostics(): String {
+        val runtime = messaging as? DefaultMessaging
+        val state = identityRepository.state.value::class.simpleName
+        return "mode=${runtime?.mode?.value} identity=$state ${runtime?.diagnostics()}"
+    }
 
     /** Debug tools: a timeline mark, and the device-test link drop. */
     fun debugMark() {

@@ -106,6 +106,24 @@ class LinkReducerTest {
     }
 
     @Test
+    fun aNewLinkFromTheSameCentralReplacesTheStaleOne() {
+        // An iOS peripheral is not told when its central disconnects: the old session still looks Ready when the
+        // same central connects again. The newer link must win, or the central is refused until the old one goes
+        // silent (45 s).
+        val p = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        val old = RadioDeviceRef.Session("H-central-1")
+        val new = RadioDeviceRef.Session("H-central-2")
+        p.on(LinkEvent.PeripheralReady(old, 100), LinkEvent.Control(old, hello(high))).take()
+        assertEquals(LinkPhase.Ready, p.state.linkFor(old)!!.phase)
+
+        p.on(LinkEvent.PeripheralReady(new, 100), LinkEvent.Control(new, hello(high)))
+
+        assertEquals(LinkPhase.Ready, p.state.linkFor(new)!!.phase)
+        assertEquals(LinkPhase.Closing, p.state.linkFor(old)!!.phase)
+        assertTrue(p.take().any { it is LinkEffect.CloseLink && it.ref == old && it.reason == CloseReason.Duplicate })
+    }
+
+    @Test
     fun duplicateLinksKeepTheOneWhoseCentralIsTheLowerPeerIdOnBothPhones() {
         // Phone L (lower id) and phone H both connect as central to each other.
         val l = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))

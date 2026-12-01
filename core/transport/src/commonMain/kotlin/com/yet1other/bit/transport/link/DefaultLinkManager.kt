@@ -145,7 +145,10 @@ class DefaultLinkManager(
             LinkEffect.StartAdvertising -> radio.startAdvertising()
             LinkEffect.StopAdvertising -> radio.stopAdvertising()
             is LinkEffect.Connect -> radio.connect(effect.ref)
-            is LinkEffect.Disconnect -> radio.disconnect(effect.ref)
+            is LinkEffect.Disconnect -> {
+                Log.d(TAG, "disconnect (link state machine)")
+                radio.disconnect(effect.ref)
+            }
             is LinkEffect.OpenLink -> {
                 writers.value[effect.link]?.drop()
                 val writer = LinkWriter(effect.link, effect.ref, effect.maxSegment.coerceAtLeast(Segments.MIN_SEGMENT))
@@ -153,6 +156,7 @@ class DefaultLinkManager(
                 writer.enqueue(Channel.Control, ControlFrame.encode(hello()))
             }
             is LinkEffect.CloseLink -> {
+                Log.d(TAG, "close link: ${effect.reason}")
                 val writer = writers.value[effect.link]
                 if (writer == null) {
                     radio.disconnect(effect.ref)
