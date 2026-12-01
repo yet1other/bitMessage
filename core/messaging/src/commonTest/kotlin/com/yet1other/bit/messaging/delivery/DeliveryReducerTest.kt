@@ -109,14 +109,18 @@ class DeliveryReducerTest {
         r.on(DeliveryEvent.LinkDropped(linkA))
 
         assertEquals(DeliveryStatus.Sent, r.status(id(1)), "the next phone has it")
-        assertEquals(DeliveryStatus.Sending, r.status(id(2)), "requeued and sent again at once: the peer is still reachable")
+        assertEquals(DeliveryStatus.Queued, r.status(id(2)), "requeued at once; it waits for reachability or 1 s")
         assertEquals(DeliveryStatus.Sending, r.status(id(3)), "another link")
         assertEquals(linkB, r.state.entries.getValue(id(3)).link)
         val effects = r.take()
         assertTrue(DeliveryEffect.Persist(id(2), DeliveryStatus.Queued) in effects)
-        assertTrue(DeliveryEffect.Transmit(id(2), sam) in effects)
+        assertTrue(effects.none { it is DeliveryEffect.Transmit }, "not into a session that is about to close")
+        assertTrue(DeliveryEffect.StartTimer(DeliveryTimer.Retry(id(2)), 1_000) in effects)
         assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(id(2))) in effects)
         assertEquals(1, r.state.requeuedOnLinkDrop)
+
+        r.on(DeliveryEvent.Timer(DeliveryTimer.Retry(id(2))))
+        assertTrue(DeliveryEffect.Transmit(id(2), sam) in r.take(), "the peer is still reachable: sent after 1 s")
     }
 
     @Test
@@ -129,6 +133,34 @@ class DeliveryReducerTest {
 
         assertEquals(DeliveryStatus.Queued, r.status(id(1)))
         assertTrue(r.take().none { it is DeliveryEffect.Transmit })
+    }
+
+    @Test
+    fun aNewSessionResendsSentMessagesThatMayNotHaveBeenOpened() {
+        val r = written()
+        r.on(DeliveryEvent.HopAcked(listOf(101))).take()
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)))
+
+        r.on(DeliveryEvent.SessionEstablished(other))
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)), "another peer's session changes nothing")
+
+        r.on(DeliveryEvent.SessionEstablished(sam))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
+        val effects = r.take()
+        assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.AckTimeout(id(1))) in effects)
+        assertTrue(DeliveryEffect.Transmit(id(1), sam) in effects)
+    }
+
+    @Test
+    fun aNewSessionAlsoResendsWrittenMessagesAndIgnoresTheirLateHopAcks() {
+        val r = written(packet = 7)
+
+        r.on(DeliveryEvent.SessionEstablished(sam))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)))
+        assertTrue(DeliveryEffect.Transmit(id(1), sam) in r.take())
+
+        r.on(DeliveryEvent.HopAcked(listOf(7)))
+        assertEquals(DeliveryStatus.Sending, r.status(id(1)), "the old attempt's ack is ignored")
     }
 
     @Test

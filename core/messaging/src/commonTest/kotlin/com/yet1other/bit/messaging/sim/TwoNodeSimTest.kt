@@ -59,6 +59,13 @@ class TwoNodeSimTest {
         assertEquals(texts, received, "display order follows the sender's order (sender_seq clamp, §6.3)")
     }
 
+    /** The sender's recovery phases, in ms after [fromMs] (the disruption). */
+    private fun TestScope.timeline(node: SimNode, fromMs: Long, label: String) {
+        val phases = node.runtime.diagnostics().timeline.filter { it.atMs >= fromMs }
+            .joinToString(" ") { "${it.phase}@${it.atMs - fromMs}" }
+        println("timeline $label (${node.name}): $phases | all delivered @${testScheduler.currentTime - fromMs}")
+    }
+
     private fun assertNoUnexpectedEvents(vararg nodes: SimNode) {
         nodes.forEach { n ->
             val d = n.runtime.diagnostics()
@@ -148,11 +155,13 @@ class TwoNodeSimTest {
         val ab = burst(p.a, p.b, 100, "A→B")
         advanceTimeBy(300) // part of the burst is on the air
         runCurrent()
+        val dropAt = testScheduler.currentTime
         p.air.dropLinks("A", "B")
         runCurrent()
         assertEquals(0, p.air.openConnections())
 
-        assertExactlyOnce(p.a, p.b, ab, withinMs = 25_000)
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 6_000)
+        timeline(p.a, dropAt, "link drop")
         assertNoUnexpectedEvents(p.a, p.b)
     }
 
@@ -165,6 +174,7 @@ class TwoNodeSimTest {
         advanceTimeBy(400)
         runCurrent()
         val before = p.b.received().size
+        val killAt = testScheduler.currentTime
         p.b.kill()
         advanceTimeBy(10_000) // the app is gone for 10 s
         runCurrent()
@@ -172,9 +182,11 @@ class TwoNodeSimTest {
 
         // ADR-028: unacked messages go back to Queued when the link drops, so recovery does not wait for the
         // 30 s end-to-end ack timeout.
-        assertExactlyOnce(p.a, p.b, ab, withinMs = 25_000)
+        // Measured: link, session and resend within ~0.3 s of the restart, all delivered within 2-3.5 s.
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 6_000)
         assertNoUnexpectedEvents(p.a, p.b)
         println("receiver kill: $before of 100 stored before the kill")
+        timeline(p.a, killAt, "receiver kill (restart at +10000)")
     }
 
     @Test
@@ -198,13 +210,15 @@ class TwoNodeSimTest {
         val ab = burst(p.a, p.b, 100, "A→B")
         advanceTimeBy(300)
         runCurrent()
+        val offAt = testScheduler.currentTime
         p.b.radio.setAdapter(false)
         advanceTimeBy(8_000)
         runCurrent()
         assertEquals(emptySet(), p.a.runtime.nearby.value)
         p.b.radio.setAdapter(true)
 
-        assertExactlyOnce(p.a, p.b, ab, withinMs = 25_000) // ADR-028: faster than the 30 s ack timeout
+        assertExactlyOnce(p.a, p.b, ab, withinMs = 6_000) // ADR-028: no wait for the 30 s end-to-end timeout
+        timeline(p.a, offAt, "bluetooth off, on at +8000")
         awaitUntil("link back", maxMs = 60_000) { p.a.runtime.nearby.value.isNotEmpty() }
     }
 

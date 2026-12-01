@@ -53,6 +53,7 @@ data class Diagnostics(
     val requeuedOnLinkDrop: Long = 0,
     val hopAckTimeouts: Long = 0,
     val openDeliveries: Int = 0,
+    val timeline: List<Timeline.Entry> = emptyList(),
 )
 
 /**
@@ -87,6 +88,7 @@ class DefaultMessaging(
 
     private val mutableMode = MutableStateFlow(RuntimeMode.Stopped)
     private val mutableNearby = MutableStateFlow<Set<PeerId>>(emptySet())
+    private val timeline = Timeline(clock)
     @kotlin.concurrent.Volatile private var stack: Stack? = null
 
     override val mode: StateFlow<RuntimeMode> = mutableMode.asStateFlow()
@@ -107,6 +109,7 @@ class DefaultMessaging(
             requeuedOnLinkDrop = delivery.requeuedOnLinkDrop,
             hopAckTimeouts = delivery.hopAckTimeouts,
             openDeliveries = delivery.entries.size,
+            timeline = timeline.snapshot(),
         )
     }
 
@@ -152,7 +155,7 @@ class DefaultMessaging(
         val mesh = routers.create(self, links, CoroutineScope(scope.coroutineContext + ownerDispatcher()))
         val session = sessions.create(keys, mesh, CoroutineScope(scope.coroutineContext + ownerDispatcher()))
         val deliveryScope = CoroutineScope(scope.coroutineContext + ownerDispatcher())
-        val delivery = DeliveryEngine(deliveryScope, session, messages, clock, wall)
+        val delivery = DeliveryEngine(deliveryScope, session, messages, clock, wall) { timeline.record(Timeline.Phase.Resend) }
         val inbox = Inbox(CoroutineScope(scope.coroutineContext + ownerDispatcher()), session, chats, messages, wall, delivery::offer)
         // Visible before the Outbox is read: a message sent from now on is offered to the engine directly;
         // one that is also in the snapshot is skipped by the reducer.
@@ -169,6 +172,7 @@ class DefaultMessaging(
 
         scope.launch {
             session.peers.collect { peer ->
+                delivery.offer(DeliveryEvent.SessionEstablished(peer.peer))
                 chats.recordPeer(
                     ProvenPeer(peer.peer.toBytes(), peer.fingerprint, peer.noiseKey, peer.signingKey),
                     wall.nowEpochMs(),
@@ -178,7 +182,11 @@ class DefaultMessaging(
         scope.launch {
             var before = emptySet<PeerId>()
             session.established.collect { now ->
-                for (peer in now - before) inbox.peerReachable(peer)
+                for (peer in now - before) {
+                    timeline.record(Timeline.Phase.SessionUp)
+                    inbox.peerReachable(peer)
+                }
+                repeat((before - now).size) { timeline.record(Timeline.Phase.SessionDown) }
                 before = now
                 mutableNearby.value = now
                 delivery.offer(DeliveryEvent.Reachable(now))
@@ -189,7 +197,11 @@ class DefaultMessaging(
             var before = emptySet<LinkId>()
             links.links.collect { ready ->
                 val now = ready.keys
-                for (gone in before - now) delivery.offer(DeliveryEvent.LinkDropped(gone))
+                for (gone in before - now) {
+                    timeline.record(Timeline.Phase.LinkDown)
+                    delivery.offer(DeliveryEvent.LinkDropped(gone))
+                }
+                repeat((now - before).size) { timeline.record(Timeline.Phase.LinkUp) }
                 before = now
             }
         }

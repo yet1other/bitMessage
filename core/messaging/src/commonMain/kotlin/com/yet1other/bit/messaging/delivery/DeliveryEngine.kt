@@ -27,6 +27,8 @@ class DeliveryEngine(
     private val messages: MessageDao,
     private val clock: MonotonicClock,
     private val wall: WallClock,
+    /** A message that was written before is transmitted again (the recovery timeline). */
+    private val onResend: () -> Unit = {},
 ) : StateOwner<DeliveryState, DeliveryEvent> {
 
     private val transmits = Channel<DeliveryEffect.Transmit>(Channel.UNLIMITED)
@@ -60,6 +62,7 @@ class DeliveryEngine(
     }
 
     private suspend fun transmit(effect: DeliveryEffect.Transmit) {
+        val resend = (state.value.entries[effect.id]?.attempts ?: 0) > 0
         val row = messages.outgoingForSend(effect.id.toBytes())
         if (row == null) {
             offer(DeliveryEvent.Transmitted(effect.id, SessionSendResult.NoRoute))
@@ -73,7 +76,9 @@ class DeliveryEngine(
                 text = row.body,
             ),
         )
-        offer(DeliveryEvent.Transmitted(effect.id, session.send(effect.to, inner)))
+        val result = session.send(effect.to, inner)
+        if (resend && result is SessionSendResult.Sent) onResend()
+        offer(DeliveryEvent.Transmitted(effect.id, result))
     }
 
     private suspend fun persist(effect: DeliveryEffect.Persist) {

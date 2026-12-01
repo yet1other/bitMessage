@@ -1,6 +1,5 @@
 package com.yet1other.bit.data.identity
 
-import com.yet1other.bit.common.bytes.toHex
 import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.crypto.Fingerprint
 import com.yet1other.bit.database.identity.IdentityDao
@@ -103,11 +102,13 @@ internal class DefaultIdentityRepository(
     private fun view(keys: IdentityKeys) = IdentityKeysView(
         fingerprint = Fingerprint.display(keys.fingerprint),
         colorIndex = (keys.fingerprint[0].toInt() and 0xFF) % IDENTITY_COLORS,
-        // Placeholder until verification (M5) defines the rotating QR payload (ADR-013).
-        qrText = "bitmessage:fp:" + keys.fingerprint.toHex(),
+        // Placeholder until verification (M5) defines the rotating one-time QR payload (ADR-013). It carries
+        // nothing of the identity: no PeerId, no fingerprint, no key.
+        qrText = QR_PLACEHOLDER,
     )
 
     private companion object {
         const val IDENTITY_COLORS = 8
+        const val QR_PLACEHOLDER = "bitmessage:verify-in-a-later-version"
     }
 }

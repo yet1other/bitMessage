@@ -68,6 +68,14 @@ sealed interface DeliveryEvent {
 
     /** A Ready link is gone: its written, unacked attempts go back to Queued at once (ADR-028). */
     data class LinkDropped(val link: LinkId) : DeliveryEvent
+
+    /**
+     * A new Noise session with [peer] is Established. Its Sent messages were hop-acked, but the hop ack comes
+     * before the receiver opens a packet, so with a session change on the way they may never have been opened;
+     * written ones were sealed with the old keys. Both go back to Queued and are sent in the new session (the
+     * receiver dedups by message id).
+     */
+    data class SessionEstablished(val peer: PeerId) : DeliveryEvent
     data class Acked(val ids: List<MessageId>, val from: PeerId) : DeliveryEvent
     data class Timer(val timer: DeliveryTimer) : DeliveryEvent
 }
@@ -111,6 +119,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
             is DeliveryEvent.Transmitted -> transmitted(state, event, effects)
             is DeliveryEvent.HopAcked -> hopAcked(state, event, effects)
             is DeliveryEvent.LinkDropped -> linkDropped(state, event, effects)
+            is DeliveryEvent.SessionEstablished -> sessionEstablished(state, event, effects)
             is DeliveryEvent.Acked -> acked(state, event, effects)
             is DeliveryEvent.Timer -> timer(state, event.timer, effects)
         } ?: return Next(state.copy(unexpectedEvents = state.unexpectedEvents + 1))
@@ -202,8 +211,31 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         val dropped = state.entries.values.filter { it.written && it.link == event.link }
         if (dropped.isEmpty()) return state
         var next = state.copy(requeuedOnLinkDrop = state.requeuedOnLinkDrop + dropped.size)
-        for (entry in dropped) next = requeue(next, entry, effects)
-        return dropped.map { it.to }.toSet().fold(next) { s, peer -> settle(s, peer, effects) }
+        // Queued only: the next transmit waits for the reachability that follows the drop (a session on
+        // another link, or the peer back), so it never goes into a session that is about to close.
+        for (entry in dropped) {
+            next = requeue(next, entry, effects)
+            effects += DeliveryEffect.StartTimer(DeliveryTimer.Retry(entry.id), DeliveryLimits.BACKPRESSURE_RETRY_MS)
+            next = next.put(next.entries.getValue(entry.id).copy(held = true))
+        }
+        return next
+    }
+
+    private fun sessionEstablished(state: DeliveryState, event: DeliveryEvent.SessionEstablished, effects: MutableList<DeliveryEffect>): DeliveryState {
+        var next = state
+        for (entry in state.entries.values) {
+            if (entry.to != event.peer) continue
+            when {
+                entry.status == DeliveryStatus.Sent -> {
+                    effects += DeliveryEffect.CancelTimer(DeliveryTimer.AckTimeout(entry.id))
+                    effects += DeliveryEffect.Persist(entry.id, DeliveryStatus.Queued)
+                    next = next.put(entry.copy(status = DeliveryStatus.Queued, held = false))
+                }
+                // Sealed with the old keys and not hop-acked yet: a late hop ack must not make it Sent.
+                entry.written -> next = requeue(next, entry, effects)
+            }
+        }
+        return settle(next, event.peer, effects, releaseHeld = true)
     }
 
     private fun acked(state: DeliveryState, event: DeliveryEvent.Acked, effects: MutableList<DeliveryEffect>): DeliveryState {

@@ -129,7 +129,12 @@ class SessionManager(
         for ((peer, link) in links) {
             val session = sessions.getOrPut(peer) { PeerSession(peer) }
             if (session.link == link) continue
-            // A new link (first, or after a drop or a restart): start over (ADR-029).
+            if (session.link != null) {
+                // Still connected, on another link (a duplicate link was closed): keep the session.
+                session.link = link
+                continue
+            }
+            // The peer is back after having no Ready link (first contact, a drop, a restart): start over (ADR-029).
             reset(session)
             session.link = link
             if (self < peer) {
@@ -285,8 +290,18 @@ class SessionManager(
         val session = sessions.getOrPut(packet.sender) { PeerSession(packet.sender) }
         val opened = open(session, packet.payload)
         if (opened == null) {
-            // ADR-029: a transport message we cannot open means the peer has a session we lack.
-            if (session.handshake == null && session.link != null && session.transport == null) initiate(session)
+            // ADR-029: a transport message we cannot open means the peer has a session we lack. As a responder
+            // still waiting for message 3, it means message 3 was lost (the initiator is done once it wrote it):
+            // start over now instead of waiting for the 20 s handshake timeout.
+            val pending = session.handshake
+            val waitingForMessage3 = pending != null && pending.role == NoiseRole.Responder && !pending.canWrite
+            if (session.link != null && session.transport == null && (pending == null || waitingForMessage3)) {
+                if (pending != null) {
+                    timers.cancel(SessionTimer.HandshakeTimeout(session.peer, session.generation))
+                    session.handshake = null
+                }
+                initiate(session)
+            }
             return
         }
         val inner = TransportPadding.unpad(opened) ?: return countBad()
