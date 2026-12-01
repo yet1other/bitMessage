@@ -94,6 +94,9 @@ class SessionManager(
         var previous: TransportCipher? = null
         var previousUntilMs = 0L
         var failures = 0
+
+        /** Last restart on a transport message that did not open (ADR-030: at most once per 5 s). */
+        var lastRestartMs = Long.MIN_VALUE / 2
     }
 
     private sealed interface Command {
@@ -285,22 +288,30 @@ class SessionManager(
         val session = sessions.getOrPut(packet.sender) { PeerSession(packet.sender) }
         val opened = open(session, packet.payload)
         if (opened == null) {
-            // ADR-029: a transport message we cannot open means the peer has a session we lack. As a responder
-            // still waiting for message 3, it means message 3 was lost (the initiator is done once it wrote it):
-            // start over now instead of waiting for the 20 s handshake timeout.
-            val pending = session.handshake
-            val waitingForMessage3 = pending != null && pending.role == NoiseRole.Responder && !pending.canWrite
-            if (session.link != null && session.transport == null && (pending == null || waitingForMessage3)) {
-                if (pending != null) {
-                    timers.cancel(SessionTimer.HandshakeTimeout(session.peer, session.generation))
-                    session.handshake = null
-                }
+            if (restartAllowed(session, packet)) {
+                // Message 3 was lost (the initiator is done once it wrote it): start over now, not after 20 s.
+                timers.cancel(SessionTimer.HandshakeTimeout(session.peer, session.generation))
+                session.handshake = null
+                session.lastRestartMs = clock.nowMs()
                 initiate(session)
             }
             return
         }
         val inner = TransportPadding.unpad(opened) ?: return countBad()
         receivedFlow.tryEmit(InboundPayload(packet.sender, packet.hops, packet.ingress, inner))
+    }
+
+    /**
+     * ADR-030: a message that does not open changes nothing, except here: (a) we are a responder still waiting
+     * for message 3, (b) the packet came straight from that peer on the link the session uses, (c) no such
+     * restart in the last 5 s. A relayed packet never restarts anything.
+     */
+    private fun restartAllowed(session: PeerSession, packet: ReceivedPacket): Boolean {
+        val pending = session.handshake ?: return false
+        val waitingForMessage3 = pending.role == NoiseRole.Responder && !pending.canWrite
+        val direct = packet.hops == 0 && session.link != null && packet.ingress == session.link
+        val rested = clock.nowMs() - session.lastRestartMs >= RESTART_INTERVAL_MS
+        return waitingForMessage3 && direct && rested
     }
 
     private fun open(session: PeerSession, payload: ByteArray): ByteArray? {
@@ -359,6 +370,7 @@ class SessionManager(
         /** §4.2 */
         const val HANDSHAKE_TIMEOUT_MS = 20_000L
         const val FALLBACK_MS = 5_000L
+        const val RESTART_INTERVAL_MS = 5_000L
         const val PREVIOUS_KEYS_MS = 60_000L
         const val REKEY_MESSAGES = 1L shl 20
         const val REKEY_AFTER_MS = 24 * 60 * 60_000L

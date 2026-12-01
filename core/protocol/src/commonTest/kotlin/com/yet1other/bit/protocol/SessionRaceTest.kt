@@ -37,43 +37,8 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionRaceTest {
 
-    private class FakeMesh(val self: PeerId, private val scope: CoroutineScope) : MeshRouter {
-        lateinit var other: FakeMesh
-        val inbox = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 256)
-        val links = MutableStateFlow<Map<PeerId, LinkId>>(emptyMap())
-        private var nextId = 1L
-
-        override val received: Flow<ReceivedPacket> = inbox
-        override val neighborLinks: StateFlow<Map<PeerId, LinkId>> = links
-        override val neighbors: StateFlow<Set<PeerId>> = links.map { it.keys }.stateIn(scope, SharingStarted.Eagerly, emptySet())
-        override val counters: StateFlow<MeshCounters> = MutableStateFlow(MeshCounters())
-        override val hopAcks: Flow<HopAck> = emptyFlow()
-        override val written: Flow<Long> = emptyFlow()
-
-        override fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean): MeshSendResult {
-            val link = links.value[to] ?: return MeshSendResult.NoRoute
-            val id = PacketId(nextId++)
-            other.inbox.tryEmit(ReceivedPacket(type, self, id, 0, link, payload, 0))
-            return MeshSendResult.Sent(listOf(id), link)
-        }
-    }
-
-    private fun TestScope.pair(fallbackMs: Long): Pair<SessionManager, SessionManager> {
-        val clock = MonotonicClock { testScheduler.currentTime }
-        val a = IdentityKeys(X25519.generate(), Ed25519.generate())
-        val b = IdentityKeys(X25519.generate(), Ed25519.generate())
-        val ma = FakeMesh(PeerId.of(a.peerId), backgroundScope)
-        val mb = FakeMesh(PeerId.of(b.peerId), backgroundScope)
-        ma.other = mb
-        mb.other = ma
-        val sa = SessionManager(a, ma, backgroundScope, clock, fallbackMs = fallbackMs)
-        val sb = SessionManager(b, mb, backgroundScope, clock, fallbackMs = fallbackMs)
-        runCurrent()
-        // The link becomes Ready on both phones at the same moment.
-        ma.links.value = mapOf(mb.self to LinkId(1))
-        mb.links.value = mapOf(ma.self to LinkId(1))
-        return sa to sb
-    }
+    private fun TestScope.pair(fallbackMs: Long): Pair<SessionManager, SessionManager> =
+        sessionPair(fallbackMs).let { it.a to it.b }
 
     private suspend fun TestScope.assertOneWorkingSession(a: SessionManager, b: SessionManager) {
         advanceTimeBy(1_000)
