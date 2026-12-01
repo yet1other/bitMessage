@@ -107,7 +107,17 @@ class BlueFalconRadio(
                 last = on
             }
         }
-        scope.launch { engine.peripherals.collect { set -> set.forEach { sighted(it.uuid) } } }
+        // Sightings: each advertisement (RSSI update), and each device newly added to Blue Falcon's set. The set
+        // keeps devices from earlier scans, an iPhone's old private address included, so re-emitted members are
+        // not sightings (device run 2026-12-01: 10 s lost connecting to a stale address after Bluetooth on).
+        scope.launch {
+            var before = emptySet<String>()
+            engine.peripherals.collect { set ->
+                val now = set.map { it.uuid }.toSet()
+                (now - before).forEach { sighted(it) }
+                before = now
+            }
+        }
         scope.launch { engine.rssiUpdates.collect { (uuid, _) -> sighted(uuid) } }
         scope.launch {
             engine.connectionStateUpdates.collect { update ->
