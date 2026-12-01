@@ -14,9 +14,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 /** Peers and their private chats. */
+/** Keys proven by a Noise handshake (ADR-029). */
+class ProvenPeer(val peerId: ByteArray, val fingerprint: ByteArray, val noiseKey: ByteArray, val signingKey: ByteArray)
+
 interface ChatDao {
     /** Records the peer as seen and makes sure its private chat exists (one transaction). Returns the chat id. */
     suspend fun ensurePrivateChat(peerId: ByteArray, nowMs: Long): Long
+
+    /** A peer whose keys a handshake proved (ADR-029): the peer row with its keys and its private chat, in one transaction. */
+    suspend fun recordPeer(peer: ProvenPeer, nowMs: Long): Long
 
     fun chatSummaries(): Flow<List<ChatSummaries>>
 
@@ -37,6 +43,16 @@ internal class DefaultChatDao(
             database.chatQueries.touchPeer(nowMs, peerId)
             database.chatQueries.insertPrivateChat(peerId, nowMs)
             database.chatQueries.chatIdForPeer(peerId).awaitAsOne()
+        }
+    }
+
+    override suspend fun recordPeer(peer: ProvenPeer, nowMs: Long): Long = withContext(dispatchers.io) {
+        database.transactionWithResult {
+            database.chatQueries.insertPeer(peer.peerId, nowMs, nowMs)
+            database.chatQueries.touchPeer(nowMs, peer.peerId)
+            database.chatQueries.setPeerKeys(peer.fingerprint, peer.noiseKey, peer.signingKey, peer.peerId)
+            database.chatQueries.insertPrivateChat(peer.peerId, nowMs)
+            database.chatQueries.chatIdForPeer(peer.peerId).awaitAsOne()
         }
     }
 

@@ -7,8 +7,15 @@ CREATE TABLE identity (
     created_at INTEGER NOT NULL
 );
 
+-- Written once, by onboarding (C1), when the person taps Start (ADR-005).
 insert:
-INSERT OR IGNORE INTO identity(id, nickname, status_text, avatar_file, created_at) VALUES (1, NULL, NULL, NULL, ?);
+INSERT OR IGNORE INTO identity(id, nickname, status_text, avatar_file, created_at) VALUES (1, ?, NULL, NULL, ?);
 
 count:
 SELECT count(*) FROM identity;
+
+nickname:
+SELECT nickname FROM identity WHERE id = 1;
+
+setNickname:
+UPDATE identity SET nickname = ? WHERE id = 1;

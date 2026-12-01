@@ -59,8 +59,11 @@ interface MessageDao {
     /** Outbox PENDING + the message's status (QUEUED or SENDING). */
     suspend fun markPending(messageId: ByteArray, status: String)
 
-    /** Outbox IN_FLIGHT with the packet id + message SENT. */
+    /** Outbox IN_FLIGHT with the packet id + message SENDING: written to a link, no hop ack yet (ADR-028). */
     suspend fun markInFlight(messageId: ByteArray, packetId: Long)
+
+    /** Message SENT: the next phone acknowledged it (hop ack, ADR-028). The Outbox entry stays IN_FLIGHT. */
+    suspend fun markSent(messageId: ByteArray)
 
     /** Outbox DONE + message DELIVERED. Idempotent. */
     suspend fun markDelivered(messageId: ByteArray, atMs: Long)
@@ -142,8 +145,13 @@ internal class DefaultMessageDao(
     override suspend fun markInFlight(messageId: ByteArray, packetId: Long) = withContext(dispatchers.io) {
         database.transaction {
             outbox.markInFlight(packetId, messageId)
-            messages.setStatus(MessageStatus.SENT, messageId)
+            messages.setStatus(MessageStatus.SENDING, messageId)
         }
+    }
+
+    override suspend fun markSent(messageId: ByteArray) = withContext(dispatchers.io) {
+        messages.setStatus(MessageStatus.SENT, messageId)
+        Unit
     }
 
     override suspend fun markDelivered(messageId: ByteArray, atMs: Long) = withContext(dispatchers.io) {

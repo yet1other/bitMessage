@@ -1,0 +1,11 @@
+-- Settings (architecture §6.1): one row per choice, key and value as text. M2: the theme.
+CREATE TABLE setting (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+valueOf:
+SELECT value FROM setting WHERE key = ?;
+
+put:
+INSERT OR REPLACE INTO setting(key, value) VALUES (?, ?);

@@ -63,8 +63,14 @@ class MessageDaoTest {
         messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "a", 10, 999, MessageStatus.SENDING))
 
         messages.markInFlight(id(1), packetId = 42)
-        assertEquals("SENT", messages.messages(chat).first().single().status)
+        assertEquals("SENDING", messages.messages(chat).first().single().status, "written, no hop ack yet (ADR-028)")
         assertEquals("IN_FLIGHT", messages.openOutbox().single().state)
+
+        messages.markSent(id(1))
+        assertEquals("SENT", messages.messages(chat).first().single().status, "hop-acked")
+        val open = messages.openOutbox().single()
+        assertEquals("IN_FLIGHT", open.state)
+        assertEquals("SENT", open.status, "a restart sees the hop ack and waits for the end-to-end ack")
 
         messages.markPending(id(1), MessageStatus.QUEUED)
         assertEquals("QUEUED", messages.messages(chat).first().single().status)

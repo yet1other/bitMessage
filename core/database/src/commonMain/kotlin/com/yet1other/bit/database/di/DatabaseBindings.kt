@@ -7,6 +7,8 @@ import com.yet1other.bit.database.driver.DatabaseDriverFactory
 import com.yet1other.bit.database.driver.DriverResult
 import com.yet1other.bit.database.identity.DefaultIdentityDao
 import com.yet1other.bit.database.identity.IdentityDao
+import com.yet1other.bit.database.setting.DefaultSettingDao
+import com.yet1other.bit.database.setting.SettingDao
 import com.yet1other.bit.database.message.DefaultMessageDao
 import com.yet1other.bit.database.message.MessageDao
 import dev.zacsweers.metro.AppScope
@@ -27,6 +29,9 @@ abstract class DatabaseBindings {
 
     @Binds
     internal abstract val DefaultIdentityDao.bindIdentityDao: IdentityDao
+
+    @Binds
+    internal abstract val DefaultSettingDao.bindSettingDao: SettingDao
 
     companion object {
         /**
@@ -49,12 +54,14 @@ class DatabaseDaos(
     val chats: com.yet1other.bit.database.chat.ChatDao,
     val messages: com.yet1other.bit.database.message.MessageDao,
     val identities: com.yet1other.bit.database.identity.IdentityDao,
+    val settings: SettingDao,
 ) {
     companion object {
         fun create(database: AppDatabase, dispatchers: com.yet1other.bit.common.AppDispatchers) = DatabaseDaos(
             chats = DefaultChatDao(database, dispatchers),
             messages = DefaultMessageDao(database, dispatchers),
             identities = DefaultIdentityDao(database, dispatchers),
+            settings = DefaultSettingDao(database, dispatchers),
         )
     }
 }
