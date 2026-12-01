@@ -96,6 +96,13 @@ class DefaultLinkManager(
         offer(LinkEvent.Stop)
     }
 
+    override fun disconnectAll() {
+        for (link in state.value.readyLinks.values) {
+            val ref = state.value.links[link.id]?.ref ?: continue
+            radio.disconnect(ref)
+        }
+    }
+
     override fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass, onWritten: (() -> Unit)?): SendResult {
         val writer = writers.value[link] ?: return SendResult.LinkGone
         if (state.value.links[link]?.phase != LinkPhase.Ready) return SendResult.LinkGone

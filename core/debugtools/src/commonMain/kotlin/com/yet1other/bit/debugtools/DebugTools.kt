@@ -15,6 +15,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Debug deep links for the device tests (debug builds only):
  * - `bitmessage://debug/burst?count=100&intervalMs=0&tag=A` sends `count` numbered texts to the nearby peer,
  *   "<tag> <i>/<count>", each committed like a typed one.
+ * - `bitmessage://debug/mark` marks the start of a disruption in the recovery timeline (in the stats).
+ * - `bitmessage://debug/drop` hangs up every link at the radio: a lost connection for the other phone.
  * - `bitmessage://debug/stats` logs the counters (no identifiers) and hands them to [report]
  *   (iOS writes them to a file in the app container, where `devicectl` can copy it).
  */
@@ -22,6 +24,8 @@ class DebugTools(
     private val messaging: Messaging,
     private val diagnostics: () -> String,
     private val report: (String) -> Unit = {},
+    private val mark: () -> Unit = {},
+    private val dropLinks: () -> Unit = {},
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     fun handle(uri: String) {
@@ -40,6 +44,8 @@ class DebugTools(
                 Log.i(TAG, "stats $text")
                 report(text)
             }
+            "mark" -> mark()
+            "drop" -> dropLinks()
             else -> Log.w(TAG, "unknown debug command")
         }
     }

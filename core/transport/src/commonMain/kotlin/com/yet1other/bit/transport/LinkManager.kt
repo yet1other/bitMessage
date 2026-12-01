@@ -32,6 +32,12 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
 
     /** Closes every link (2 s drain) and stops the radio. */
     fun stop()
+
+    /**
+     * Hangs up every Ready link at the radio, with no LINK_CLOSE: to the other phone it is a lost connection.
+     * Debug tools only (the device-test link drop); scanning and reconnecting go on as after any loss.
+     */
+    fun disconnectAll()
 }
 
 /** Creates the link manager of one runtime run: the identity is known only after the vault opened. */

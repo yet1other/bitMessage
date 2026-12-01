@@ -97,6 +97,14 @@ class DefaultMessaging(
     /** The local PeerId once the runtime runs (debug tools only). */
     val self: PeerId? get() = stack?.self
 
+    /** Debug tools: marks the start of a device-test disruption in the timeline. */
+    fun debugMark() = timeline.record(Timeline.Phase.Mark)
+
+    /** Debug tools: drops every link at the radio (the device-test link drop). */
+    fun debugDropLinks() {
+        stack?.links?.disconnectAll()
+    }
+
     fun diagnostics(): Diagnostics {
         val s = stack ?: return Diagnostics()
         val delivery = s.delivery.state.value

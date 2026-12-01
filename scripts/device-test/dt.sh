@@ -11,6 +11,8 @@
 #   pid     i               print the app's process id on the iPhone (listing processes takes seconds)
 #   kill    <a|i>           kill the app process (iPhone: PID=<pid> skips the listing)
 #   burst   <a|i> <n> <tag> [ms]  send n numbered texts to the nearby peer, ms apart (debug deep link)
+#   mark    <a|i>           mark the start of a disruption in that phone's recovery timeline
+#   drop    <a|i>           that phone hangs up all its links (a link drop for the other phone)
 #   stats   <a|i>           write the counters (Android: logcat line, iOS: Application Support/diagnostics.txt)
 #   pull    <dir>           copy both databases (+ WAL) and the iOS counters into <dir>
 #   bt      <on|off>        Bluetooth on the Android phone
@@ -58,6 +60,12 @@ case "${1:-}" in
     case "$2" in
       a) "$ADB" shell am start -a android.intent.action.VIEW -d "'$URL'" "$PKG" >/dev/null ;;
       i) ios process launch --payload-url "$URL" "$PKG" ;;
+    esac
+    ;;
+  mark|drop)
+    case "$2" in
+      a) "$ADB" shell am start -a android.intent.action.VIEW -d "'bitmessage://debug/$1'" "$PKG" >/dev/null ;;
+      i) ios process launch --payload-url "bitmessage://debug/$1" "$PKG" ;;
     esac
     ;;
   stats)

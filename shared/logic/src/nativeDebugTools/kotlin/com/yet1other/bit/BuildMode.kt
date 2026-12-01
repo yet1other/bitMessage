@@ -14,7 +14,7 @@ import platform.Foundation.writeToFile
 /** Xcode Debug (-Pbitmessage.debugTools=true): the debug deep links of the device tests. */
 internal object BuildMode {
     fun debugLinks(graph: AppGraph): ((String) -> Unit) =
-        DebugTools(graph.messaging, graph::diagnostics, ::writeReport)::handle
+        DebugTools(graph.messaging, graph::diagnostics, ::writeReport, mark = graph::debugMark, dropLinks = graph::debugDropLinks)::handle
 
     /** Application Support/diagnostics.txt, read by `devicectl device copy from` in the device tests. */
     @OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)

@@ -23,4 +23,13 @@ interface AppGraph {
 
     /** The counters as one line, no identifiers (debug tools). */
     fun diagnostics(): String = (messaging as? DefaultMessaging)?.diagnostics()?.toString().orEmpty()
+
+    /** Debug tools: a timeline mark, and the device-test link drop. */
+    fun debugMark() {
+        (messaging as? DefaultMessaging)?.debugMark()
+    }
+
+    fun debugDropLinks() {
+        (messaging as? DefaultMessaging)?.debugDropLinks()
+    }
 }

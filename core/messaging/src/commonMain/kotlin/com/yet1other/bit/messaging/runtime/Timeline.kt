@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.update
  * Bounded; times are the monotonic clock in ms.
  */
 class Timeline(private val clock: MonotonicClock, private val capacity: Int = 200) {
-    enum class Phase { LinkDown, LinkUp, SessionDown, SessionUp, Resend }
+    /** [Mark]: a device-test disruption starts now (debug tools). */
+    enum class Phase { Mark, LinkDown, LinkUp, SessionDown, SessionUp, Resend }
 
     data class Entry(val atMs: Long, val phase: Phase) {
         override fun toString() = "$atMs:$phase"
