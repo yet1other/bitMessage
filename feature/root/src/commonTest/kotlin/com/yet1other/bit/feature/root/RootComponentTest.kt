@@ -1,8 +1,10 @@
 package com.yet1other.bit.feature.root
 
 import com.arkivanov.decompose.DefaultComponentContext
+import com.arkivanov.decompose.router.panels.ChildPanelsMode
+import com.arkivanov.decompose.router.stack.ChildStack
+import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
-import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.domain.identity.IdentityKeysView
 import com.yet1other.bit.domain.identity.IdentityRepository
 import com.yet1other.bit.domain.identity.IdentityState
@@ -10,11 +12,9 @@ import com.yet1other.bit.domain.identity.MyIdentity
 import com.yet1other.bit.domain.settings.AboutInfo
 import com.yet1other.bit.domain.settings.SettingsRepository
 import com.yet1other.bit.domain.settings.ThemeMode
-import com.yet1other.bit.feature.chat.PreviewChatComponent
-import com.yet1other.bit.feature.home.HomeComponent
-import com.yet1other.bit.feature.home.PreviewHomeComponent
 import com.yet1other.bit.feature.onboarding.PreviewOnboardingComponent
-import com.yet1other.bit.feature.settings.PreviewSettingsComponent
+import com.yet1other.bit.feature.tab.main.tab.TabComponent
+import com.yet1other.bit.feature.tab.people.PreviewPeopleComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -49,15 +49,12 @@ class RootComponentTest {
         override val about = AboutInfo("1.0", 1)
     }
 
-    private var homeOutput: ((HomeComponent.Output) -> Unit)? = null
-    private val opened = mutableListOf<ChatId>()
+    private var tabsCreated = 0
 
     private fun root() = DefaultRootComponentFactory(
         factories = RootFactories(
             onboarding = { PreviewOnboardingComponent() },
-            home = { _, onOutput -> homeOutput = onOutput; PreviewHomeComponent() },
-            settings = { _, _ -> PreviewSettingsComponent() },
-            chat = { _, chat, _ -> opened += chat; PreviewChatComponent() },
+            tab = { tabsCreated++; FakeTabComponent() },
         ),
         identity = identity,
         settings = settings,
@@ -70,7 +67,7 @@ class RootComponentTest {
     fun tearDown() = Dispatchers.resetMain()
 
     @Test
-    fun onboardingUntilTheIdentityIsReadyThenHome() {
+    fun onboardingUntilTheIdentityIsReadyThenTheTabs() {
         val root = root()
         assertEquals(RootComponent.Child.Waiting(blocked = false), root.stack.value.active.instance)
 
@@ -78,7 +75,7 @@ class RootComponentTest {
         assertIs<RootComponent.Child.Onboarding>(root.stack.value.active.instance)
 
         identityState.value = IdentityState.Ready(MyIdentity("Ruslan", IdentityKeysView("3F2A", 4, "qr")))
-        assertIs<RootComponent.Child.Home>(root.stack.value.active.instance)
+        assertIs<RootComponent.Child.Tab>(root.stack.value.active.instance)
         assertEquals(1, root.stack.value.items.size, "no way back into onboarding")
     }
 
@@ -90,21 +87,14 @@ class RootComponentTest {
     }
 
     @Test
-    fun homeOpensAChatAndSettingsGoesBackToChats() {
+    fun aReadyIdentityKeepsTheTabs() {
         identityState.value = IdentityState.Ready(MyIdentity("Ruslan", IdentityKeysView("3F2A", 4, "qr")))
         val root = root()
-        assertIs<RootComponent.Child.Home>(root.stack.value.active.instance)
+        assertIs<RootComponent.Child.Tab>(root.stack.value.active.instance)
 
-        homeOutput!!(HomeComponent.Output.OpenChat(ChatId(5)))
-        assertIs<RootComponent.Child.Chat>(root.stack.value.active.instance)
-        assertEquals(listOf(ChatId(5)), opened)
-        root.onBack()
-        assertIs<RootComponent.Child.Home>(root.stack.value.active.instance)
-
-        root.onTabSelected(RootComponent.Tab.Settings)
-        assertIs<RootComponent.Child.Settings>(root.stack.value.active.instance)
-        root.onBack()
-        assertIs<RootComponent.Child.Home>(root.stack.value.active.instance)
+        identityState.value = IdentityState.Ready(MyIdentity("Sam", IdentityKeysView("3F2A", 4, "qr")))
+        assertIs<RootComponent.Child.Tab>(root.stack.value.active.instance)
+        assertEquals(1, tabsCreated, "a rename does not rebuild the tabs")
     }
 
     @Test
@@ -112,5 +102,16 @@ class RootComponentTest {
         val root = root()
         themeFlow.value = ThemeMode.Dark
         assertEquals(ThemeMode.Dark, root.theme.value)
+    }
+
+    private class FakeTabComponent : TabComponent {
+        override val childStack = MutableValue(
+            ChildStack(configuration = Unit, instance = TabComponent.MainChild.PeopleChild(PreviewPeopleComponent())),
+        )
+        override fun openChats() = Unit
+        override fun openPeople() = Unit
+        override fun openOutbox() = Unit
+        override fun openSettings() = Unit
+        override fun setPanelsMode(mode: ChildPanelsMode) = Unit
     }
 }

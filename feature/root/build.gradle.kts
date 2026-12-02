@@ -6,9 +6,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(projects.feature.onboarding)
-            api(projects.feature.home)
-            api(projects.feature.chat)
-            api(projects.feature.settings)
+            api(projects.feature.tab.main)
         }
     }
 }
