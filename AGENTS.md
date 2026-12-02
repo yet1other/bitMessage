@@ -4,7 +4,7 @@ A Kotlin Multiplatform app for **Android and iOS** with a shared **Compose Multi
 JetBrains KMP wizard (Android + iOS, shared Compose UI, tests); the build conventions, `core/` modules and
 architecture are the ones every project of ours uses (Decompose + MVIKotlin + Metro).
 
-The template's `Note` sample is gone (M1); `feature/home` and `feature/chat` show the shape every feature keeps.
+The template's `Note` sample is gone (M1); `feature/tab/chats` and `feature/chat` show the shape every feature keeps.
 
 ## Architecture documents
 
@@ -44,11 +44,14 @@ Clean Architecture, SOLID, KISS, YAGNI. In practice:
 | `:core:messaging` | `core/messaging` | Outbox, delivery state machine, receiver, the runtime that builds the stack |
 | `:core:debugtools` | `core/debugtools` | Device-test deep links; debug builds only (release checks guard it) |
 | `:core:testing` | `core/testing` | Fake radio, simulated air, in-memory stores (test source sets only) |
-| `:feature:root` | `feature/root` | `RootComponent`: onboarding until the identity is Ready, then the tabs and chats |
+| `:feature:root` | `feature/root` | `RootComponent`: onboarding until the identity is Ready, then `:feature:tab:main` (nothing else) |
 | `:feature:onboarding` | `feature/onboarding` | C1 onboarding |
-| `:feature:home` | `feature/home` | C2 Home: the chat rows |
 | `:feature:chat` | `feature/chat` | C3 private chat |
-| `:feature:settings` | `feature/settings` | C10 Settings (M2: identity card, Appearance, About) |
+| `:feature:tab:main` | `feature/tab/main` | `TabComponent` (Chats, People, Outbox, Settings; `bringToFront`) and the `ChildPanels` hosts: Chats + Chat, Settings + subpage (About). The UI sets the panels mode from the window width |
+| `:feature:tab:chats` | `feature/tab/chats` | C2 Chats: the chat rows |
+| `:feature:tab:people` | `feature/tab/people` | C6 People (content with M3) |
+| `:feature:tab:outbox` | `feature/tab/outbox` | C9 Outbox (content with M4) |
+| `:feature:tab:settings` | `feature/tab/settings` | C10 Settings list (dialogs in a `ChildSlot`), About, Edit nickname |
 
 KMP targets: Android, `iosArm64`, `iosSimulatorArm64` (set once in `configureKotlinMultiplatform`).
 
@@ -67,7 +70,7 @@ collected by the store's executor; the component maps `State → Model` in `mapp
 - **Implementations stay `internal` to their module.** Each module contributes them to the app graph from one
   `di/<Module>Bindings` container (`@ContributesTo(AppScope::class) @BindingContainer abstract class`) with
   `@Binds internal abstract val Impl.bindX: Interface` and, for third-party types, `@Provides` in its companion.
-  Containers: `CommonBindings`, `DatabaseBindings`, `DataBindings`, and one per feature (`RootBindings`, `HomeBindings`).
+  Containers: `CommonBindings`, `DatabaseBindings`, `DataBindings`, and one per feature (`RootBindings`, `PeopleBindings`).
 - Platform-only inputs (Android `Context`, `SqlDriverFactory`, later HTTP engines) are provided by the platform
   graphs in `sharedLogic` (`AndroidAppGraph`, `NativeAppGraph`).
 - Each component is `interface XxxComponent` (with a nested `fun interface Factory`) +
@@ -90,7 +93,7 @@ collected by the store's executor; the component maps `State → Model` in `mapp
 ### Adding a feature
 
 1. `feature/<name>/build.gradle.kts` with `alias(libs.plugins.local.feature)`; `include(":feature:<name>")`.
-2. Component + store + mapper + `di/<Name>Bindings` as in `feature/home`.
+2. Component + store + mapper + `di/<Name>Bindings` as in `feature/tab/chats`.
 3. A child in `RootComponent` (or the parent that owns it) taking `<Name>Component.Factory`.
 4. `<Name>Content` in `shared/ui/.../ui/<name>/` and a branch in the parent's `Children`.
 5. Store test in `commonTest` (fake repositories, `DefaultStoreFactory`, `Dispatchers.setMain`).

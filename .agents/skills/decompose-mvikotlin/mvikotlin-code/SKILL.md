@@ -21,11 +21,11 @@ Default to the repo's existing pattern, not the most generic MVIKotlin API surfa
 Paths below are repo-root relative. Open only the files relevant to the task.
 
 - Upstream docs: https://arkivanov.github.io/MVIKotlin/ (store, binding and lifecycle, state preservation, logging, time travel)
-- Bootstrapped store: `feature/home/src/commonMain/kotlin/com/yet1other/bit/feature/home/store/HomeStore.kt`
-- Store factory (executor + reducer): `feature/home/src/commonMain/kotlin/com/yet1other/bit/feature/home/store/HomeStoreFactory.kt`
-- State to model mapping: `feature/home/src/commonMain/kotlin/com/yet1other/bit/feature/home/mapper/HomeStateMapper.kt`
-- Component with a retained store: `feature/home/src/commonMain/kotlin/com/yet1other/bit/feature/home/DefaultHomeComponent.kt`
-- Store test (fake repository, `DefaultStoreFactory`): `feature/home/src/commonTest/kotlin/com/yet1other/bit/feature/home/store/HomeStoreTest.kt`
+- Bootstrapped store: `feature/tab/chats/src/commonMain/kotlin/com/yet1other/bit/feature/tab/chats/store/ChatsStore.kt`
+- Store factory (executor + reducer): `feature/tab/chats/src/commonMain/kotlin/com/yet1other/bit/feature/tab/chats/store/ChatsStoreFactory.kt`
+- State to model mapping: `feature/tab/chats/src/commonMain/kotlin/com/yet1other/bit/feature/tab/chats/mapper/ChatsStateMapper.kt`
+- Component with a retained store: `feature/tab/chats/src/commonMain/kotlin/com/yet1other/bit/feature/tab/chats/DefaultChatsComponent.kt`
+- Store test (fake repository, `DefaultStoreFactory`): `feature/tab/chats/src/commonTest/kotlin/com/yet1other/bit/feature/tab/chats/store/ChatsStoreTest.kt`
 - Global production `StoreFactory`: `core/common/src/commonMain/kotlin/com/yet1other/bit/common/di/CommonBindings.kt`
 - Store to Decompose `Value`: `core/common/src/commonMain/kotlin/com/yet1other/bit/common/decompose/asValue.kt`
 
