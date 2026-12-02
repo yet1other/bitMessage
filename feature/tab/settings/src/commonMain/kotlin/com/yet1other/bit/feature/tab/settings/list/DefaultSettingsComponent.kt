@@ -1,60 +1,94 @@
-package com.yet1other.bit.feature.tab.settings
+package com.yet1other.bit.feature.tab.settings.list
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.router.slot.ChildSlot
+import com.arkivanov.decompose.router.slot.SlotNavigation
+import com.arkivanov.decompose.router.slot.activate
+import com.arkivanov.decompose.router.slot.childSlot
+import com.arkivanov.decompose.router.slot.dismiss
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.operator.map
-import com.arkivanov.essenty.backhandler.BackCallback
 import com.arkivanov.mvikotlin.core.instancekeeper.getStore
 import com.yet1other.bit.common.decompose.asValue
 import com.yet1other.bit.domain.settings.SettingsRepository
 import com.yet1other.bit.domain.settings.ThemeMode
-import com.yet1other.bit.feature.tab.settings.SettingsComponent.Dialog
-import com.yet1other.bit.feature.tab.settings.SettingsComponent.Page
-import com.yet1other.bit.feature.tab.settings.mapper.toModel
-import com.yet1other.bit.feature.tab.settings.store.SettingsStore
-import com.yet1other.bit.feature.tab.settings.store.SettingsStoreFactory
+import com.yet1other.bit.feature.tab.settings.dialog.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Dialog
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Output
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Page
+import com.yet1other.bit.feature.tab.settings.list.mapper.toModel
+import com.yet1other.bit.feature.tab.settings.list.store.SettingsStore
+import com.yet1other.bit.feature.tab.settings.list.store.SettingsStoreFactory
 import dev.zacsweers.metro.Inject
+import kotlinx.serialization.Serializable
 
 internal class DefaultSettingsComponent(
     componentContext: ComponentContext,
     storeFactory: SettingsStoreFactory,
+    private val editNickname: EditNicknameComponent.Factory,
     settings: SettingsRepository,
-    private val onBack: () -> Unit,
+    private val onOutput: (Output) -> Unit,
 ) : SettingsComponent, ComponentContext by componentContext {
 
     private val store = instanceKeeper.getStore { storeFactory.create() }
-    private val about = settings.about
+    private val dialogNavigation = SlotNavigation<DialogConfig>()
 
-    override val model: Value<SettingsComponent.Model> = store.asValue().map { it.toModel(about) }
+    override val model: Value<SettingsComponent.Model> = store.asValue().map { it.toModel(settings.about) }
 
-    /** The About page is inside this component: back leaves it first. */
-    private val aboutBack = BackCallback(isEnabled = false) { store.accept(SettingsStore.Intent.Open(Page.Main)) }
+    override val dialogSlot: Value<ChildSlot<*, Dialog>> = childSlot(
+        source = dialogNavigation,
+        serializer = DialogConfig.serializer(),
+        handleBackButton = true,
+        childFactory = ::dialog,
+    )
 
-    init {
-        backHandler.register(aboutBack)
-        model.subscribe { aboutBack.isEnabled = it.page == Page.About }
-    }
+    private fun dialog(config: DialogConfig, context: ComponentContext): Dialog =
+        when (config) {
+            DialogConfig.MyQrCode -> Dialog.MyQrCode
+            is DialogConfig.EditNickname -> Dialog.EditNickname(
+                editNickname(context, config.nickname, onFinished = dialogNavigation::dismiss),
+            )
+            DialogConfig.Theme -> Dialog.Theme
+        }
 
     override fun onFingerprintToggled() = store.accept(SettingsStore.Intent.ToggleFingerprint)
-    override fun onMyQrCodeClicked() = store.accept(SettingsStore.Intent.Show(Dialog.MyQrCode))
-    override fun onEditClicked() = store.accept(SettingsStore.Intent.Edit)
-    override fun onNicknameChanged(text: String) = store.accept(SettingsStore.Intent.ChangeNickname(text))
-    override fun onNicknameSaved() = store.accept(SettingsStore.Intent.SaveNickname)
-    override fun onAppearanceClicked() = store.accept(SettingsStore.Intent.Show(Dialog.Theme))
-    override fun onThemeSelected(mode: ThemeMode) = store.accept(SettingsStore.Intent.SelectTheme(mode))
-    override fun onAboutClicked() = store.accept(SettingsStore.Intent.Open(Page.About))
-    override fun onDismiss() = store.accept(SettingsStore.Intent.Show(null))
 
-    override fun onBackClicked() {
-        if (store.state.page == Page.About) store.accept(SettingsStore.Intent.Open(Page.Main)) else onBack()
+    override fun onMyQrCodeClicked() = dialogNavigation.activate(DialogConfig.MyQrCode)
+
+    override fun onEditClicked() =
+        dialogNavigation.activate(DialogConfig.EditNickname(store.state.identity?.nickname.orEmpty()))
+
+    override fun onAppearanceClicked() = dialogNavigation.activate(DialogConfig.Theme)
+
+    override fun onThemeSelected(mode: ThemeMode) {
+        store.accept(SettingsStore.Intent.SelectTheme(mode))
+        dialogNavigation.dismiss()
+    }
+
+    override fun onAboutClicked() = onOutput(Output.OpenPage(Page.About))
+
+    override fun onDialogDismissed() = dialogNavigation.dismiss()
+
+    @Serializable
+    private sealed interface DialogConfig {
+        @Serializable
+        data object MyQrCode : DialogConfig
+
+        /** [nickname]: the text the field starts with. */
+        @Serializable
+        data class EditNickname(val nickname: String) : DialogConfig
+
+        @Serializable
+        data object Theme : DialogConfig
     }
 }
 
 @Inject
 internal class DefaultSettingsComponentFactory(
     private val storeFactory: SettingsStoreFactory,
+    private val editNickname: EditNicknameComponent.Factory,
     private val settings: SettingsRepository,
 ) : SettingsComponent.Factory {
-    override fun invoke(componentContext: ComponentContext, onBack: () -> Unit): SettingsComponent =
-        DefaultSettingsComponent(componentContext, storeFactory, settings, onBack)
+    override fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): SettingsComponent =
+        DefaultSettingsComponent(componentContext, storeFactory, editNickname, settings, onOutput)
 }

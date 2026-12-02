@@ -1,14 +1,15 @@
-package com.yet1other.bit.feature.tab.settings
+package com.yet1other.bit.feature.tab.settings.list
 
+import com.arkivanov.decompose.Child
+import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.yet1other.bit.domain.settings.ThemeMode
 
 /** For Compose previews and UI tests. */
-class PreviewSettingsComponent(page: SettingsComponent.Page = SettingsComponent.Page.Main) : SettingsComponent {
+class PreviewSettingsComponent(dialog: SettingsComponent.Dialog? = null) : SettingsComponent {
     override val model: Value<SettingsComponent.Model> = MutableValue(
         SettingsComponent.Model(
-            page = page,
             nickname = "Ruslan",
             initial = "R",
             colorIndex = 4,
@@ -17,18 +18,17 @@ class PreviewSettingsComponent(page: SettingsComponent.Page = SettingsComponent.
             qrText = "bitmessage:fp:3f2a",
             theme = ThemeMode.System,
             version = "1.0",
-            protocolVersion = 1,
-            dialog = null,
         ),
     )
+
+    override val dialogSlot: Value<ChildSlot<*, SettingsComponent.Dialog>> =
+        MutableValue(ChildSlot(dialog?.let { Child.Created(configuration = it, instance = it) }))
+
     override fun onFingerprintToggled() = Unit
     override fun onMyQrCodeClicked() = Unit
     override fun onEditClicked() = Unit
-    override fun onNicknameChanged(text: String) = Unit
-    override fun onNicknameSaved() = Unit
     override fun onAppearanceClicked() = Unit
     override fun onThemeSelected(mode: ThemeMode) = Unit
     override fun onAboutClicked() = Unit
-    override fun onDismiss() = Unit
-    override fun onBackClicked() = Unit
+    override fun onDialogDismissed() = Unit
 }
