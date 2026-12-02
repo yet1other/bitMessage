@@ -34,6 +34,8 @@ kotlin {
             api(projects.sharedLogic)
             implementation(projects.core.resources)
             implementation(libs.decompose.compose)
+            implementation(libs.decompose.compose.experimental)
+            implementation(libs.compose.material3.adaptive.navigationSuite)
             implementation(libs.qrose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
         }
