@@ -72,6 +72,71 @@ chat screen in both directions (Cyrillic and emoji included). Neither database h
   subscription is retried, the last time after a fresh discovery. No Blue Falcon change.
 - Android uses a rollback journal, not WAL: `dt.sh pull` copies only database files that exist.
 
+## M2: 2026-12-01 and 2026-12-02
+
+| | |
+|---|---|
+| Android | Pixel 6a, Android 17 (SDK 37) |
+| iOS | iPhone 16 Pro, iOS 27.2.1 |
+| Pairing | none |
+| Placement | same room, both apps in the foreground; **distance: not yet given by the developer** |
+| Build | debug, Noise XX sessions (ADR-029), hop ack with epoch (ADR-028 amendment), Blue Falcon 3.8.0. D9, K8, B7 and D10 at `acff8e2`; K9, B8 and B9 at `692e30a` |
+| Burst | `bitmessage://debug/burst`, 100 texts, 100 ms apart; disruption about 3 s after the burst starts |
+
+**Counted as** in M1 (`report.py`). **Phases** come from the sender's Recovery Timeline (Diagnostics): for
+runs where the Pixel sends, from the `Mark` the script sets just before the disruption; where the iPhone sends,
+from the iPhone's `LinkDown`. *Link* = a Ready link again, *Session* = the Noise handshake done, *Resend* = the
+first message sent again. Kill and Bluetooth times are on the Mac, from `Mark`.
+
+### Recovery runs on the final code
+
+| Run | Disruption | Sender | Disruption ends | Link | Session | Resend | Last ack | Delivered / duplicated / lost |
+|---|---|---|---|---|---|---|---|---|
+| D9 | Pixel drops the link | Pixel | at once | +4.7 s | +4.9 s | +4.9 s | 5.0 s max latency | 100 / 0 / 0 |
+| D10 | Pixel drops the link | iPhone | at once | n/a | n/a | n/a | 3.8 s max latency | 100 / 0 / 0 |
+| K8 | iPhone app killed (+2.8 s) | Pixel | relaunched +10.6 s | +14.3 s | +14.6 s | +14.6 s | 12.3 s max latency | 100 / 0 / 0 |
+| K9 | Pixel app killed | iPhone | relaunched +5.8 s | +4.9 s | +5.4 s | +5.4 s | 10.0 s max latency | 100 / 0 / 0 |
+| B7 | Pixel Bluetooth off | Pixel | on +10.4 s | +23.5 s | +23.8 s | +23.9 s | 23.9 s max latency | 100 / 0 / 0 |
+| B8 | Pixel Bluetooth off | iPhone | on +10.7 s | +12.7 s | +13.0 s | +13.0 s | 13.3 s max latency | 100 / 0 / 0 |
+| B9 | Pixel Bluetooth off | Pixel | on +10.7 s | +13.2 s | +13.4 s | +13.5 s | 13.8 s max latency | 100 / 0 / 0 |
+
+D10's iPhone timeline was not read (the run was stopped while the counters were copied); its latencies bound
+the recovery. K9's phases start at the iPhone's `LinkDown`, which came after the kill, so they are shorter
+than the relaunch time from the Mac.
+
+**Every run recovers in less than 30 s** from the start of the disruption, and in 2-5 s from its end. The
+slowest phase is always getting a link back: the handshake takes 0.2-0.5 s after the link is Ready and the
+first resend follows within 50 ms. For a kill, the relaunch itself is most of it (K8: 8 s from kill to
+relaunch, then 4 s to the link). B7 lost 13 s after Bluetooth came on: the Pixel connected first to the
+iPhone's old private address, still in Blue Falcon's peripheral set, and waited for the 10 s connect timeout.
+`692e30a` counts only new devices and RSSI updates as sightings; B8 and B9 on that build got the link back
+2.0-2.5 s after Bluetooth on.
+
+### Found by these runs (all fixed)
+
+- **iOS keeps a stale peripheral link** (no disconnect callback on the peripheral side): a reconnecting
+  Android central had two links and the old one won, 45 s to recover. The newer link from the same central now
+  wins (`dfe6f39`).
+- **No LINK_HELLO after a reconnect** on the iPhone (the session is reused, the subscription state lags): an
+  unsubscribe ends the link (`9885d1e`), a new LINK_HELLO on a Ready link opens a new link (`1e15517`), and any
+  write from a central reports its link (`acff8e2`).
+- **A message waited 30 s for its end-to-end ack** because a DELIVERY_ACK was lost with the link: owed acks
+  are sent again on every new session and deleted only once hop-acked (`c000a14`).
+- **Android stopped seeing the peer after 30 min of scanning**: an unfiltered scan is moved to opportunistic
+  mode (`regularScanTimeout`). The scan restarts every 25 min (`0338be7`).
+- **No reconnect after Bluetooth on** (B5): the scan loop was still running and the restart was skipped; a
+  start now always cancels and restarts it (`acff8e2`).
+- **Stale private address after Bluetooth on** (B7): see above (`692e30a`).
+- Earlier passes (D5-D8, K4-K7, B3-B6) ran on builds before these fixes; D6 and B5 did not recover and are
+  the runs that found the last two scan bugs. Their numbers are not kept as results.
+
+### Notes
+
+- `devicectl` is slow: a launch by deep link takes 10-20 s and copying the iPhone's files 30-60 s, so iPhone
+  timings come from its own timeline, never from the Mac.
+- The iPhone must stay unlocked with the app in the foreground: M2 has no background mode.
+- Only the Android radio was toggled by script; the manual iPhone Bluetooth run below is still to be done.
+
 ## Manual run: iPhone Bluetooth off and on during a send
 
 iOS has no command to turn Bluetooth off, so this run is done by hand. It mirrors B1 and B2 above with the
