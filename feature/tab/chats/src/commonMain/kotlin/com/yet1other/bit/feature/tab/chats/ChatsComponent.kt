@@ -1,12 +1,12 @@
-package com.yet1other.bit.feature.home
+package com.yet1other.bit.feature.tab.chats
 
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.Value
 import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.domain.chat.DeliveryStatus
 
-/** C2 Home, M1 form: one row per private chat (sections, network chip and swipes come with M3). */
-interface HomeComponent {
+/** C2 Chats (Home), M1 form: one row per private chat (sections, network chip and swipes come with M3). */
+interface ChatsComponent {
     val model: Value<Model>
 
     fun onChatClicked(id: ChatId)
@@ -32,6 +32,6 @@ interface HomeComponent {
     }
 
     fun interface Factory {
-        operator fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): HomeComponent
+        operator fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): ChatsComponent
     }
 }

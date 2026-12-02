@@ -1,13 +1,11 @@
-package com.yet1other.bit.feature.home
+package com.yet1other.bit.feature.tab.outbox
 
 import com.arkivanov.decompose.ComponentContext
-import com.arkivanov.decompose.value.Value
-import com.yet1other.bit.domain.chat.ChatId
-import com.yet1other.bit.domain.chat.DeliveryStatus
 
-interface HomeComponent {
+/** C9 Outbox: messages waiting for a peer in range. Its content comes with M4; the tab is there now. */
+interface OutboxComponent {
 
     fun interface Factory {
-        operator fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): HomeComponent
+        operator fun invoke(componentContext: ComponentContext): OutboxComponent
     }
 }

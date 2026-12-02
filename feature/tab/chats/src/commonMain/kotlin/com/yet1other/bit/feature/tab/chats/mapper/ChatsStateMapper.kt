@@ -1,16 +1,16 @@
-package com.yet1other.bit.feature.home.mapper
+package com.yet1other.bit.feature.tab.chats.mapper
 
 import com.yet1other.bit.domain.chat.ChatSummary
-import com.yet1other.bit.feature.home.HomeComponent
-import com.yet1other.bit.feature.home.store.HomeStore
+import com.yet1other.bit.feature.tab.chats.ChatsComponent
+import com.yet1other.bit.feature.tab.chats.store.ChatsStore
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
-internal fun HomeStore.State.toModel(zone: TimeZone) = HomeComponent.Model(
+internal fun ChatsStore.State.toModel(zone: TimeZone) = ChatsComponent.Model(
     rows = chats.map { it.toRow(zone) },
 )
 
-private fun ChatSummary.toRow(zone: TimeZone) = HomeComponent.Row(
+private fun ChatSummary.toRow(zone: TimeZone) = ChatsComponent.Row(
     id = id,
     peerCode = peerCode,
     nearby = nearby,

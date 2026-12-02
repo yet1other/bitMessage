@@ -5,13 +5,9 @@ import dev.zacsweers.metro.Inject
 
 internal class DefaultPeopleComponent(
     componentContext: ComponentContext,
-) : PeopleComponent, ComponentContext by componentContext {
-
-}
+) : PeopleComponent, ComponentContext by componentContext
 
 @Inject
-internal class DefaultPeopleComponentFactory(
-) : PeopleComponent.Factory {
-    override fun invoke(componentContext: ComponentContext): PeopleComponent =
-        DefaultPeopleComponent(componentContext)
+internal class DefaultPeopleComponentFactory : PeopleComponent.Factory {
+    override fun invoke(componentContext: ComponentContext): PeopleComponent = DefaultPeopleComponent(componentContext)
 }

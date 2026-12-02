@@ -1,4 +1,4 @@
-package com.yet1other.bit.feature.home.store
+package com.yet1other.bit.feature.tab.chats.store
 
 import com.arkivanov.mvikotlin.core.utils.isAssertOnMainThreadEnabled
 import com.arkivanov.mvikotlin.main.store.DefaultStoreFactory
@@ -10,7 +10,7 @@ import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.LastMessage
 import com.yet1other.bit.domain.chat.SendResult
-import com.yet1other.bit.feature.home.mapper.toModel
+import com.yet1other.bit.feature.tab.chats.mapper.toModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class HomeStoreTest {
+class ChatsStoreTest {
 
     private val chats = MutableStateFlow(emptyList<ChatSummary>())
     private val repository = object : ChatRepository {
@@ -36,13 +36,13 @@ class HomeStoreTest {
         override fun messages(id: ChatId): Flow<List<ChatMessage>> = emptyFlow()
         override suspend fun sendText(chat: ChatId, text: String) = SendResult.Committed
     }
-    private lateinit var store: HomeStore
+    private lateinit var store: ChatsStore
 
     @BeforeTest
     fun setUp() {
         isAssertOnMainThreadEnabled = false
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        store = HomeStoreFactory(DefaultStoreFactory(), repository).create()
+        store = ChatsStoreFactory(DefaultStoreFactory(), repository).create()
     }
 
     @AfterTest
