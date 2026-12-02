@@ -29,8 +29,8 @@ git init && git add -A && git commit -m "Initial commit from kmp-template"
 
 The script reads the current names from the project, so it can be run again to rename once more.
 
-Then replace the sample `Note` feature (`core/domain/.../note`, `core/database/.../Note.sq`,
-`core/data/.../note`, `feature/home`, `shared/ui/.../ui/home`) with your own.
+The `Note` sample is gone; `feature/tab/chats` (component + store + mapper + bindings) and its UI in
+`shared/ui/.../ui/screens/tab/chats` show the shape a feature keeps.
 
 ## Layout
 
@@ -44,8 +44,11 @@ core/domain         entities, repository interfaces
 core/data           repository implementations
 core/database       SQLDelight database, DAOs, platform drivers
 core/resources      Compose resources (strings) and AppTheme
-feature/root        root component (child stack)
-feature/home        sample feature: component + store + mapper + bindings
+feature/root        root component: onboarding, then the main tab
+feature/tab/main    tab stack (Chats, People, Outbox, Settings) and the list/detail ChildPanels
+feature/tab/*       one module per tab: chats, people, outbox, settings
+feature/chat        private chat
+feature/onboarding  onboarding
 build-logic         convention plugins
 fastlane            store metadata and release lanes (see fastlane/README.md)
 scripts/rename.sh   rename package and project

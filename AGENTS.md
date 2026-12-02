@@ -29,7 +29,7 @@ Clean Architecture, SOLID, KISS, YAGNI. In practice:
 |---|---|---|
 | `:androidApp` | `app/androidApp` | Android entry point: `BitMessageApplication` owns the graph, `MainActivity` the retained root |
 | — | `app/iosApp` | iOS app (SwiftUI shell). `AppDelegate` owns `IosApp` (from the static `SharedUI` framework) and forwards state restoration to it; the build phase runs `:sharedUI:embedAndSignAppleFrameworkForXcode` |
-| `:sharedUI` | `shared/ui` | Compose UI for both platforms: `App(root)`, one `XxxContent` per component. `iosMain` holds only the UIKit entry `IosApp` (`ApplicationLifecycle`, `ComposeUIViewController`) |
+| `:sharedUI` | `shared/ui` | Compose UI for both platforms: `App(root)`, one `XxxContent` per component under `ui/screens/` in the same folders as the feature (`screens/tab/settings/list/SettingsContent`). `screens/tab/main/MainTabContent` puts the tabs on Material 3 `NavigationSuiteScaffold` (bar or rail by window size). `iosMain` holds only the UIKit entry `IosApp` (`ApplicationLifecycle`, `ComposeUIViewController`) |
 | `:sharedLogic` | `shared/logic` | The Metro application graph: `AppGraph` (common) + `AndroidAppGraph` / `NativeAppGraph` with the platform bindings. `nativeMain`: `AppRoot` (graph, root component, `StateKeeperDispatcher`) and `StateKeeperUtils` (save/restore through `NSCoder`) |
 | `:core:common` | `core/common` | `AppDispatchers`, `Log` (Kermit), Decompose/MVIKotlin glue (`asValue`, `combine`, `coroutineScope`, `PreviewComponentContext`), `CommonBindings` (StoreFactory, dispatchers) |
 | `:core:domain` | `core/domain` | Entities, value classes, repository interfaces, pure rules. Plain Kotlin |
@@ -81,9 +81,17 @@ collected by the store's executor; the component maps `State → Model` in `mapp
 - State is exposed as Decompose `Value`; navigation configs are private `@Serializable` types.
 - Feature layout: `XComponent`, `DefaultXComponent`, `PreviewXComponent`, `store/XStore` + `store/XStoreFactory`
   (MVIKotlin, created with `instanceKeeper.getStore`), `mapper/XStateMapper` (`State → Model`), `di/XBindings`.
-  A module with several components puts each in `component/<name>/` with its own `store/` and `mapper/`.
+  A module with several components puts each in a folder named for its role, with its own `store/` and
+  `mapper/` (`feature/tab/settings`: `list/`, `dialog/`, `about/`). The UI in `shared/ui` mirrors those folders.
 - Navigation leaves a component through a single `Output` callback in its factory (or `onBack` when that is
   all); the parent maps child outputs to its own. A component with no state of its own has no store.
+- Navigation models: screens in a `ChildStack`; tabs in a `ChildStack` switched with `bringToFront`; a dialog
+  or sheet in a `ChildSlot` owned by the component that shows it (a store never holds "dialog open" state);
+  a list with its detail in `ChildPanels` (`handleBackButton = true`). The panels mode is UI input: the
+  UI picks `DUAL` from an expanded window width and passes it down (`TabComponent.setPanelsMode`), so a large
+  screen shows Chats + Chat and Settings + About side by side. A list never takes its selection as input;
+  the UI derives it from `panels.details` and highlights it only in two-pane mode. Rendering `ChildPanels`
+  needs `decompose-compose-experimental`.
 - The apps get the graph from `createAndroidAppGraph(context)` / `createNativeAppGraph()` and create the root with
   `graph.rootComponentFactory(componentContext)` on the main thread. Android: `retainedComponent` (state saved
   with the Activity). iOS: `AppRoot(ApplicationLifecycle())` with a `StateKeeperDispatcher`; the Swift
@@ -94,8 +102,11 @@ collected by the store's executor; the component maps `State → Model` in `mapp
 
 1. `feature/<name>/build.gradle.kts` with `alias(libs.plugins.local.feature)`; `include(":feature:<name>")`.
 2. Component + store + mapper + `di/<Name>Bindings` as in `feature/tab/chats`.
-3. A child in `RootComponent` (or the parent that owns it) taking `<Name>Component.Factory`.
-4. `<Name>Content` in `shared/ui/.../ui/<name>/` and a branch in the parent's `Children`.
+3. A child in the parent that owns it, taking `<Name>Component.Factory`: `TabComponent` for a tab
+   (`feature/tab/<name>`, `include(":feature:tab:<name>")`), otherwise the panel or stack that opens it.
+   `RootComponent` only switches between onboarding and the main tab.
+4. `<Name>Content` in `shared/ui/.../ui/screens/<same folders as the feature>/` and a branch in the
+   parent's `Children` (or `ChildPanels`).
 5. Store test in `commonTest` (fake repositories, `DefaultStoreFactory`, `Dispatchers.setMain`).
 
 ## Build conventions (`build-logic/convention`)
@@ -119,7 +130,7 @@ name; a repository created from the GitHub template runs it on its first push
 
 ## Stack
 
-Kotlin 2.4 · Compose Multiplatform · Decompose + Essenty · MVIKotlin · Metro DI · kotlinx (coroutines,
+Kotlin 2.4 · Compose Multiplatform (Material 3, adaptive, navigation suite) · Decompose + Essenty · MVIKotlin · Metro DI · kotlinx (coroutines,
 serialization, datetime) · SQLDelight · Kermit · Compose resources. Tests: kotlin-test, coroutines-test, Turbine. Releases: fastlane.
 
 ## Commands
