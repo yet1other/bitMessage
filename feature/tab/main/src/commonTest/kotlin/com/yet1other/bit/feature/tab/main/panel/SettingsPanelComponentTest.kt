@@ -1,0 +1,46 @@
+package com.yet1other.bit.feature.tab.main.panel
+
+import com.arkivanov.decompose.DefaultComponentContext
+import com.arkivanov.essenty.backhandler.BackDispatcher
+import com.arkivanov.essenty.lifecycle.LifecycleRegistry
+import com.arkivanov.essenty.lifecycle.resume
+import com.yet1other.bit.feature.tab.main.panel.settings.DefaultSettingsPanelComponentFactory
+import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
+import com.yet1other.bit.feature.tab.settings.about.PreviewAboutComponent
+import com.yet1other.bit.feature.tab.settings.list.PreviewSettingsComponent
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SettingsPanelComponentTest {
+
+    private val back = BackDispatcher()
+    private var settingsOutput: ((SettingsComponent.Output) -> Unit)? = null
+    private var aboutBack: (() -> Unit)? = null
+
+    private fun panel(): SettingsPanelComponent =
+        DefaultSettingsPanelComponentFactory(
+            settings = { _, onOutput -> settingsOutput = onOutput; PreviewSettingsComponent() },
+            about = { _, onBack -> aboutBack = onBack; PreviewAboutComponent() },
+        )(DefaultComponentContext(LifecycleRegistry().apply { resume() }, backHandler = back))
+
+    @Test
+    fun aboutOpensAsTheDetailsAndClosesWithBack() {
+        val panel = panel()
+        settingsOutput!!(SettingsComponent.Output.OpenPage(SettingsComponent.Page.About))
+
+        val details = panel.panels.value.details?.instance
+        assertIs<SettingsPanelComponent.Details.About>(details)
+        assertEquals(SettingsComponent.Page.About, details.page)
+
+        aboutBack!!()
+        assertNull(panel.panels.value.details)
+
+        settingsOutput!!(SettingsComponent.Output.OpenPage(SettingsComponent.Page.About))
+        assertTrue(back.back())
+        assertNull(panel.panels.value.details)
+    }
+}

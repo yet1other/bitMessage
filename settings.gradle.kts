@@ -61,7 +61,11 @@ include(":core:debugtools")
 
 // Features
 include(":feature:root")
-include(":feature:home")
 include(":feature:chat")
 include(":feature:onboarding")
-include(":feature:settings")
+
+include(":feature:tab:main")
+include(":feature:tab:chats")
+include(":feature:tab:people")
+include(":feature:tab:outbox")
+include(":feature:tab:settings")

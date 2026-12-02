@@ -21,6 +21,11 @@ kotlin {
             api(projects.core.domain)
             api(projects.core.messaging)
             api(projects.feature.root)
+            api(projects.feature.tab.main)
+            api(projects.feature.tab.chats)
+            api(projects.feature.tab.people)
+            api(projects.feature.tab.outbox)
+            api(projects.feature.tab.settings)
             api(libs.bundles.decompose)
             // Not exposed: they contribute bindings to the graph, which provides their platform parts.
             implementation(projects.core.common)

@@ -1,0 +1,32 @@
+package com.yet1other.bit.feature.tab.main.panel.settings
+
+import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.router.panels.ChildPanels
+import com.arkivanov.decompose.router.panels.ChildPanelsMode
+import com.arkivanov.decompose.value.Value
+import com.arkivanov.essenty.backhandler.BackHandlerOwner
+import com.yet1other.bit.feature.tab.settings.about.AboutComponent
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
+
+/**
+ * The Settings tab: the settings list (C10) and the open subpage. In [ChildPanelsMode.SINGLE] the subpage
+ * covers the list; in [ChildPanelsMode.DUAL] they are side by side. [backHandler] drives the back gesture
+ * animation.
+ */
+interface SettingsPanelComponent : BackHandlerOwner {
+    val panels: Value<ChildPanels<*, SettingsComponent, *, Details, Nothing, Nothing>>
+
+    fun setMode(mode: ChildPanelsMode)
+
+    /** Closes the open subpage. */
+    fun onBackClicked()
+
+    /** The open subpage; [page] lets the list mark it when both are shown. */
+    sealed class Details(val page: SettingsComponent.Page) {
+        class About(val component: AboutComponent) : Details(SettingsComponent.Page.About)
+    }
+
+    fun interface Factory {
+        operator fun invoke(componentContext: ComponentContext): SettingsPanelComponent
+    }
+}
