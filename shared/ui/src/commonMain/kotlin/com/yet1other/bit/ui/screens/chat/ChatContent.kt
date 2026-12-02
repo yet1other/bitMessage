@@ -1,4 +1,4 @@
-package com.yet1other.bit.ui.chat
+package com.yet1other.bit.ui.screens.chat
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,8 +61,9 @@ import com.yet1other.bit.ui.common.label
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+/** [showBack]: false when the chat is shown next to the list, which stays reachable. */
 @Composable
-fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier) {
+fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBack: Boolean = true) {
     val model by component.model.subscribeAsState()
 
     Scaffold(
@@ -70,8 +71,10 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = component::onBackClicked) {
-                        Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.action_back))
+                    if (showBack) {
+                        IconButton(onClick = component::onBackClicked) {
+                            Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.action_back))
+                        }
                     }
                 },
                 title = {

@@ -1,4 +1,4 @@
-package com.yet1other.bit.ui.onboarding
+package com.yet1other.bit.ui.screens.onboarding
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

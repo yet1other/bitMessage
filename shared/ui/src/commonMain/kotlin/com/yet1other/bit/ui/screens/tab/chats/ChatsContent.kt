@@ -1,6 +1,5 @@
-package com.yet1other.bit.ui.home
+package com.yet1other.bit.ui.screens.tab.chats
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,14 +10,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -28,27 +28,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
-import com.yet1other.bit.feature.home.HomeComponent
-import com.yet1other.bit.feature.home.PreviewHomeComponent
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.feature.tab.chats.ChatsComponent
+import com.yet1other.bit.feature.tab.chats.PreviewChatsComponent
 import com.yet1other.bit.resources.AppTheme
 import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.home_empty_body
 import com.yet1other.bit.resources.home_empty_title
-import com.yet1other.bit.resources.home_title
 import com.yet1other.bit.resources.peer_name
 import com.yet1other.bit.resources.reach_nearby
 import com.yet1other.bit.resources.you_prefix
 import com.yet1other.bit.ui.common.DeliveryStatusIcon
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * C2 Chats list. [selected]: the chat open next to the list (two panes), marked.
+ */
 @Composable
-fun HomeContent(component: HomeComponent, modifier: Modifier = Modifier, bottomBar: @Composable () -> Unit = {}) {
+fun ChatsContent(
+    component: ChatsComponent,
+    modifier: Modifier = Modifier,
+    selected: ChatId? = null,
+) {
     val model by component.model.subscribeAsState()
 
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text(stringResource(Res.string.home_title)) }) },
-        bottomBar = bottomBar,
     ) { padding ->
         if (model.rows.isEmpty()) {
             EmptyHome(Modifier.padding(padding))
@@ -58,7 +63,7 @@ fun HomeContent(component: HomeComponent, modifier: Modifier = Modifier, bottomB
                 contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
             ) {
                 items(model.rows, key = { it.id.value }) { row ->
-                    ChatRow(row, onClick = { component.onChatClicked(row.id) })
+                    ChatRow(row, selected = row.id == selected, onClick = { component.onChatClicked(row.id) })
                     HorizontalDivider(Modifier.padding(start = 72.dp))
                 }
             }
@@ -67,9 +72,14 @@ fun HomeContent(component: HomeComponent, modifier: Modifier = Modifier, bottomB
 }
 
 @Composable
-private fun ChatRow(row: HomeComponent.Row, onClick: () -> Unit) {
+private fun ChatRow(row: ChatsComponent.Row, selected: Boolean, onClick: () -> Unit) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.selectable(selected = selected, onClick = onClick),
+        colors = if (selected) {
+            ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+        } else {
+            ListItemDefaults.colors()
+        },
         leadingContent = { PeerAvatar(row.peerCode) },
         overlineContent = if (row.nearby) {
             { Text(stringResource(Res.string.reach_nearby), color = MaterialTheme.colorScheme.primary) }
@@ -128,16 +138,16 @@ private fun EmptyHome(modifier: Modifier = Modifier) {
 
 @Preview
 @Composable
-private fun HomeContentPreview() {
+private fun ChatsContentPreview() {
     AppTheme {
-        HomeContent(PreviewHomeComponent())
+        ChatsContent(PreviewChatsComponent())
     }
 }
 
 @Preview
 @Composable
-private fun HomeContentEmptyPreview() {
+private fun ChatsContentEmptyPreview() {
     AppTheme {
-        HomeContent(PreviewHomeComponent(rows = emptyList()))
+        ChatsContent(PreviewChatsComponent(rows = emptyList()))
     }
 }
