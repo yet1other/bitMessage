@@ -1,6 +1,9 @@
 package com.yet1other.bit
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.ComposeUIViewController
+import com.arkivanov.decompose.extensions.compose.stack.animation.predictiveback.PredictiveBackGestureOverlay
 import com.arkivanov.essenty.lifecycle.ApplicationLifecycle
 import com.yet1other.bit.transport.ble.appleBleRadio
 import com.yet1other.bit.ui.App
@@ -26,5 +29,15 @@ class IosApp {
     /** `application(_:shouldRestoreSecureApplicationState:)`, called before the UI exists. */
     fun restoreState(coder: NSCoder) = appRoot.restoreState(coder)
 
-    fun mainViewController(): UIViewController = ComposeUIViewController { App(appRoot.component) }
+    /** The swipe from the leading edge is iOS's back: it drives the root's back dispatcher, no icon. */
+    fun mainViewController(): UIViewController = ComposeUIViewController {
+        PredictiveBackGestureOverlay(
+            backDispatcher = appRoot.backDispatcher,
+            backIcon = null,
+            endEdgeEnabled = false,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            App(appRoot.component)
+        }
+    }
 }

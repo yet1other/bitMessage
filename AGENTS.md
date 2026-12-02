@@ -92,6 +92,11 @@ collected by the store's executor; the component maps `State → Model` in `mapp
   screen shows Chats + Chat and Settings + About side by side. A list never takes its selection as input;
   the UI derives it from `panels.details` and highlights it only in two-pane mode. Rendering `ChildPanels`
   needs `decompose-compose-experimental`.
+- Back gesture: a screen that follows it passes `PredictiveBackParams(..., animatable = ::backAnimatable)`
+  (`ui/common/BackAnimation`: Material's predictive back on Android, the UIKit edge-swipe slide on iOS).
+  Android gets system back through `retainedComponent` (`enableOnBackInvokedCallback` is on); Apple platforms
+  have no system back, so `AppRoot` owns a `BackDispatcher` and `IosApp` drives it with Decompose's
+  `PredictiveBackGestureOverlay` (leading edge only).
 - The apps get the graph from `createAndroidAppGraph(context)` / `createNativeAppGraph()` and create the root with
   `graph.rootComponentFactory(componentContext)` on the main thread. Android: `retainedComponent` (state saved
   with the Activity). iOS: `AppRoot(ApplicationLifecycle())` with a `StateKeeperDispatcher`; the Swift
