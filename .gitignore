@@ -26,3 +26,6 @@ fastlane/test_output/
 fastlane/metadata/android/*/images/
 vendor/bundle/
 .bundle/
+
+# Agent worktrees
+.claude/worktrees/
