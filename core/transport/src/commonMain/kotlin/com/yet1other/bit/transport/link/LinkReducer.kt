@@ -84,9 +84,12 @@ sealed interface LinkEvent {
     data object Stop : LinkEvent
     data class AdapterChanged(val on: Boolean) : LinkEvent
     data class Discovered(val ref: RadioDeviceRef.Remote, val nowMs: Long) : LinkEvent
+
+    /** Only for [LinkUpRecorder]; the link machine ignores it, like every `atMs`. */
+    data class Advertised(val ref: RadioDeviceRef.Remote, val atMs: Long) : LinkEvent
     data class CentralConnected(val ref: RadioDeviceRef.Remote) : LinkEvent
-    data class CentralReady(val ref: RadioDeviceRef.Remote, val maxSegment: Int) : LinkEvent
-    data class PeripheralReady(val ref: RadioDeviceRef.Session, val maxSegment: Int) : LinkEvent
+    data class CentralReady(val ref: RadioDeviceRef.Remote, val maxSegment: Int, val atMs: Long? = null) : LinkEvent
+    data class PeripheralReady(val ref: RadioDeviceRef.Session, val maxSegment: Int, val atMs: Long? = null) : LinkEvent
     data class GattFailed(val ref: RadioDeviceRef) : LinkEvent
     data class Disconnected(val ref: RadioDeviceRef) : LinkEvent
     data class Control(val ref: RadioDeviceRef, val frame: ControlFrame) : LinkEvent
@@ -146,6 +149,7 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
             LinkEvent.Stop -> stop(state)
             is LinkEvent.AdapterChanged -> adapter(state, event.on)
             is LinkEvent.Discovered -> discovered(state, event)
+            is LinkEvent.Advertised -> Next(state)
             is LinkEvent.CentralConnected -> centralConnected(state, event.ref)
             is LinkEvent.CentralReady -> centralReady(state, event)
             is LinkEvent.PeripheralReady -> peripheralReady(state, event)

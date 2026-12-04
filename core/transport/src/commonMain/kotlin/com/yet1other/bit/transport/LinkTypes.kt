@@ -47,5 +47,26 @@ data class LinkInfo(
  */
 class HopAck(val link: LinkId, val packetIds: List<Long>, val epoch: Int)
 
+/** A step of getting a link up, in this order. There is no L2CAP step before M7. */
+enum class LinkUpPhase {
+    /** Central only: the first advertisement of the device since its own last link loss or failed connect. */
+    AdvertisementSeen,
+
+    /** Central only. */
+    ConnectStarted,
+
+    /** Central: all GATT setup is done. Peripheral: the central subscribed (or wrote to us). */
+    GattReady,
+
+    /** LINK_HELLO exchanged. */
+    Ready,
+}
+
+/**
+ * [link] reached [phase] at [atMs] (the app's `MonotonicClock`, read when it happened). No device or peer
+ * identifiers (architecture §9.2). AdvertisementSeen has the id of the link it led to.
+ */
+data class LinkUpEvent(val link: LinkId, val phase: LinkUpPhase, val role: LinkRole, val atMs: Long)
+
 /** One whole link frame from a Ready link. */
 class InboundFrame(val link: LinkId, val channel: Channel, val bytes: ByteArray)

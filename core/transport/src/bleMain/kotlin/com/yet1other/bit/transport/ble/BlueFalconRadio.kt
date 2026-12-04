@@ -1,9 +1,13 @@
 package com.yet1other.bit.transport.ble
 
 import com.yet1other.bit.common.Log
+import com.yet1other.bit.common.state.MonotonicClock
+import com.yet1other.bit.common.state.SystemClocks
 import com.yet1other.bit.transport.radio.BleRadio
 import com.yet1other.bit.transport.radio.RadioDeviceRef
 import com.yet1other.bit.transport.radio.RadioEvent
+import com.yet1other.bit.transport.radio.ScanLoop
+import com.yet1other.bit.transport.radio.Sightings
 import com.yet1other.bit.transport.radio.WriteResult
 import dev.bluefalcon.core.BlueFalconEngine
 import dev.bluefalcon.core.BluetoothCharacteristic
@@ -55,7 +59,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
 
 /**
  * [BleRadio] over Blue Falcon (ADR-003): the engine for the central role, `BlueFalconPeripheral` for the
@@ -74,6 +77,8 @@ class BlueFalconRadio(
      * characteristic objects under us (docs/drafts: the Blue Falcon issue).
      */
     private val engineDiscoversOnConnect: Boolean = false,
+    /** The link manager's clock: it compares the times in our events with its own. */
+    private val clock: MonotonicClock = SystemClocks.monotonic,
 ) : BleRadio {
 
     private val eventChannel = Channel<RadioEvent>(EVENT_BUFFER)
@@ -83,9 +88,18 @@ class BlueFalconRadio(
     private val sessions = HashMap<String, ServerSession>() // guarded by stateLock
     private val stateLock = Mutex()
     private val peripheralLock = Mutex()
-    private val lastSighting = HashMap<String, TimeSource.Monotonic.ValueTimeMark>() // scan collector only
+    private val sightings = Sightings(clock) // guarded by sightingsLock
+    private val sightingsLock = Mutex()
+    private val scanLoop = ScanLoop(
+        scope = scope,
+        clock = clock,
+        startEngine = {
+            runCatching { engine.scan(listOf(ServiceFilter(GattProfile.SERVICE)), ScanConfig(allowDuplicates = true)) }
+                .onFailure { Log.w(TAG, "scan failed: ${it::class.simpleName}") }
+        },
+        stopEngine = { runCatching { engine.stopScanning() } },
+    )
 
-    @Volatile private var scanJob: Job? = null
     @Volatile private var wantAdvertising = false
 
     private class CentralConnection(var peripheral: BluetoothPeripheral) {
@@ -147,31 +161,11 @@ class BlueFalconRadio(
 
     /**
      * Scans for our service. Blue Falcon scans unfiltered at the Android platform level (it filters in
-     * software, its issue #222), and Android moves an unfiltered scan to "opportunistic" after 30 minutes: it
-     * then sees nothing unless another app scans (device run 2026-12-01: no reconnect for 400 s). So the scan
-     * is restarted every [SCAN_REFRESH_MS]; one restart per 25 min is far from Android's 5 starts per 30 s.
+     * software, its issue #222). Every start goes through [ScanLoop], never straight to the engine.
      */
-    override fun startScan() {
-        // Always a fresh scan: after Bluetooth off and on the platform scan is gone even though our refresh
-        // loop still waits (device run 2026-12-01: no reconnect after the adapter came back).
-        scanJob?.cancel()
-        scanJob = scope.launch {
-            while (true) {
-                runCatching {
-                    engine.scan(listOf(ServiceFilter(GattProfile.SERVICE)), ScanConfig(allowDuplicates = true))
-                }.onFailure { Log.w(TAG, "scan failed: ${it::class.simpleName}") }
-                delay(SCAN_REFRESH_MS.milliseconds)
-                runCatching { engine.stopScanning() }
-                delay(SCAN_RESTART_GAP_MS.milliseconds)
-            }
-        }
-    }
+    override fun startScan() = scanLoop.start()
 
-    override fun stopScan() {
-        scanJob?.cancel()
-        scanJob = null
-        scope.launch { runCatching { engine.stopScanning() } }
-    }
+    override fun stopScan() = scanLoop.stop()
 
     override fun startAdvertising() {
         wantAdvertising = true
@@ -213,11 +207,7 @@ class BlueFalconRadio(
     )
 
     private suspend fun sighted(uuid: String) {
-        val now = TimeSource.Monotonic.markNow()
-        val last = lastSighting[uuid]
-        if (last != null && last.elapsedNow().inWholeMilliseconds < SIGHTING_THROTTLE_MS) return
-        lastSighting[uuid] = now
-        emit(RadioEvent.Discovered(RadioDeviceRef.Remote(uuid)))
+        sightingsLock.withLock { sightings.onAdvertisement(RadioDeviceRef.Remote(uuid)) }.forEach { emit(it) }
     }
 
     // --- central role ------------------------------------------------------------------------------
@@ -234,7 +224,7 @@ class BlueFalconRadio(
             connection.setup = scope.launch {
                 try {
                     val maxSegment = setUpCentral(connection)
-                    emit(RadioEvent.CentralReady(ref, maxSegment))
+                    emit(RadioEvent.CentralReady(ref, maxSegment, clock.nowMs()))
                 } catch (e: Throwable) {
                     // A timeout is a failure; any other cancellation (the link went away) is not reported again.
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
@@ -369,7 +359,7 @@ class BlueFalconRadio(
         }
         if (!report) return
         val max = (entry.session.maximumUpdateValueLength.value ?: DEFAULT_ATT_PAYLOAD).coerceIn(DEFAULT_ATT_PAYLOAD, MAX_SEGMENT)
-        emit(RadioEvent.PeripheralReady(RadioDeviceRef.Session(entry.session.id.value), max))
+        emit(RadioEvent.PeripheralReady(RadioDeviceRef.Session(entry.session.id.value), max, clock.nowMs()))
     }
 
     /** The central unsubscribed from TX: its link is over (the session may get a new one later). */
@@ -493,6 +483,13 @@ class BlueFalconRadio(
 
     private suspend fun emit(event: RadioEvent) {
         eventChannel.send(event)
+        // After the send, so the next Advertised follows the loss.
+        when (event) {
+            is RadioEvent.Disconnected -> sightingsLock.withLock { sightings.onLinkLost(event.ref) }
+            is RadioEvent.GattFailed -> sightingsLock.withLock { sightings.onLinkLost(event.ref) }
+            is RadioEvent.AdapterChanged -> sightingsLock.withLock { sightings.onAdapterChanged() }
+            else -> Unit
+        }
     }
 
     /** Subscribes to [flow] before [trigger] runs, so a fast callback cannot be missed. */
@@ -506,13 +503,10 @@ class BlueFalconRadio(
     private companion object {
         const val TAG = "BleRadio"
         const val EVENT_BUFFER = 1_024
-        const val SIGHTING_THROTTLE_MS = 2_000L
         const val CONNECT_TIMEOUT_MS = 10_000L
         const val SETUP_TIMEOUT_MS = 15_000L
         const val MTU_WAIT_MS = 2_000L
         const val AUTO_DISCOVERY_WAIT_MS = 5_000L
-        const val SCAN_REFRESH_MS = 25 * 60_000L
-        const val SCAN_RESTART_GAP_MS = 500L
         const val SUBSCRIBE_ATTEMPTS = 4
         const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L

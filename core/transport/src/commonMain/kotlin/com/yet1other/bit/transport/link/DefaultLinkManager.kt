@@ -12,6 +12,7 @@ import com.yet1other.bit.transport.InboundFrame
 import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkInfo
 import com.yet1other.bit.transport.LinkManager
+import com.yet1other.bit.transport.LinkUpEvent
 import com.yet1other.bit.transport.PeerId
 import com.yet1other.bit.transport.SendResult
 import com.yet1other.bit.transport.TrafficClass
@@ -69,12 +70,13 @@ class DefaultLinkManager(
     private val readers = HashMap<RadioDeviceRef, LinkReader>() // used only from the radio collector
     private val inboundFlow = MutableSharedFlow<InboundFrame>(extraBufferCapacity = 256)
     private val hopAckFlow = MutableSharedFlow<HopAck>(extraBufferCapacity = 256)
+    private val linkUpRecorder = LinkUpRecorder(clock)
     private var radioJob: Job? = null
 
     private val owner = ActorStateOwner(
         scope = scope,
         initial = LinkManagerState(self = self),
-        reducer = LinkReducer(),
+        reducer = linkUpRecorder.recording(LinkReducer()),
         onDrop = { Log.w(TAG, "inbox full, dropped ${it::class.simpleName}") },
         interpret = ::interpret,
     )
@@ -84,6 +86,7 @@ class DefaultLinkManager(
         owner.state.map { it.readyLinks }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
     override val inbound: Flow<InboundFrame> = inboundFlow.asSharedFlow()
     override val hopAcks: Flow<HopAck> = hopAckFlow.asSharedFlow()
+    override val linkUps: Flow<LinkUpEvent> = linkUpRecorder.events
 
     override fun offer(event: LinkEvent): Boolean = owner.offer(event)
 
@@ -123,9 +126,10 @@ class DefaultLinkManager(
         when (event) {
             is RadioEvent.AdapterChanged -> offer(LinkEvent.AdapterChanged(event.on))
             is RadioEvent.Discovered -> offer(LinkEvent.Discovered(event.ref, clock.nowMs()))
+            is RadioEvent.Advertised -> offer(LinkEvent.Advertised(event.ref, event.atMs))
             is RadioEvent.CentralConnected -> offer(LinkEvent.CentralConnected(event.ref))
-            is RadioEvent.CentralReady -> offer(LinkEvent.CentralReady(event.ref, event.maxSegment))
-            is RadioEvent.PeripheralReady -> offer(LinkEvent.PeripheralReady(event.ref, event.maxSegment))
+            is RadioEvent.CentralReady -> offer(LinkEvent.CentralReady(event.ref, event.maxSegment, event.atMs))
+            is RadioEvent.PeripheralReady -> offer(LinkEvent.PeripheralReady(event.ref, event.maxSegment, event.atMs))
             is RadioEvent.GattFailed -> {
                 readers.remove(event.ref)?.close()
                 offer(LinkEvent.GattFailed(event.ref))

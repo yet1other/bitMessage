@@ -24,6 +24,15 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
     /** Hop acks received: the neighbor on [HopAck.link] has custody of these packets (ADR-028). */
     val hopAcks: Flow<HopAck>
 
+    /**
+     * The timed steps of every link that comes up, for device tests and simulations. The last 64 are replayed to a
+     * new collector. Use [LinkUpEvent.atMs], not the time of collection: AdvertisementSeen is published together
+     * with the ConnectStarted it led to, and is absent when that connect used a sighting from before the link loss.
+     * A neighbor that sends a new LINK_HELLO on a Ready link opens a new link with only Ready: we do not see the
+     * GATT setup of that reconnect.
+     */
+    val linkUps: Flow<LinkUpEvent>
+
     /** Sends LINK_ACK frames (32 ids each) for packets received on [link]. Never suspends; a full queue drops them. */
     fun sendHopAck(link: LinkId, packetIds: List<Long>, epoch: Int)
 
