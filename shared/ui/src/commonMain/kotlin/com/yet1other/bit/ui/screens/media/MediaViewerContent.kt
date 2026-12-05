@@ -106,8 +106,8 @@ import com.yet1other.bit.resources.media_waiting_fast
 import com.yet1other.bit.resources.media_you
 import com.yet1other.bit.ui.common.CircleIconButton
 import com.yet1other.bit.ui.common.rememberAppMotion
-import com.yet1other.bit.ui.screens.group.component.groupBytesOfText
-import com.yet1other.bit.ui.screens.group.component.groupBytesText
+import com.yet1other.bit.ui.screens.groupchat.component.groupBytesOfText
+import com.yet1other.bit.ui.screens.groupchat.component.groupBytesText
 import com.yet1other.bit.ui.screens.media.dialog.connect.ConnectPhoneDialog
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource

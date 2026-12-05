@@ -31,9 +31,9 @@ import com.yet1other.bit.resources.live_action_reply
 import com.yet1other.bit.resources.live_menu_close
 import com.yet1other.bit.resources.live_message_actions
 import com.yet1other.bit.resources.live_nickname_with_suffix
-import com.yet1other.bit.ui.screens.group.component.GroupBubbleDefaults
-import com.yet1other.bit.ui.screens.group.component.MessageActionItem
-import com.yet1other.bit.ui.screens.group.component.MessageActionsOverlay
+import com.yet1other.bit.ui.screens.groupchat.component.GroupBubbleDefaults
+import com.yet1other.bit.ui.screens.groupchat.component.MessageActionItem
+import com.yet1other.bit.ui.screens.groupchat.component.MessageActionsOverlay
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource

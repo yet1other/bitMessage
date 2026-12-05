@@ -1,5 +1,5 @@
 <resources>
-    <!-- C4 local group chat in shared/ui screens/group: top bar, banners, messages, albums, composer, group
+    <!-- C4 local group chat in shared/ui screens/groupchat: top bar, banners, messages, albums, composer, group
          menu, message menu, Leave, member list, member sheet, Rename, Remove. -->
 
     <!-- Top bar -->

@@ -25,8 +25,8 @@ import com.yet1other.bit.ui.common.CircleIconButton
 import com.yet1other.bit.ui.common.CircleIconButtonStyle
 import com.yet1other.bit.ui.common.FloatingComposerBar
 import com.yet1other.bit.ui.common.FloatingComposerField
-import com.yet1other.bit.ui.screens.group.component.ComposerCounter
-import com.yet1other.bit.ui.screens.group.component.ReplyPreview
+import com.yet1other.bit.ui.screens.groupchat.component.ComposerCounter
+import com.yet1other.bit.ui.screens.groupchat.component.ReplyPreview
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource

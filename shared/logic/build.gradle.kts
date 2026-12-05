@@ -27,7 +27,7 @@ kotlin {
             api(projects.feature.tab.outbox)
             api(projects.feature.tab.settings)
             api(projects.feature.profile)
-            api(projects.feature.group)
+            api(projects.feature.groupchat)
             api(projects.feature.live)
             api(projects.feature.media)
             api(projects.feature.wipe)

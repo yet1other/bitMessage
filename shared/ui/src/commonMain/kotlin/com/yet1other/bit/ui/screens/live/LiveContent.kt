@@ -44,7 +44,7 @@ import com.yet1other.bit.resources.live_empty_title
 import com.yet1other.bit.resources.live_scroll_latest
 import com.yet1other.bit.ui.common.EmptyState
 import com.yet1other.bit.ui.common.rememberAppMotion
-import com.yet1other.bit.ui.screens.group.component.ScrollToLatestButton
+import com.yet1other.bit.ui.screens.groupchat.component.ScrollToLatestButton
 import com.yet1other.bit.ui.screens.live.component.LiveBanner
 import com.yet1other.bit.ui.screens.live.component.LiveComposer
 import com.yet1other.bit.ui.screens.live.component.LiveMessageItem
