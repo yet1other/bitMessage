@@ -1,0 +1,183 @@
+<resources>
+    <!-- C3 private conversation (shared/ui screens/chat): top bar, list, bubbles, composer, message menu, voice recorder. -->
+
+    <!-- Top bar -->
+    <string name="chat_back_to_chats">Back to chats</string>
+    <string name="chat_open_profile">Open profile</string>
+    <string name="chat_header_verified">verified</string>
+    <string name="chat_header_favorite">favorite</string>
+    <string name="chat_header_muted">Muted</string>
+    <plurals name="chat_reach_hops">
+        <item quantity="one">Via %1$d hop</item>
+        <item quantity="other">Via %1$d hops</item>
+    </plurals>
+    <string name="chat_reach_seen">Out of range, seen %1$s</string>
+    <string name="chat_transport_fast">Fast transfer</string>
+
+    <!-- Selection bar -->
+    <string name="chat_cancel_selection">Cancel selection</string>
+    <plurals name="chat_selected">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="chat_copy">Copy</string>
+    <string name="chat_forward">Forward</string>
+    <string name="chat_delete_on_phone">Delete on this phone</string>
+
+    <!-- No peers banner -->
+    <string name="chat_no_peers_title">No peers nearby</string>
+    <string name="chat_no_peers_android">New messages wait in the Outbox. Battery optimization can stop delivery in the background.</string>
+    <string name="chat_no_peers_ios">New messages wait in the Outbox. Delivery is slower when the app is closed.</string>
+
+    <!-- Day separators -->
+    <string name="chat_day_today">Today</string>
+    <string name="chat_day_yesterday">Yesterday</string>
+    <string name="chat_day_date">%1$d %2$s</string>
+    <string name="chat_month_1">January</string>
+    <string name="chat_month_2">February</string>
+    <string name="chat_month_3">March</string>
+    <string name="chat_month_4">April</string>
+    <string name="chat_month_5">May</string>
+    <string name="chat_month_6">June</string>
+    <string name="chat_month_7">July</string>
+    <string name="chat_month_8">August</string>
+    <string name="chat_month_9">September</string>
+    <string name="chat_month_10">October</string>
+    <string name="chat_month_11">November</string>
+    <string name="chat_month_12">December</string>
+
+    <!-- List lines -->
+    <plurals name="chat_new_messages">
+        <item quantity="one">%1$d new message</item>
+        <item quantity="other">%1$d new messages</item>
+    </plurals>
+    <string name="chat_system_out_of_range">%1$s went out of range at %2$s</string>
+    <string name="chat_system_out_of_range_now">%1$s went out of range</string>
+    <string name="chat_system_nearby">%1$s is nearby. Sending photos and files</string>
+    <string name="chat_system_blocked">You blocked %1$s at %2$s</string>
+    <string name="chat_system_blocked_now">You blocked %1$s</string>
+
+    <!-- Bubbles (screen reader labels) -->
+    <string name="chat_you">You</string>
+    <string name="chat_bubble_label">%1$s: %2$s</string>
+    <string name="chat_selected_state">Selected</string>
+    <string name="chat_message_actions">Message actions</string>
+    <string name="chat_status_read">Read</string>
+    <string name="chat_status_failed">Failed</string>
+    <string name="chat_reactions_label">Reactions: %1$s</string>
+
+    <!-- Notes under bubbles -->
+    <string name="chat_note_read">Read %1$s</string>
+    <string name="chat_note_queued">Queued in the Outbox</string>
+    <string name="chat_note_queued_fails">Queued in the Outbox · fails in %1$d h</string>
+    <string name="chat_note_waits_photo">This photo goes when %1$s is nearby.</string>
+    <string name="chat_note_waits_photos">These photos go when %1$s is nearby.</string>
+    <string name="chat_note_waits_file">This file goes when %1$s is nearby.</string>
+    <string name="chat_note_waits_message">This message goes when %1$s is nearby.</string>
+    <string name="chat_note_failed">Not delivered. The Outbox time limit ended.</string>
+    <string name="chat_note_paused">Paused: %1$s is out of range. Resumes when %1$s is back.</string>
+    <string name="chat_reachable_now">%1$s is reachable now.</string>
+    <string name="chat_send_again">Send again</string>
+    <string name="chat_send_again_label">Send again: %1$s</string>
+
+    <!-- Quotes -->
+    <string name="chat_quote_label">Reply to %1$s: %2$s</string>
+    <string name="chat_show_original">Show original</string>
+
+    <!-- Reaction chips -->
+    <string name="chat_reaction_both">You and %1$s reacted %2$s. Double tap to remove yours</string>
+    <string name="chat_reaction_peer">%1$s reacted %2$s. Double tap to add the same</string>
+    <string name="chat_reaction_mine">Your reaction: %1$s. Double tap to remove</string>
+    <string name="chat_reaction_mine_pending">Your reaction: %1$s, waiting to be delivered. Double tap to remove</string>
+    <string name="chat_emoji_thumbs_up">thumbs up</string>
+    <string name="chat_emoji_red_heart">red heart</string>
+    <string name="chat_emoji_joy">face with tears of joy</string>
+    <string name="chat_emoji_open_mouth">face with open mouth</string>
+    <string name="chat_emoji_cry">crying face</string>
+    <string name="chat_emoji_folded_hands">folded hands</string>
+
+    <!-- Files, photos, albums, voice -->
+    <string name="chat_kind_photo">Photo</string>
+    <string name="chat_kind_file">File</string>
+    <string name="chat_kind_voice">Voice message</string>
+    <string name="chat_file_label">File %1$s, %2$s</string>
+    <string name="chat_photo_label">Photo %1$s, %2$s</string>
+    <string name="chat_meta_join">%1$s · %2$s</string>
+    <string name="chat_size_decimal">.</string>
+    <string name="chat_size_b">%1$s B</string>
+    <string name="chat_size_kb">%1$s KB</string>
+    <string name="chat_size_mb">%1$s MB</string>
+    <string name="chat_size_gb">%1$s GB</string>
+    <string name="chat_size_of">%1$s of %2$s</string>
+    <string name="chat_transfer_waiting">Waiting to connect</string>
+    <string name="chat_progress_download">Download progress, %1$d percent, %2$s</string>
+    <string name="chat_progress_upload">Sending progress, %1$d percent, %2$s</string>
+    <plurals name="chat_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <plurals name="chat_album_sent">
+        <item quantity="one">You sent %1$d photo, %2$s</item>
+        <item quantity="other">You sent %1$d photos, %2$s</item>
+    </plurals>
+    <plurals name="chat_album_from">
+        <item quantity="one">%1$d photo from %2$s, %3$s</item>
+        <item quantity="other">%1$d photos from %2$s, %3$s</item>
+    </plurals>
+    <string name="chat_album_downloaded">%1$d downloaded</string>
+    <string name="chat_album_more">+%1$d</string>
+    <string name="chat_voice_label">Voice message, %1$s</string>
+    <string name="chat_voice_unplayed">Not played</string>
+    <string name="chat_voice_position">%1$s / %2$s</string>
+
+    <!-- Composer -->
+    <string name="chat_attach">Attach photo or file</string>
+    <string name="chat_composer_outbox">Message (goes to Outbox)</string>
+    <string name="chat_composer_label">Message to %1$s</string>
+    <string name="chat_send_message">Send message</string>
+    <string name="chat_send_too_long">Send message. Too long to send</string>
+    <string name="chat_counter_left">%1$d left</string>
+    <string name="chat_counter_over">−%1$d</string>
+    <plurals name="chat_counter_left_label">
+        <item quantity="one">%1$d character left</item>
+        <item quantity="other">%1$d characters left</item>
+    </plurals>
+    <plurals name="chat_counter_over_label">
+        <item quantity="one">%1$d character too many</item>
+        <item quantity="other">%1$d characters too many</item>
+    </plurals>
+    <string name="chat_too_long">Too long to send. Shorten it or send it in two parts.</string>
+    <string name="chat_record_voice">Record voice message</string>
+    <string name="chat_voice_unavailable_label">Voice messages. Not available yet</string>
+    <string name="chat_voice_unavailable">Voice messages are not available yet</string>
+    <string name="chat_replying_to">Replying to %1$s: %2$s</string>
+    <string name="chat_cancel_reply">Cancel reply</string>
+    <string name="chat_blocked_title">You blocked %1$s</string>
+    <string name="chat_blocked_body">%1$s cannot send you messages or get your photo.</string>
+    <string name="chat_unblock">Unblock</string>
+    <string name="chat_scroll_latest">Scroll to the latest message</string>
+
+    <!-- Message menu (long press) -->
+    <string name="chat_menu_close">Close message actions</string>
+    <string name="chat_menu_react">React with %1$s</string>
+    <string name="chat_menu_remove_reaction">Remove your reaction: %1$s</string>
+    <string name="chat_menu_more_reactions">More reactions</string>
+    <string name="chat_action_reply">Reply</string>
+    <string name="chat_action_info">Info</string>
+    <string name="chat_action_select">Select</string>
+
+    <!-- Voice recorder -->
+    <string name="chat_rec_hold">Hold to record…</string>
+    <string name="chat_rec_cancel">Cancel</string>
+    <string name="chat_rec_release_cancel">Release to cancel</string>
+    <string name="chat_rec_lock">Slide up to record hands free</string>
+    <string name="chat_rec_recording">Recording, %1$s</string>
+    <string name="chat_rec_locked">Recording hands free</string>
+    <string name="chat_rec_delete">Delete recording</string>
+    <string name="chat_rec_stop">Stop recording</string>
+    <string name="chat_rec_send">Send voice message</string>
+    <string name="chat_rec_play">Play recording</string>
+    <string name="chat_rec_pause">Pause playback</string>
+    <string name="chat_rec_record_more">Record more</string>
+    <string name="chat_rec_review">Recording, %1$s. Ready to send</string>
+</resources>

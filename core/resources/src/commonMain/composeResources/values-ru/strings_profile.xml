@@ -1,0 +1,118 @@
+<resources>
+    <!-- Профиль собеседника C7 и подтверждение в shared/ui screens/profile. -->
+
+    <!-- Плашка заголовка и шапка -->
+    <string name="profile_verified">Проверен(а)</string>
+    <string name="profile_name_verified">%1$s, проверен(а)</string>
+    <string name="profile_reach">Доступность</string>
+    <plurals name="profile_reach_hops">
+        <item quantity="one">Через %1$d узел</item>
+        <item quantity="few">Через %1$d узла</item>
+        <item quantity="many">Через %1$d узлов</item>
+        <item quantity="other">Через %1$d узла</item>
+    </plurals>
+    <string name="profile_reach_out_seen">Вне зоны · был(а) в %1$s</string>
+    <string name="profile_reach_out_seen_a11y">Вне зоны, был(а) в %1$s</string>
+    <string name="profile_pill_label">%1$s. %2$s. %3$s</string>
+    <string name="profile_scroll_top">Прокрутить наверх</string>
+
+    <!-- Действия -->
+    <string name="profile_action_message">Написать</string>
+    <string name="profile_action_favorite">Избранное</string>
+    <string name="profile_action_verify">Проверить</string>
+
+    <!-- Отпечаток и доверие -->
+    <string name="profile_fingerprint_a11y">Отпечаток: %1$s</string>
+    <string name="profile_trust">Уровень доверия</string>
+    <string name="profile_trust_unknown">Неизвестно</string>
+    <string name="profile_trust_favorite">В избранном</string>
+    <string name="profile_trust_verified">Проверен(а)</string>
+    <string name="profile_trust_verified_mutual">Проверен(а) · Взаимное избранное</string>
+    <string name="profile_trust_verified_mutual_a11y">Проверен(а), взаимное избранное</string>
+    <string name="profile_trust_blocked">Заблокирован(а)</string>
+    <string name="profile_trust_a11y">Уровень доверия: %1$s</string>
+
+    <!-- Быстрая передача -->
+    <string name="profile_fast_pair">Сопряжение для быстрой передачи</string>
+    <string name="profile_fast_pair_needs">С телефоном %1$s нужно один раз выполнить сопряжение.</string>
+    <string name="profile_fast_available">Быстрая передача доступна</string>
+    <string name="profile_fast_paired">Сопряжение для быстрой передачи выполнено</string>
+    <string name="profile_fast_when_nearby">Доступно, когда %1$s рядом</string>
+    <string name="profile_fast_a11y">%1$s. %2$s</string>
+
+    <!-- Блокировка -->
+    <string name="profile_block">Заблокировать: %1$s</string>
+    <string name="profile_unblock">Разблокировать: %1$s</string>
+    <string name="profile_menu_unpair">Отменить сопряжение</string>
+    <string name="profile_block_title">Заблокировать: %1$s?</string>
+    <string name="profile_block_body">%1$s не сможет отправлять вам сообщения. Разблокировать можно в Настройках, раздел «Конфиденциальность».</string>
+    <string name="profile_block_confirm">Заблокировать</string>
+
+    <!-- Проверка: заголовки и способ -->
+    <string name="profile_verify_title">Проверка: %1$s</string>
+    <string name="profile_verify_my_code_title">Мой QR-код</string>
+    <string name="profile_verify_compare_title">Сравнить номер безопасности</string>
+    <string name="profile_verify_method">Сканировать или показать код</string>
+    <string name="profile_verify_scan_code">Сканировать</string>
+    <string name="profile_verify_my_code">Мой код</string>
+
+    <!-- Проверка: камера -->
+    <string name="profile_verify_camera">Камера. Наведите её на QR-код: %1$s.</string>
+    <string name="profile_verify_point">Наведите камеру на QR-код собеседника: %1$s.</string>
+    <string name="profile_verify_camera_off_title">Доступ к камере выключен</string>
+    <string name="profile_verify_camera_off_body">Чтобы отсканировать QR-код (%1$s), разрешите доступ к камере в настройках телефона.</string>
+    <string name="profile_verify_compare_instead">Сравнить номер безопасности</string>
+
+    <!-- Проверка: мой код -->
+    <string name="profile_verify_qr">Ваш QR-код. Меняется каждые 30 секунд</string>
+    <string name="profile_verify_qr_changes">Код меняется каждые 30 секунд.</string>
+    <string name="profile_verify_friends">Друзья сканируют этот код, чтобы подтвердить вас.</string>
+
+    <!-- Проверка: номер безопасности -->
+    <string name="profile_verify_compare_body">Сравните этот номер с собеседником (%1$s). На обоих телефонах он одинаковый.</string>
+    <string name="profile_verify_safety_a11y">Номер безопасности: %1$s</string>
+    <plurals name="profile_verify_digits">
+        <item quantity="one">%1$d цифра</item>
+        <item quantity="few">%1$d цифры</item>
+        <item quantity="many">%1$d цифр</item>
+        <item quantity="other">%1$d цифры</item>
+    </plurals>
+    <plurals name="profile_verify_groups">
+        <item quantity="one">%1$d группа по %2$d</item>
+        <item quantity="few">%1$d группы по %2$d</item>
+        <item quantity="many">%1$d групп по %2$d</item>
+        <item quantity="other">%1$d группы по %2$d</item>
+    </plurals>
+    <string name="profile_verify_compare_hint">%1$s: %2$s. Читайте их вслух по очереди.</string>
+
+    <!-- Проверка: ожидание с кодом проверки -->
+    <string name="profile_verify_show_code">Покажите этот код собеседнику (%1$s):</string>
+    <string name="profile_verify_check_a11y">Код проверки: %1$s</string>
+    <string name="profile_verify_waiting">Ждём подтверждения: %1$s…</string>
+    <string name="profile_verify_fp_start_a11y">%1$s, отпечаток начинается с %2$s</string>
+
+    <!-- Проверка: результаты -->
+    <string name="profile_verify_each_other_title">Вы и %1$s подтвердили друг друга.</string>
+    <string name="profile_verify_each_other_body">%1$s отмечен(а) как проверенный(ая) на вашем телефоне, а вы — на телефоне собеседника.</string>
+    <string name="profile_verify_not_verified">Не проверено</string>
+    <string name="profile_verify_they_saw_body">%1$s видит другой код. Возможно, это не телефон собеседника. %1$s не отмечен(а) как проверенный(ая).</string>
+    <string name="profile_verify_different_body">Коды разные. Возможно, это не телефон собеседника (%1$s). %1$s не отмечен(а) как проверенный(ая).</string>
+    <string name="profile_verify_you_verified_title">Вы подтвердили: %1$s</string>
+    <string name="profile_verify_you_verified_body">%1$s тоже должен(на) нажать «Совпадают» на своём телефоне.</string>
+    <string name="profile_verify_mismatch_title">Коды не совпадают</string>
+    <string name="profile_verify_mismatch_body">Возможно, это не телефон собеседника (%1$s). %1$s не отмечен(а) как проверенный(ая).</string>
+
+    <!-- Проверка: действия -->
+    <string name="profile_verify_they_match">Совпадают</string>
+    <string name="profile_verify_they_do_not_match">Не совпадают</string>
+    <string name="profile_verify_try_again">Попробовать снова</string>
+    <string name="profile_verify_show_again">Показать мой код снова</string>
+    <string name="profile_verify_done">Готово</string>
+    <string name="profile_verify_message">Написать: %1$s</string>
+
+    <!-- Подтверждение на отсканированном телефоне -->
+    <string name="profile_confirm_title">%1$s отсканировал(а) ваш код.</string>
+    <string name="profile_confirm_body">Проверьте, что на экране собеседника (%1$s) тот же код:</string>
+    <string name="profile_confirm_different">Коды разные</string>
+    <string name="profile_confirm_match">Коды совпадают</string>
+</resources>

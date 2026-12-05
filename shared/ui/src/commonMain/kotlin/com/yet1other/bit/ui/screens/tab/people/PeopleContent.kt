@@ -1,25 +1,360 @@
 package com.yet1other.bit.ui.screens.tab.people
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import com.arkivanov.decompose.extensions.compose.subscribeAsState
+import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.people.PeopleComponent
 import com.yet1other.bit.feature.tab.people.PreviewPeopleComponent
 import com.yet1other.bit.resources.AppTheme
+import com.yet1other.bit.resources.AppTokens
 import com.yet1other.bit.resources.Res
-import com.yet1other.bit.resources.people_empty
-import com.yet1other.bit.ui.screens.tab.main.TabEmptyState
+import com.yet1other.bit.resources.ic_person
+import com.yet1other.bit.resources.ic_qr_code
+import com.yet1other.bit.resources.ic_qr_code_scanner
+import com.yet1other.bit.resources.ic_radar
+import com.yet1other.bit.resources.people_empty_body
+import com.yet1other.bit.resources.people_empty_title
+import com.yet1other.bit.resources.people_no_one
+import com.yet1other.bit.resources.people_no_one_refresh
+import com.yet1other.bit.resources.people_no_results
+import com.yet1other.bit.resources.people_open_profile
+import com.yet1other.bit.resources.people_scan_qr
+import com.yet1other.bit.resources.people_search
+import com.yet1other.bit.resources.people_section_favorites
+import com.yet1other.bit.resources.people_section_in_area
+import com.yet1other.bit.resources.people_section_in_area_empty
+import com.yet1other.bit.resources.people_section_in_area_label
+import com.yet1other.bit.resources.people_section_recent
+import com.yet1other.bit.resources.people_section_results
+import com.yet1other.bit.resources.people_section_verified
+import com.yet1other.bit.resources.settings_my_qr
+import com.yet1other.bit.resources.tab_people
+import com.yet1other.bit.ui.common.AppSearchBar
+import com.yet1other.bit.ui.common.AppSearchBarDefaults
+import com.yet1other.bit.ui.common.EmptyState
+import com.yet1other.bit.ui.common.SectionHeader
+import com.yet1other.bit.ui.common.isLargeText
+import com.yet1other.bit.ui.screens.tab.chats.component.rowAnimation
+import com.yet1other.bit.ui.screens.tab.main.TabHeading
+import com.yet1other.bit.ui.screens.tab.people.component.PersonRow
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** C6 People until M3 brings its content: the line that explains what appears here. */
+/**
+ * C6 People: the search bar, the My QR code / Scan QR code button group and the people in sections (In this area
+ * now, Favorites, Verified, Recently seen, or the search results). Pull down scans the area again when the Model
+ * allows it. "No people yet" replaces the search and the sections. [selected] is the person whose profile is open
+ * in the other pane.
+ */
 @Composable
-@Suppress("UNUSED_PARAMETER") // The component gets its state with M3.
-fun PeopleContent(component: PeopleComponent, modifier: Modifier = Modifier) {
-    TabEmptyState(stringResource(Res.string.people_empty), modifier)
+fun PeopleContent(
+    component: PeopleComponent,
+    modifier: Modifier = Modifier,
+    selected: ChatId? = null,
+) {
+    val model by component.model.subscribeAsState()
+    val layoutDirection = LocalLayoutDirection.current
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = model.refreshing,
+            onRefresh = component::onRefresh,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    end = padding.calculateEndPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                ),
+            enabled = model.canRefresh,
+        ) {
+            TabHeading(stringResource(Res.string.tab_people))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + AppTokens.Spacing.space200),
+            ) {
+                if (!model.empty) {
+                    item(key = "search", contentType = "search") {
+                        AppSearchBar(
+                            query = model.query,
+                            onQueryChange = component::onSearchChanged,
+                            placeholder = stringResource(Res.string.people_search),
+                            modifier = Modifier.fillMaxWidth().padding(AppSearchBarDefaults.OuterPadding),
+                        )
+                    }
+                }
+                if (model.canShowMyQrCode || model.canScanQrCode) {
+                    item(key = "qr", contentType = "qr") {
+                        QrButtons(
+                            onMyQrCode = if (model.canShowMyQrCode) component::onMyQrCodeClicked else null,
+                            onScan = if (model.canScanQrCode) component::onScanQrCodeClicked else null,
+                        )
+                    }
+                }
+                if (model.empty) {
+                    item(key = "empty", contentType = "empty") {
+                        Box(
+                            Modifier.fillParentMaxWidth().fillParentMaxHeight(EmptyHeightFraction),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EmptyState(
+                                title = stringResource(Res.string.people_empty_title),
+                                icon = painterResource(Res.drawable.ic_person),
+                                body = stringResource(Res.string.people_empty_body),
+                            )
+                        }
+                    }
+                } else {
+                    peopleSections(model, selected, component)
+                }
+            }
+        }
+    }
+}
+
+private const val EmptyHeightFraction = 0.7f
+
+private fun LazyListScope.peopleSections(
+    model: PeopleComponent.Model,
+    selected: ChatId?,
+    component: PeopleComponent,
+) {
+    model.sections.forEach { section ->
+        item(key = "s-${section.kind.name}", contentType = "header") {
+            PeopleSectionHeader(section, model.query)
+        }
+        if (section.people.isEmpty()) {
+            item(key = "n-${section.kind.name}", contentType = "note") {
+                when (section.kind) {
+                    PeopleComponent.SectionKind.Results ->
+                        PeopleNote(stringResource(Res.string.people_no_results, model.query), icon = null)
+                    else -> PeopleNote(
+                        text = stringResource(
+                            if (model.canRefresh) Res.string.people_no_one_refresh else Res.string.people_no_one,
+                        ),
+                        icon = Res.drawable.ic_radar,
+                    )
+                }
+            }
+        }
+        items(section.people, key = { "p-${section.kind.name}-${it.chat.value}" }, contentType = { "person" }) { person ->
+            PersonRow(
+                person = person,
+                onClick = { component.onPersonClicked(person.chat) },
+                modifier = rowAnimation(),
+                onClickLabel = stringResource(Res.string.people_open_profile),
+                highlighted = person.chat == selected,
+            )
+        }
+    }
+}
+
+/** "In this area now · 4" (read "In this area now, 4"), Favorites, Verified, Recently seen, "Results for “sa”". */
+@Composable
+internal fun PeopleSectionHeader(section: PeopleComponent.Section, query: String) {
+    when (section.kind) {
+        PeopleComponent.SectionKind.InArea -> InAreaHeader(section.people.size)
+        PeopleComponent.SectionKind.Favorites -> PeopleHeader(stringResource(Res.string.people_section_favorites))
+        PeopleComponent.SectionKind.Verified -> PeopleHeader(stringResource(Res.string.people_section_verified))
+        PeopleComponent.SectionKind.RecentlySeen -> PeopleHeader(stringResource(Res.string.people_section_recent))
+        PeopleComponent.SectionKind.Results -> PeopleHeader(stringResource(Res.string.people_section_results, query))
+    }
+}
+
+/** "In this area now · 4", read "In this area now, 4"; "In this area now" when no one is here. */
+@Composable
+internal fun InAreaHeader(count: Int) {
+    if (count > 0) {
+        PeopleHeader(
+            text = stringResource(Res.string.people_section_in_area, count),
+            label = stringResource(Res.string.people_section_in_area_label, count),
+        )
+    } else {
+        PeopleHeader(stringResource(Res.string.people_section_in_area_empty))
+    }
+}
+
+/** A section heading over people (16 dp above, 8 below); [label] is what screen readers hear. */
+@Composable
+internal fun PeopleHeader(text: String, label: String = text) {
+    SectionHeader(
+        text = text,
+        modifier = Modifier
+            .padding(top = AppTokens.Spacing.space100)
+            .semantics { contentDescription = label },
+    )
+}
+
+/** A note in place of an empty section: "No one in this area now. Pull down to search again." */
+@Composable
+internal fun PeopleNote(text: String, icon: DrawableResource?) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = AppTokens.Spacing.space700)
+            .padding(horizontal = AppTokens.Spacing.space200, vertical = AppTokens.Spacing.space100),
+        horizontalArrangement = Arrangement.spacedBy(AppTokens.Spacing.space200),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(AppTokens.Size.icon),
+            )
+        }
+        Text(text = text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    }
+}
+
+/**
+ * The standard button group with two tonal medium buttons (not toggles). A pressed button widens and its neighbour
+ * gives way (the motion scheme's spring). At large text sizes the buttons stack at full width instead.
+ */
+@Composable
+private fun QrButtons(onMyQrCode: (() -> Unit)?, onScan: (() -> Unit)?) {
+    val myQr = stringResource(Res.string.settings_my_qr)
+    val scan = stringResource(Res.string.people_scan_qr)
+    val buttons = buildList {
+        if (onMyQrCode != null) add(QrButton(myQr, Res.drawable.ic_qr_code, onMyQrCode))
+        if (onScan != null) add(QrButton(scan, Res.drawable.ic_qr_code_scanner, onScan))
+    }
+    val padding = Modifier.padding(
+        start = AppTokens.Spacing.space200,
+        end = AppTokens.Spacing.space200,
+        bottom = AppTokens.Spacing.space100,
+    )
+    if (isLargeText) {
+        Column(
+            modifier = padding.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(AppTokens.Spacing.space100),
+        ) {
+            buttons.forEach { button -> QrButtonContent(button, Modifier.fillMaxWidth(), interactionSource = null) }
+        }
+        return
+    }
+    Box(modifier = padding.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        ButtonGroup(overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) }) {
+            buttons.forEach { button ->
+                customItem(
+                    buttonGroupContent = {
+                        val interactions = remember { MutableInteractionSource() }
+                        QrButtonContent(button, Modifier.animateWidth(interactions), interactions)
+                    },
+                    menuContent = { menuState ->
+                        DropdownMenuItem(
+                            text = { Text(button.label) },
+                            onClick = {
+                                menuState.dismiss()
+                                button.onClick()
+                            },
+                            leadingIcon = { Icon(painterResource(button.icon), contentDescription = null) },
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+private class QrButton(val label: String, val icon: DrawableResource, val onClick: () -> Unit)
+
+@Composable
+private fun QrButtonContent(button: QrButton, modifier: Modifier, interactionSource: MutableInteractionSource?) {
+    val height = ButtonDefaults.MediumContainerHeight
+    FilledTonalButton(
+        onClick = button.onClick,
+        shapes = ButtonDefaults.shapesFor(height),
+        modifier = modifier.heightIn(min = height),
+        contentPadding = ButtonDefaults.contentPaddingFor(height),
+        interactionSource = interactionSource,
+    ) {
+        Icon(
+            painter = painterResource(button.icon),
+            contentDescription = null,
+            modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)),
+        )
+        Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
+        Text(button.label, style = ButtonDefaults.textStyleFor(height))
+    }
 }
 
 @Preview
 @Composable
-private fun PeopleContentPreview() {
-    AppTheme { PeopleContent(PreviewPeopleComponent()) }
+private fun PeopleLightPreview() {
+    AppTheme(darkTheme = false) { PeopleContent(PreviewPeopleComponent()) }
+}
+
+@Preview
+@Composable
+private fun PeopleDarkPreview() {
+    AppTheme(darkTheme = true) { PeopleContent(PreviewPeopleComponent()) }
+}
+
+@Preview
+@Composable
+private fun PeopleSearchPreview() {
+    AppTheme(darkTheme = false) { PeopleContent(PreviewPeopleComponent(PreviewPeopleComponent.State.Search)) }
+}
+
+@Preview
+@Composable
+private fun PeopleNoPeersDarkPreview() {
+    AppTheme(darkTheme = true) { PeopleContent(PreviewPeopleComponent(PreviewPeopleComponent.State.NoPeers)) }
+}
+
+@Preview
+@Composable
+private fun PeopleEmptyPreview() {
+    AppTheme(darkTheme = false) { PeopleContent(PreviewPeopleComponent(PreviewPeopleComponent.State.Empty)) }
+}
+
+@Preview
+@Composable
+private fun PeopleEmptyDarkPreview() {
+    AppTheme(darkTheme = true) { PeopleContent(PreviewPeopleComponent(PreviewPeopleComponent.State.Empty)) }
 }

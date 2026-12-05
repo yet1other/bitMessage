@@ -14,10 +14,15 @@ import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
 import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.chats_no_selection
 import com.yet1other.bit.ui.screens.chat.ChatContent
+import com.yet1other.bit.ui.screens.profile.ProfileContent
 import com.yet1other.bit.ui.screens.tab.main.PanelPlaceholder
 import org.jetbrains.compose.resources.stringResource
 
-/** The Chats tab: the list and the open chat, one over the other or side by side (the component's mode). */
+/**
+ * The Chats tab: the list (Home), the open chat and the peer's profile. On one pane each covers the one before; on
+ * two panes the list and the chat are side by side at 40/60 (the profile then sits beside the chat). Back closes
+ * the profile first, then the chat, with the predictive back animation.
+ */
 @Composable
 fun ChatsPanelContent(
     component: ChatsPanelComponent,
@@ -34,12 +39,13 @@ fun ChatsPanelContent(
                 selected = if (twoPanes) panels.details?.instance?.id else null,
             )
         },
-        detailsChild = { ChatContent(it.instance.component, showBack = !twoPanes) },
+        detailsChild = { ChatContent(component = it.instance.component, showBack = !twoPanes) },
+        extraChild = { ProfileContent(component = it.instance.component, modifier = Modifier) },
         modifier = modifier,
         secondPanelPlaceholder = { PanelPlaceholder(stringResource(Res.string.chats_no_selection)) },
         layout = remember { HorizontalChildPanelsLayout(dualWeights = 0.4f to 0.6f) },
         predictiveBackParams = { state ->
-            if (state.mode == ChildPanelsMode.SINGLE && state.details != null) {
+            if ((state.mode == ChildPanelsMode.SINGLE && state.details != null) || state.extra != null) {
                 PredictiveBackParams(
                     backHandler = component.backHandler,
                     onBack = component::onBackClicked,

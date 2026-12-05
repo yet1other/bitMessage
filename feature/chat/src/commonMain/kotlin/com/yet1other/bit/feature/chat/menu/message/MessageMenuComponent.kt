@@ -1,0 +1,85 @@
+package com.yet1other.bit.feature.chat.menu.message
+
+import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.value.Value
+import com.yet1other.bit.feature.chat.ChatComponent
+import com.yet1other.bit.feature.chat.QuickReaction
+
+/**
+ * The message menu (MsgMenu.dc.html, Msgact and Reactions boards): the pressed bubble lifted over a scrim, the
+ * quick reaction row with "+" above it (private chats only) and the action list under it.
+ *
+ * In the code (M2): [MessageAction.Copy] (text), [MessageAction.Info] and [MessageAction.Select].
+ * Beyond the code, filled only by [PreviewMessageMenuComponent]: the reaction row (REACTION, M4), "+" for any
+ * emoji (Pass 5, needs the emoji as text on the wire), Reply, Forward and Delete on this phone (M4).
+ */
+interface MessageMenuComponent {
+    val model: Value<Model>
+
+    /** A quick reaction: adds it, or removes it when it is yours ([QuickChoice.mine]). */
+    fun onReactionClicked(reaction: QuickReaction)
+
+    /** The "+" (add_reaction) at the end of the row: the emoji picker. */
+    fun onMoreReactionsClicked()
+
+    /** For [MessageAction.Copy] the UI puts the text on the clipboard first, then calls this. */
+    fun onActionClicked(action: MessageAction)
+
+    /** The scrim, back or Escape. */
+    fun onDismissed()
+
+    data class Model(
+        val bubble: Bubble,
+        /** The quick row in protocol order; empty: no row. */
+        val reactions: List<QuickChoice>,
+        /** The "+" at the end of the row. Only with a row. */
+        val moreReactions: Boolean,
+        /** In design order: Reply, Copy, Forward, Info, Delete on this phone (error colour), Select. */
+        val actions: List<MessageAction>,
+    )
+
+    /** The pressed message as the menu shows it. */
+    data class Bubble(val body: ChatComponent.Body, val time: String, val mine: Boolean)
+
+    /** [mine]: you reacted with it (pressed; "Remove your reaction: thumbs up"). */
+    data class QuickChoice(val reaction: QuickReaction, val mine: Boolean)
+
+    enum class MessageAction {
+        /** reply (M4). */
+        Reply,
+
+        /** content_copy: text messages only. */
+        Copy,
+
+        /** forward (M4). */
+        Forward,
+
+        /** info: the message info sheet. */
+        Info,
+
+        /** delete, error colour: "Delete on this phone" (M4). */
+        Delete,
+
+        /** check_circle: selection mode with this message selected (not on the design's menu; the lead's list). */
+        Select,
+    }
+
+    sealed interface Output {
+        data object Dismissed : Output
+
+        data class ActionClicked(val action: MessageAction) : Output
+
+        /** Adds [reaction], or removes it when it is yours. */
+        data class ReactionToggled(val reaction: QuickReaction) : Output
+
+        data object MoreReactions : Output
+    }
+
+    fun interface Factory {
+        operator fun invoke(
+            componentContext: ComponentContext,
+            bubble: Bubble,
+            onOutput: (Output) -> Unit,
+        ): MessageMenuComponent
+    }
+}

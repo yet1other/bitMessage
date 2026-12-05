@@ -6,7 +6,7 @@ import com.arkivanov.essenty.lifecycle.LifecycleRegistry
 import com.arkivanov.essenty.lifecycle.resume
 import com.yet1other.bit.feature.tab.main.panel.settings.DefaultSettingsPanelComponentFactory
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
-import com.yet1other.bit.feature.tab.settings.about.PreviewAboutComponent
+import com.yet1other.bit.feature.tab.settings.page.about.PreviewAboutComponent
 import com.yet1other.bit.feature.tab.settings.list.PreviewSettingsComponent
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
 import kotlin.test.Test

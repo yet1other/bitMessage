@@ -1,225 +1,601 @@
 package com.yet1other.bit.ui.screens.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
+import com.yet1other.bit.domain.chat.MessageKey
 import com.yet1other.bit.feature.chat.ChatComponent
+import com.yet1other.bit.feature.chat.ChatComponent.Dialog
+import com.yet1other.bit.feature.chat.ChatComponent.Item
+import com.yet1other.bit.feature.chat.ChatComponent.Menu
+import com.yet1other.bit.feature.chat.ChatComponent.Model
+import com.yet1other.bit.feature.chat.ChatComponent.Reach
+import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
+import com.yet1other.bit.feature.chat.ChatComponent.Sheet
 import com.yet1other.bit.feature.chat.PreviewChatComponent
-import com.yet1other.bit.resources.AppTheme
-import com.yet1other.bit.resources.Res
-import com.yet1other.bit.resources.action_back
-import com.yet1other.bit.resources.action_send
-import com.yet1other.bit.resources.chat_empty
-import com.yet1other.bit.resources.chat_empty_body
-import com.yet1other.bit.resources.chat_empty_nearby
-import com.yet1other.bit.resources.chat_encrypted
-import com.yet1other.bit.resources.ic_bluetooth
-import com.yet1other.bit.resources.ic_reach_nearby
-import com.yet1other.bit.resources.ic_reach_out_of_range
-import com.yet1other.bit.resources.transport_ble
-import com.yet1other.bit.resources.ic_lock
-import com.yet1other.bit.resources.composer_hint
-import com.yet1other.bit.resources.ic_arrow_back
-import com.yet1other.bit.resources.ic_send
-import com.yet1other.bit.resources.peer_name
-import com.yet1other.bit.resources.reach_nearby
-import com.yet1other.bit.resources.reach_not_nearby
-import com.yet1other.bit.ui.common.DeliveryStatusIcon
-import com.yet1other.bit.ui.common.label
+import com.yet1other.bit.resources.*
+import com.yet1other.bit.ui.common.AppMotion
+import com.yet1other.bit.ui.common.CircleIconButton
+import com.yet1other.bit.ui.common.EmptyState
+import com.yet1other.bit.ui.common.FloatingBarDefaults
+import com.yet1other.bit.ui.common.rememberAppMotion
+import com.yet1other.bit.ui.screens.chat.component.BlockedComposer
+import com.yet1other.bit.ui.screens.chat.component.ChatComposer
+import com.yet1other.bit.ui.screens.chat.component.ChatTopBar
+import com.yet1other.bit.ui.screens.chat.component.DaySeparator
+import com.yet1other.bit.ui.screens.chat.component.MessageRow
+import com.yet1other.bit.ui.screens.chat.component.NewMessagesDivider
+import com.yet1other.bit.ui.screens.chat.component.NoPeersBanner
+import com.yet1other.bit.ui.screens.chat.component.SelectionBar
+import com.yet1other.bit.ui.screens.chat.component.SystemRow
+import com.yet1other.bit.ui.screens.chat.component.peerNameText
+import com.yet1other.bit.ui.screens.chat.dialog.delete.DeleteMessagesDialog
+import com.yet1other.bit.ui.screens.chat.menu.chat.ChatMenu
+import com.yet1other.bit.ui.screens.chat.menu.message.MessageMenu
+import com.yet1other.bit.ui.screens.chat.sheet.attach.AttachSheet
+import com.yet1other.bit.ui.screens.chat.sheet.emoji.EmojiPickerSheet
+import com.yet1other.bit.ui.screens.chat.sheet.forward.ForwardSheet
+import com.yet1other.bit.ui.screens.chat.sheet.info.MessageInfoSheet
+import com.yet1other.bit.ui.screens.chat.sheet.reactions.ReactionsSheet
+import com.yet1other.bit.ui.screens.chat.voice.VoiceRecorder
+import com.yet1other.bit.ui.screens.chat.voice.rememberVoiceHoldState
+import com.yet1other.bit.ui.screens.chat.voice.voiceHoldStart
+import com.yet1other.bit.ui.screens.chat.voice.voiceHoldTracking
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** [showBack]: false when the chat is shown next to the list, which stays reachable. */
+/**
+ * C3 private conversation (Chat.dc.html and its boards). Edge to edge: the floating top bar (or the selection
+ * bar) and the floating composer (or the voice recorder, or "You blocked Sam") sit over the list, which runs
+ * from the composer up. Overlays come from the component's slots: the message menu over everything, the chat
+ * menu under More, sheets and the delete dialog in their own windows.
+ *
+ * [showBack]: false when the chat is shown next to the list, which stays reachable.
+ */
 @Composable
 fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBack: Boolean = true) {
     val model by component.model.subscribeAsState()
+    val menuSlot by component.menuSlot.subscribeAsState()
+    val sheetSlot by component.sheetSlot.subscribeAsState()
+    val dialogSlot by component.dialogSlot.subscribeAsState()
+    val recorderSlot by component.recorderSlot.subscribeAsState()
 
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (showBack) {
-                        IconButton(onClick = component::onBackClicked) {
-                            Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.action_back))
+    val motion = rememberAppMotion()
+    val listState = rememberLazyListState()
+    val holdState = rememberVoiceHoldState()
+    val haptics = LocalHapticFeedback.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val peerName = peerNameText(model.peer.name)
+
+    // The message menu lifts the pressed bubble in place: its bounds in this screen's coordinates.
+    val root = remember { CoordinatesHolder() }
+    var menuAnchor by remember { mutableStateOf<Rect?>(null) }
+    val messageMenu = menuSlot.child?.instance as? Menu.Message
+
+    Box(modifier.fillMaxSize().onGloballyPositioned { root.coordinates = it }) {
+        Scaffold(
+            // Under the message menu the screen is hidden from screen readers: the menu is the whole screen.
+            modifier = if (messageMenu != null) Modifier.clearAndSetSemantics { } else Modifier,
+            containerColor = MaterialTheme.colorScheme.surface,
+            // The floating bars pad for the system bars, cutouts and keyboard themselves.
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                Column(Modifier.fillMaxWidth()) {
+                    AnimatedContent(
+                        targetState = model.selection,
+                        contentKey = { it != null },
+                        transitionSpec = { motion.fadeEnter() togetherWith motion.fadeExit() },
+                    ) { selection ->
+                        if (selection != null) {
+                            SelectionBar(
+                                selection = selection,
+                                onCancelClick = component::onSelectionCancelled,
+                                onActionClick = { action ->
+                                    if (action == SelectionAction.Copy) clipboard.setText(AnnotatedString(selection.copyText))
+                                    component.onSelectionActionClicked(action)
+                                },
+                            )
+                        } else {
+                            ChatTopBar(
+                                peer = model.peer,
+                                reach = model.reach,
+                                transport = model.transport,
+                                showBack = showBack,
+                                onBackClick = component::onBackClicked,
+                                onTitleClick = component::onTitleClicked,
+                                onMoreClick = component::onMoreClicked,
+                                // U3's chat menu is a dropdown: it anchors to the More button.
+                                moreMenu = {
+                                    (menuSlot.child?.instance as? Menu.Chat)?.let { chatMenu ->
+                                        key(chatMenu) { ChatMenu(chatMenu.component) }
+                                    }
+                                },
+                            )
                         }
                     }
-                },
-                title = {
-                    Column {
-                        Text(stringResource(Res.string.peer_name, model.peerCode))
-                        HeaderSubtitle(model.nearby)
+                    AnimatedVisibility(
+                        visible = model.noPeers,
+                        enter = motion.fadeEnter(),
+                        exit = motion.fadeExit(),
+                    ) {
+                        NoPeersBanner(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
                     }
-                },
-            )
-        },
-        bottomBar = {
-            Composer(
-                text = model.text,
-                canSend = model.canSend,
-                onTextChanged = component::onTextChanged,
-                onSend = component::onSendClicked,
-            )
-        },
-    ) { padding ->
-        if (model.messages.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val name = stringResource(Res.string.peer_name, model.peerCode)
-                Icon(painterResource(Res.drawable.ic_lock), null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(stringResource(Res.string.chat_empty), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(Res.string.chat_empty_body, name) +
-                        if (model.nearby) " " + stringResource(Res.string.chat_empty_nearby, name) else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
+                }
+            },
+            bottomBar = {
+                // The mic marks the finger; this box keeps following it after the recorder replaces the composer.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .voiceHoldTracking(holdState, haptics, rtl) { component.recorderSlot.value.child?.instance },
+                ) {
+                    val recorder = recorderSlot.child?.instance
+                    when {
+                        model.composer.blocked -> BlockedComposer(peerName, component::onUnblockClicked)
+                        recorder != null -> key(recorder) { VoiceRecorder(recorder, holdState = holdState) }
+                        else -> ChatComposer(
+                            composer = model.composer,
+                            peerName = peerName,
+                            onTextChange = component::onTextChanged,
+                            onSendClick = component::onSendClicked,
+                            onAttachClick = component::onAttachClicked,
+                            onMicPress = component::onMicPressed,
+                            onReplyCancel = component::onReplyCancelled,
+                            micModifier = Modifier.voiceHoldStart(holdState, component::onMicPressed),
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            if (model.items.isEmpty()) {
+                ChatEmpty(
+                    peerName = peerName,
+                    nearby = model.reach == Reach.Nearby,
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding),
                 )
-            }
-        } else {
-            // Newest at the bottom; reverse layout keeps it in view as messages arrive.
-            val reversed = remember(model.messages) { model.messages.asReversed() }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = padding.calculateTopPadding() + 8.dp,
-                    bottom = padding.calculateBottomPadding() + 8.dp,
-                ),
-            ) {
-                items(reversed, key = { it.key.value }) { message -> Bubble(message) }
+            } else {
+                Box(Modifier.fillMaxSize()) {
+                    MessageList(
+                        model = model,
+                        peerName = peerName,
+                        listState = listState,
+                        barPadding = padding,
+                        motion = motion,
+                        component = component,
+                        onLongPress = { key, coordinates ->
+                            val screen = root.coordinates
+                            if (coordinates != null && coordinates.isAttached && screen != null && screen.isAttached) {
+                                menuAnchor = screen.localBoundingBoxOf(coordinates, clipBounds = false)
+                            }
+                            component.onMessageLongPressed(key)
+                        },
+                    )
+                    ScrollToBottom(
+                        listState = listState,
+                        motion = motion,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = padding.calculateBottomPadding())
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(FloatingBarDefaults.BarPadding),
+                    )
+                }
             }
         }
+
+        messageMenu?.let { menu ->
+            key(menu) { MessageMenu(menu.component, anchor = menuAnchor) }
+        }
+    }
+
+    // Sheets and the dialog open their own windows; a new child gets a fresh sheet state.
+    when (val sheet = sheetSlot.child?.instance) {
+        is Sheet.Info -> key(sheet) { MessageInfoSheet(sheet.component) }
+        is Sheet.EmojiPicker -> key(sheet) { EmojiPickerSheet(sheet.component) }
+        is Sheet.Reactions -> key(sheet) { ReactionsSheet(sheet.component) }
+        is Sheet.Attach -> key(sheet) { AttachSheet(sheet.component) }
+        is Sheet.Forward -> key(sheet) { ForwardSheet(sheet.component) }
+        null -> Unit
+    }
+    when (val dialog = dialogSlot.child?.instance) {
+        is Dialog.DeleteMessages -> key(dialog) { DeleteMessagesDialog(dialog.component) }
+        null -> Unit
+    }
+}
+
+/** Plain holder: the screen's coordinates change on every layout, which must not recompose anything. */
+private class CoordinatesHolder {
+    var coordinates: LayoutCoordinates? = null
+}
+
+/** "No messages yet" with the lock: messages are end-to-end encrypted, and "Sam is nearby now." while nearby. */
+@Composable
+private fun ChatEmpty(peerName: String, nearby: Boolean, modifier: Modifier = Modifier) {
+    val encrypted = stringResource(Res.string.chat_empty_body, peerName)
+    val body = if (nearby) encrypted + " " + stringResource(Res.string.chat_empty_nearby, peerName) else encrypted
+    // Scrolls when large text makes it taller than the space between the bars; centred otherwise.
+    Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        EmptyState(
+            title = stringResource(Res.string.chat_empty),
+            icon = painterResource(Res.drawable.ic_lock),
+            body = body,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
 /**
- * The C3 header line (Chat.dc.html): reach icon and text, the transport while reachable, and the lock, which
- * shows the chat kind (a private chat is always end-to-end encrypted), not the session state.
+ * The messages, newest at the bottom (reverse layout from the composer up). Rows the screen already showed
+ * appear in place; a message that arrives or is sent while the chat is open rises in (a fade under reduce
+ * motion). The list follows a new message when it was at the latest one or the message is yours, and scrolls
+ * to the original of a tapped quote.
  */
 @Composable
-private fun HeaderSubtitle(nearby: Boolean) {
-    val reach = stringResource(if (nearby) Res.string.reach_nearby else Res.string.reach_not_nearby)
-    val transport = stringResource(Res.string.transport_ble)
-    val encrypted = stringResource(Res.string.chat_encrypted)
-    val tint = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        modifier = Modifier.semantics(mergeDescendants = true) {
-            contentDescription = listOfNotNull(reach, transport.takeIf { nearby }, encrypted).joinToString(". ")
-        },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        val small = Modifier.size(16.dp)
-        Icon(painterResource(if (nearby) Res.drawable.ic_reach_nearby else Res.drawable.ic_reach_out_of_range), null, small, tint = tint)
-        Text(reach, style = MaterialTheme.typography.labelMedium, color = tint)
-        if (nearby) {
-            Text("·", style = MaterialTheme.typography.labelMedium, color = tint)
-            Icon(painterResource(Res.drawable.ic_bluetooth), null, small, tint = tint)
-        }
-        Text("·", style = MaterialTheme.typography.labelMedium, color = tint)
-        Icon(painterResource(Res.drawable.ic_lock), null, small, tint = tint)
-    }
-}
+private fun MessageList(
+    model: Model,
+    peerName: String,
+    listState: LazyListState,
+    barPadding: PaddingValues,
+    motion: AppMotion,
+    component: ChatComponent,
+    onLongPress: (MessageKey, LayoutCoordinates?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reversed = remember(model.items) { model.items.asReversed() }
+    val seen = remember { SeenItems() }
+    seen.baseline(model.items)
+    val risePx = with(LocalDensity.current) { RiseDistance.roundToPx() }
+    val selecting = model.selection != null
 
-@Composable
-private fun Bubble(message: ChatComponent.Message) {
-    val statusLabel = message.status?.let { stringResource(it.label()) }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (message.mine) Arrangement.End else Arrangement.Start,
+    suspend fun scrollTo(index: Int) {
+        if (motion.reduceMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+    }
+
+    val newest = reversed.firstOrNull()
+    LaunchedEffect(newest?.id) {
+        if (newest == null) return@LaunchedEffect
+        val mine = newest is Item.Message && newest.mine
+        if (listState.firstVisibleItemIndex <= 1 || mine) scrollTo(0)
+    }
+
+    val highlighted = remember(model.items) {
+        model.items.firstOrNull { it is Item.Message && it.highlighted }?.id
+    }
+    LaunchedEffect(highlighted) {
+        val id = highlighted ?: return@LaunchedEffect
+        val index = reversed.indexOfFirst { it.id == id }
+        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) scrollTo(index)
+    }
+
+    val layoutDirection = LocalLayoutDirection.current
+    val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        reverseLayout = true,
+        contentPadding = PaddingValues(
+            start = sides.calculateStartPadding(layoutDirection),
+            end = sides.calculateEndPadding(layoutDirection),
+            top = barPadding.calculateTopPadding() + 8.dp,
+            bottom = barPadding.calculateBottomPadding() + 8.dp,
+        ),
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 300.dp)
-                .semantics(mergeDescendants = true) {
-                    if (statusLabel != null) contentDescription = "${message.text}, ${message.time}, $statusLabel"
-                },
-            shape = RoundedCornerShape(18.dp),
-            color = if (message.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (message.mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(message.time, style = MaterialTheme.typography.labelSmall)
-                    message.status?.let { status ->
-                        DeliveryStatusIcon(status, size = 14.dp)
-                        Text(stringResource(status.label()), style = MaterialTheme.typography.labelSmall)
-                    }
+        itemsIndexed(
+            items = reversed,
+            key = { _, item -> item.id },
+            contentType = { _, item ->
+                when (item) {
+                    is Item.Day -> 0
+                    is Item.NewMessages -> 1
+                    is Item.System -> 2
+                    is Item.Message -> 3
+                }
+            },
+        ) { index, item ->
+            // The gap above a row: 2 dp inside a run of bubbles, 8 dp otherwise, none above the oldest.
+            val top = when {
+                index == reversed.lastIndex -> 0.dp
+                item is Item.Message && item.joined -> 2.dp
+                else -> 8.dp
+            }
+            val appear = remember { MutableTransitionState(!seen.isNew(item.id)).apply { targetState = true } }
+            SideEffect { seen.markShown(item.id) }
+            AnimatedVisibility(
+                visibleState = appear,
+                enter = motion.riseEnter(risePx),
+                exit = ExitTransition.None,
+                modifier = Modifier
+                    .animateItem(
+                        fadeInSpec = null,
+                        placementSpec = if (motion.reduceMotion) null else motion.defaultSpatial(),
+                        fadeOutSpec = motion.fastEffects(),
+                    )
+                    .padding(top = top),
+            ) {
+                when (item) {
+                    is Item.Day -> DaySeparator(item.day, Modifier.padding(horizontal = 16.dp))
+                    is Item.NewMessages -> NewMessagesDivider(item.count, Modifier.padding(horizontal = 16.dp))
+                    is Item.System -> SystemRow(item.event, item.time, peerName, Modifier.padding(horizontal = 16.dp))
+                    is Item.Message -> MessageRow(
+                        message = item,
+                        peerName = peerName,
+                        canReply = model.canReply,
+                        selecting = selecting,
+                        onClick = { component.onMessageClicked(item.key) },
+                        onLongPress = { coordinates -> onLongPress(item.key, coordinates) },
+                        onReply = { component.onMessageSwiped(item.key) },
+                        onQuoteClick = { component.onQuoteClicked(item.key) },
+                        onReactionClick = { emoji -> component.onReactionClicked(item.key, emoji) },
+                        onMoreReactionsClick = { component.onMoreReactionsClicked(item.key) },
+                        onSendAgainClick = { component.onSendAgainClicked(item.key) },
+                    )
                 }
             }
         }
     }
 }
 
+/** How far a new message rises. */
+private val RiseDistance = 48.dp
+
+/**
+ * Which rows the screen has shown. The first non-empty list (the history as the chat opens) is the baseline
+ * and appears without motion; later rows rise in once, not again when they scroll back into view.
+ */
+private class SeenItems {
+    private var ids: HashSet<String>? = null
+
+    fun baseline(items: List<Item>) {
+        if (ids == null && items.isNotEmpty()) ids = items.mapTo(HashSet()) { it.id }
+    }
+
+    fun isNew(id: String): Boolean = ids?.contains(id) == false
+
+    fun markShown(id: String) {
+        ids?.add(id)
+    }
+}
+
+/** The scroll-down circle above the composer once the latest message is out of view. */
 @Composable
-private fun Composer(text: String, canSend: Boolean, onTextChanged: (String) -> Unit, onSend: () -> Unit) {
-    Surface(tonalElevation = 2.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = onTextChanged,
-                placeholder = { Text(stringResource(Res.string.composer_hint)) },
-                maxLines = 5,
-                modifier = Modifier.weight(1f),
-            )
-            FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.padding(bottom = 4.dp)) {
-                Icon(painterResource(Res.drawable.ic_send), contentDescription = stringResource(Res.string.action_send))
-            }
-        }
+private fun ScrollToBottom(listState: LazyListState, motion: AppMotion, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val away by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
+    AnimatedVisibility(
+        visible = away,
+        modifier = modifier,
+        enter = if (motion.reduceMotion) motion.fadeEnter() else scaleIn(motion.fastSpatial(), initialScale = 0.6f) + fadeIn(motion.fastEffects()),
+        exit = if (motion.reduceMotion) motion.fadeExit() else scaleOut(motion.fastSpatial(), targetScale = 0.6f) + fadeOut(motion.fastEffects()),
+    ) {
+        CircleIconButton(
+            painter = painterResource(Res.drawable.ic_keyboard_arrow_down),
+            contentDescription = stringResource(Res.string.chat_scroll_latest),
+            onClick = {
+                scope.launch {
+                    if (motion.reduceMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChatPreview(
+    state: PreviewChatComponent.State,
+    overlay: PreviewChatComponent.Overlay? = null,
+    dark: Boolean = false,
+) {
+    AppTheme(darkTheme = dark) {
+        ChatContent(remember(state, overlay) { PreviewChatComponent(state, overlay) })
     }
 }
 
 @Preview
 @Composable
-private fun ChatContentPreview() {
-    AppTheme {
-        ChatContent(PreviewChatComponent())
-    }
-}
+private fun ChatLightPreview() = ChatPreview(PreviewChatComponent.State.Normal)
+
+@Preview
+@Composable
+private fun ChatDarkPreview() = ChatPreview(PreviewChatComponent.State.Normal, dark = true)
+
+@Preview
+@Composable
+private fun ChatEmptyLightPreview() = ChatPreview(PreviewChatComponent.State.Empty)
+
+@Preview
+@Composable
+private fun ChatEmptyDarkPreview() = ChatPreview(PreviewChatComponent.State.Empty, dark = true)
+
+@Preview
+@Composable
+private fun ChatNoPeersPreview() = ChatPreview(PreviewChatComponent.State.NoPeers)
+
+@Preview
+@Composable
+private fun ChatOutOfRangePreview() = ChatPreview(PreviewChatComponent.State.OutOfRange)
+
+@Preview
+@Composable
+private fun ChatErrorLightPreview() = ChatPreview(PreviewChatComponent.State.Error)
+
+@Preview
+@Composable
+private fun ChatErrorDarkPreview() = ChatPreview(PreviewChatComponent.State.Error, dark = true)
+
+@Preview
+@Composable
+private fun ChatTypingLongPreview() = ChatPreview(PreviewChatComponent.State.TypingLong)
+
+@Preview
+@Composable
+private fun ChatLimitNearPreview() = ChatPreview(PreviewChatComponent.State.LimitNear)
+
+@Preview
+@Composable
+private fun ChatLimitOverPreview() = ChatPreview(PreviewChatComponent.State.LimitOver)
+
+@Preview
+@Composable
+private fun ChatReplyingPreview() = ChatPreview(PreviewChatComponent.State.Replying)
+
+@Preview
+@Composable
+private fun ChatQuoteJumpPreview() = ChatPreview(PreviewChatComponent.State.QuoteJump)
+
+@Preview
+@Composable
+private fun ChatReactionsPreview() = ChatPreview(PreviewChatComponent.State.Reactions)
+
+@Preview
+@Composable
+private fun ChatReactionsManyDarkPreview() = ChatPreview(PreviewChatComponent.State.ReactionsMany, dark = true)
+
+@Preview
+@Composable
+private fun ChatUnreadPreview() = ChatPreview(PreviewChatComponent.State.Unread)
+
+@Preview
+@Composable
+private fun ChatSelectLightPreview() = ChatPreview(PreviewChatComponent.State.Select)
+
+@Preview
+@Composable
+private fun ChatSelectDarkPreview() = ChatPreview(PreviewChatComponent.State.Select, dark = true)
+
+@Preview
+@Composable
+private fun ChatBlockedPreview() = ChatPreview(PreviewChatComponent.State.Blocked)
+
+@Preview
+@Composable
+private fun ChatMutedPreview() = ChatPreview(PreviewChatComponent.State.Muted)
+
+@Preview
+@Composable
+private fun ChatVoicePreview() = ChatPreview(PreviewChatComponent.State.Voice)
+
+@Preview
+@Composable
+private fun ChatAlbumsLightPreview() = ChatPreview(PreviewChatComponent.State.Albums)
+
+@Preview
+@Composable
+private fun ChatAlbumsDarkPreview() = ChatPreview(PreviewChatComponent.State.Albums, dark = true)
+
+@Preview
+@Composable
+private fun ChatAlbumTilesPreview() = ChatPreview(PreviewChatComponent.State.AlbumTiles)
+
+@Preview
+@Composable
+private fun ChatQueuedMediaPreview() = ChatPreview(PreviewChatComponent.State.QueuedMedia)
+
+@Preview
+@Composable
+private fun ChatMediaTransferPreview() = ChatPreview(PreviewChatComponent.State.MediaTransfer)
+
+@Preview
+@Composable
+private fun ChatMediaPausedPreview() = ChatPreview(PreviewChatComponent.State.MediaPaused)
+
+@Preview
+@Composable
+private fun ChatMessageMenuLightPreview() =
+    ChatPreview(PreviewChatComponent.State.Normal, PreviewChatComponent.Overlay.MessageMenu)
+
+@Preview
+@Composable
+private fun ChatMessageMenuDarkPreview() =
+    ChatPreview(PreviewChatComponent.State.Normal, PreviewChatComponent.Overlay.MessageMenu, dark = true)
+
+@Preview
+@Composable
+private fun ChatReactionMenuPreview() =
+    ChatPreview(PreviewChatComponent.State.Normal, PreviewChatComponent.Overlay.ReactionMenu)
+
+@Preview
+@Composable
+private fun ChatChatMenuPreview() = ChatPreview(PreviewChatComponent.State.Normal, PreviewChatComponent.Overlay.ChatMenu)
+
+@Preview
+@Composable
+private fun ChatRecorderHoldPreview() =
+    ChatPreview(PreviewChatComponent.State.Voice, PreviewChatComponent.Overlay.RecorderHold)
+
+@Preview
+@Composable
+private fun ChatRecorderRecordingPreview() =
+    ChatPreview(PreviewChatComponent.State.Voice, PreviewChatComponent.Overlay.RecorderRecording)
+
+@Preview
+@Composable
+private fun ChatRecorderSlideCancelPreview() =
+    ChatPreview(PreviewChatComponent.State.Voice, PreviewChatComponent.Overlay.RecorderSlideCancel)
+
+@Preview
+@Composable
+private fun ChatRecorderLockedPreview() =
+    ChatPreview(PreviewChatComponent.State.Voice, PreviewChatComponent.Overlay.RecorderLocked)
+
+@Preview
+@Composable
+private fun ChatRecorderReviewDarkPreview() =
+    ChatPreview(PreviewChatComponent.State.Voice, PreviewChatComponent.Overlay.RecorderReview, dark = true)

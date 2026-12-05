@@ -5,7 +5,7 @@ import com.arkivanov.decompose.router.panels.ChildPanels
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.essenty.backhandler.BackHandlerOwner
-import com.yet1other.bit.feature.tab.settings.about.AboutComponent
+import com.yet1other.bit.feature.tab.settings.page.about.AboutComponent
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
 
 /**
@@ -21,7 +21,11 @@ interface SettingsPanelComponent : BackHandlerOwner {
     /** Closes the open subpage. */
     fun onBackClicked()
 
-    /** The open subpage; [page] lets the list mark it when both are shown. */
+    /**
+     * The open subpage; [page] lets the list mark it when both are shown. Only pages with a Default are here: the
+     * Privacy, Notifications, Network and Chats and media pages (contract and Preview in feature:tab:settings) join
+     * with their milestones, each as one more [SettingsComponent.Page] and one more class.
+     */
     sealed class Details(val page: SettingsComponent.Page) {
         class About(val component: AboutComponent) : Details(SettingsComponent.Page.About)
     }

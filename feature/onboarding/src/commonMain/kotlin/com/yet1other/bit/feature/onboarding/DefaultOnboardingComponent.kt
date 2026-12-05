@@ -26,6 +26,9 @@ internal class DefaultOnboardingComponent(
     override fun onBackClicked() = store.accept(OnboardingStore.Intent.Back)
 
     override fun onNicknameChanged(text: String) = store.accept(OnboardingStore.Intent.ChangeNickname(text))
+
+    /** No profile photos yet, so the Model never offers the button. */
+    override fun onAddPhotoClicked() = Unit
 }
 
 @Inject

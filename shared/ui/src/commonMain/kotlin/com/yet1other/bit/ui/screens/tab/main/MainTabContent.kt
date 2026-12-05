@@ -1,14 +1,21 @@
 package com.yet1other.bit.ui.screens.tab.main
 
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.window.core.layout.WindowSizeClass
 import com.arkivanov.decompose.extensions.compose.stack.Children
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
@@ -18,28 +25,36 @@ import com.yet1other.bit.feature.tab.main.tab.TabComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent.MainChild
 import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.ic_chat
+import com.yet1other.bit.resources.ic_chat_filled
 import com.yet1other.bit.resources.ic_outbox
-import com.yet1other.bit.resources.ic_people
+import com.yet1other.bit.resources.ic_outbox_filled
+import com.yet1other.bit.resources.ic_person
+import com.yet1other.bit.resources.ic_person_filled
 import com.yet1other.bit.resources.ic_settings
+import com.yet1other.bit.resources.ic_settings_filled
+import com.yet1other.bit.resources.outbox_failed
 import com.yet1other.bit.resources.tab_chats
 import com.yet1other.bit.resources.tab_outbox
 import com.yet1other.bit.resources.tab_people
 import com.yet1other.bit.resources.tab_settings
 import com.yet1other.bit.ui.screens.tab.chats.ChatsPanelContent
 import com.yet1other.bit.ui.screens.tab.outbox.OutboxContent
-import com.yet1other.bit.ui.screens.tab.people.PeopleContent
+import com.yet1other.bit.ui.screens.tab.people.PeoplePanelContent
 import com.yet1other.bit.ui.screens.tab.settings.SettingsPanelContent
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The tabs in Material's [NavigationSuiteScaffold], which picks and sizes the navigation from the window: a bar
- * when compact, a rail when wider. From expanded width the tabs show list and details side by side (passed to
- * the component as the panels mode).
+ * The tabs in Material's [NavigationSuiteScaffold], which picks the navigation from the window: a bar when compact,
+ * a rail from 600 dp. From expanded width (840 dp) the tabs show list and details side by side (passed to the
+ * component as the panels mode). Tabs switch instantly. The selected tab's icon is filled; the Outbox tab carries
+ * the failed count as a badge ("Outbox, 1 failed"). Labels stop growing at 150 % so the bar keeps its shape.
  *
- * On one pane an open chat or subpage takes the whole screen, so the navigation hides while it is shown.
+ * On one pane an open chat, profile or subpage (and the Archived page) takes the whole screen, so the navigation
+ * hides while it is shown.
  */
 @Composable
 fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
@@ -50,6 +65,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
     }
 
     val stack by component.childStack.subscribeAsState()
+    val model by component.model.subscribeAsState()
     val active = stack.active.instance
     val selected = active.tab
 
@@ -59,14 +75,35 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
         if (detailsOnly) navigation.hide() else navigation.show()
     }
 
+    val failed = model.outboxFailed
+    val failedLabel = if (failed > 0) pluralStringResource(Res.plurals.outbox_failed, failed, failed) else null
+    val density = LocalDensity.current
+    val labelDensity = Density(density.density, density.fontScale.coerceAtMost(MaxLabelFontScale))
+
     NavigationSuiteScaffold(
         navigationSuiteItems = {
             Tab.entries.forEach { tab ->
+                val isSelected = tab == selected
                 item(
-                    selected = tab == selected,
+                    selected = isSelected,
                     onClick = { component.open(tab) },
-                    icon = { Icon(painterResource(tab.icon), null) },
-                    label = { Text(stringResource(tab.label)) },
+                    icon = {
+                        Icon(painterResource(if (isSelected) tab.selectedIcon else tab.icon), contentDescription = null)
+                    },
+                    label = {
+                        CompositionLocalProvider(LocalDensity provides labelDensity) {
+                            Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    badge = if (tab == Tab.Outbox && failedLabel != null) {
+                        {
+                            Badge(Modifier.clearAndSetSemantics { contentDescription = failedLabel }) {
+                                Text(failed.toString())
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         },
@@ -76,7 +113,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
         Children(stack = component.childStack) { child ->
             when (val instance = child.instance) {
                 is MainChild.ChatsChild -> ChatsPanelContent(instance.component)
-                is MainChild.PeopleChild -> PeopleContent(instance.component)
+                is MainChild.PeopleChild -> PeoplePanelContent(instance.component)
                 is MainChild.OutboxChild -> OutboxContent(instance.component)
                 is MainChild.SettingsChild -> SettingsPanelContent(instance.component)
             }
@@ -84,11 +121,14 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
     }
 }
 
-private enum class Tab(val icon: DrawableResource, val label: StringResource) {
-    Chats(Res.drawable.ic_chat, Res.string.tab_chats),
-    People(Res.drawable.ic_people, Res.string.tab_people),
-    Outbox(Res.drawable.ic_outbox, Res.string.tab_outbox),
-    Settings(Res.drawable.ic_settings, Res.string.tab_settings),
+/** Android caps navigation labels at 150 % (design: Nav); the icons and the bar keep their size. */
+private const val MaxLabelFontScale = 1.5f
+
+private enum class Tab(val icon: DrawableResource, val selectedIcon: DrawableResource, val label: StringResource) {
+    Chats(Res.drawable.ic_chat, Res.drawable.ic_chat_filled, Res.string.tab_chats),
+    People(Res.drawable.ic_person, Res.drawable.ic_person_filled, Res.string.tab_people),
+    Outbox(Res.drawable.ic_outbox, Res.drawable.ic_outbox_filled, Res.string.tab_outbox),
+    Settings(Res.drawable.ic_settings, Res.drawable.ic_settings_filled, Res.string.tab_settings),
 }
 
 private val MainChild.tab: Tab
@@ -110,10 +150,15 @@ private fun TabComponent.open(tab: Tab) = when (tab) {
 @Composable
 private fun MainChild.showsDetailsOnly(): Boolean =
     when (this) {
-        is MainChild.ChatsChild -> component.panels.subscribeAsState().value.detailsOnly
+        is MainChild.ChatsChild -> {
+            val panels by component.panels.subscribeAsState()
+            val page by panels.main.instance.pageSlot.subscribeAsState()
+            panels.detailsOnly || (panels.mode == ChildPanelsMode.SINGLE && page.child != null)
+        }
+        is MainChild.PeopleChild -> component.panels.subscribeAsState().value.detailsOnly
         is MainChild.SettingsChild -> component.panels.subscribeAsState().value.detailsOnly
-        is MainChild.PeopleChild, is MainChild.OutboxChild -> false
+        is MainChild.OutboxChild -> false
     }
 
 private val ChildPanels<*, *, *, *, *, *>.detailsOnly: Boolean
-    get() = mode == ChildPanelsMode.SINGLE && details != null
+    get() = mode == ChildPanelsMode.SINGLE && (details != null || extra != null)

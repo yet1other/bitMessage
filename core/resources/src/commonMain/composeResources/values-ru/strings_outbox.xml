@@ -1,0 +1,78 @@
+<resources>
+    <!-- C9 Outbox. shared/ui screens/tab/outbox. The failed count is also the tab badge. -->
+    <plurals name="outbox_waiting">
+        <item quantity="one">%1$d ждёт отправки</item>
+        <item quantity="few">%1$d ждут отправки</item>
+        <item quantity="many">%1$d ждут отправки</item>
+        <item quantity="other">%1$d ждут отправки</item>
+    </plurals>
+    <plurals name="outbox_failed">
+        <item quantity="one">%1$d не отправлено</item>
+        <item quantity="few">%1$d не отправлено</item>
+        <item quantity="many">%1$d не отправлено</item>
+        <item quantity="other">%1$d не отправлено</item>
+    </plurals>
+    <string name="outbox_summary">%1$s · %2$s</string>
+    <string name="outbox_summary_label">%1$s, %2$s</string>
+    <string name="outbox_nothing">Ничего не ждёт отправки</string>
+    <string name="outbox_line_android">Оптимизация батареи может остановить приложение в фоне.</string>
+    <string name="outbox_line_ios">Когда приложение не открыто, доставка идёт медленнее.</string>
+    <string name="outbox_line_empty">Здесь ждут сообщения собеседникам вне зоны и участникам групп.</string>
+
+    <string name="outbox_photo">Фото · %1$s</string>
+    <string name="outbox_photo_label">Фото, %1$s</string>
+    <string name="outbox_size_kb">%1$d КБ</string>
+    <string name="outbox_size_mb">%1$d,%2$d МБ</string>
+
+    <string name="outbox_reason_out_of_range">Собеседник вне зоны с %1$s</string>
+    <string name="outbox_reason_no_peers">Рядом никого нет с %1$s</string>
+    <string name="outbox_reason_photo">Фото уйдёт, когда %1$s будет рядом.</string>
+    <string name="outbox_reason_delivered">Доставлено %1$d из %2$d</string>
+    <plurals name="outbox_reason_waiting_members">
+        <item quantity="one">Ждём %1$d участника</item>
+        <item quantity="few">Ждём %1$d участников</item>
+        <item quantity="many">Ждём %1$d участников</item>
+        <item quantity="other">Ждём %1$d участника</item>
+    </plurals>
+    <string name="outbox_reason_time_limit">Не отправлено: время ожидания в Исходящих истекло</string>
+    <plurals name="outbox_reason_not_delivered">
+        <item quantity="one">Не доставлено %1$d участнику</item>
+        <item quantity="few">Не доставлено %1$d участникам</item>
+        <item quantity="many">Не доставлено %1$d участникам</item>
+        <item quantity="other">Не доставлено %1$d участника</item>
+    </plurals>
+
+    <string name="outbox_fails_in">Срок истекает через %1$d ч</string>
+    <plurals name="outbox_fails_in_label">
+        <item quantity="one">Срок истекает через %1$d час</item>
+        <item quantity="few">Срок истекает через %1$d часа</item>
+        <item quantity="many">Срок истекает через %1$d часов</item>
+        <item quantity="other">Срок истекает через %1$d часа</item>
+    </plurals>
+    <string name="outbox_not_delivered_after">Не доставлено за %1$d ч</string>
+    <plurals name="outbox_not_delivered_after_label">
+        <item quantity="one">Не доставлено за %1$d час</item>
+        <item quantity="few">Не доставлено за %1$d часа</item>
+        <item quantity="many">Не доставлено за %1$d часов</item>
+        <item quantity="other">Не доставлено за %1$d часа</item>
+    </plurals>
+    <string name="outbox_partly_delivered">Доставлено %1$d из %2$d. Время ожидания в Исходящих истекло</string>
+
+    <string name="outbox_cancel">Отменить</string>
+    <string name="outbox_delete">Удалить</string>
+    <string name="outbox_retry">Повторить</string>
+    <string name="outbox_send_again">Отправить снова</string>
+    <string name="outbox_cancel_label">Отменить сообщение для %1$s</string>
+    <string name="outbox_retry_label">Повторить отправку сообщения для %1$s сейчас</string>
+    <string name="outbox_delete_label">Удалить сообщение для %1$s</string>
+    <string name="outbox_send_again_label">Отправить снова для %1$s</string>
+    <plurals name="outbox_send_again_group_label">
+        <item quantity="one">Отправить снова %1$d участнику группы %2$s, который его не получил</item>
+        <item quantity="few">Отправить снова %1$d участникам группы %2$s, которые его не получили</item>
+        <item quantity="many">Отправить снова %1$d участникам группы %2$s, которые его не получили</item>
+        <item quantity="other">Отправить снова %1$d участника группы %2$s, которые его не получили</item>
+    </plurals>
+
+    <string name="outbox_card_label">Сообщение для %1$s: %2$s. %3$s. %4$s</string>
+    <string name="outbox_card_group_label">Сообщение группе %1$s: %2$s. %3$s. %4$s</string>
+</resources>

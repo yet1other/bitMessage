@@ -1,0 +1,363 @@
+package com.yet1other.bit.ui.screens.wipe
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.arkivanov.decompose.extensions.compose.subscribeAsState
+import com.yet1other.bit.feature.wipe.PreviewWipeComponent
+import com.yet1other.bit.feature.wipe.WipeComponent
+import com.yet1other.bit.feature.wipe.WipeComponent.State
+import com.yet1other.bit.resources.AppTheme
+import com.yet1other.bit.resources.AppTokens
+import com.yet1other.bit.resources.Res
+import com.yet1other.bit.resources.common_cancel
+import com.yet1other.bit.resources.ic_close
+import com.yet1other.bit.resources.ic_delete_forever
+import com.yet1other.bit.resources.ic_error
+import com.yet1other.bit.resources.wipe_body
+import com.yet1other.bit.resources.wipe_close
+import com.yet1other.bit.resources.wipe_failed_body
+import com.yet1other.bit.resources.wipe_failed_title
+import com.yet1other.bit.resources.wipe_hold
+import com.yet1other.bit.resources.wipe_hold_description
+import com.yet1other.bit.resources.wipe_progress
+import com.yet1other.bit.resources.wipe_progress_left
+import com.yet1other.bit.resources.wipe_screen_title
+import com.yet1other.bit.resources.wipe_title
+import com.yet1other.bit.ui.common.CircleIconButton
+import com.yet1other.bit.ui.common.FloatingTopBar
+import com.yet1other.bit.ui.common.focusRing
+import com.yet1other.bit.ui.common.rememberAppMotion
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * C11 emergency wipe (Wipe.dc.html, Wipe-states): Close ("Close without erasing"), the delete_forever circle (the
+ * error icon after a failed wipe), "Erase everything?" or "Wipe did not finish" and the body, then the 96 dp
+ * "Hold to erase" button in the error colour with the hold progress above it while it runs, and Cancel. The hold
+ * is timed by the component: pressing calls [WipeComponent.onHoldStarted], lifting the finger (or leaving the
+ * button) [WipeComponent.onHoldReleased]. One strong haptic when erasing starts; the corner morph is dropped
+ * under reduce motion, the progress bar stays.
+ */
+@Composable
+fun WipeContent(component: WipeComponent, modifier: Modifier = Modifier) {
+    val model by component.model.subscribeAsState()
+    val state = model.state
+    val failed = state == State.Failed
+    val erasing = state == State.Erasing
+    val haptics = LocalHapticFeedback.current
+    val screenTitle = stringResource(Res.string.wipe_screen_title)
+
+    LaunchedEffect(erasing) {
+        if (erasing) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    Surface(
+        modifier = modifier.fillMaxSize().semantics { paneTitle = screenTitle },
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            FloatingTopBar(
+                navigationIcon = {
+                    CircleIconButton(
+                        painter = painterResource(Res.drawable.ic_close),
+                        contentDescription = stringResource(Res.string.wipe_close),
+                        onClick = component::onCloseClicked,
+                        enabled = !erasing,
+                    )
+                },
+            )
+            WipeMessage(
+                failed = failed,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 16.dp),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(start = 32.dp, end = 32.dp, bottom = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (state is State.Holding || erasing) {
+                    HoldProgress(
+                        progress = (state as? State.Holding)?.progress ?: 1f,
+                        holdMillis = model.holdMillis,
+                        erasing = erasing,
+                    )
+                }
+                HoldButton(
+                    holding = state is State.Holding || erasing,
+                    enabled = !erasing,
+                    holdMillis = model.holdMillis,
+                    onHoldStarted = component::onHoldStarted,
+                    onHoldReleased = component::onHoldReleased,
+                )
+                TextButton(onClick = component::onCloseClicked, enabled = !erasing) {
+                    Text(stringResource(Res.string.common_cancel))
+                }
+            }
+        }
+    }
+}
+
+/** The 64 dp error-container circle, the title (a heading) and the body; after a failed wipe, an assertive alert. */
+@Composable
+private fun WipeMessage(failed: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(
+            modifier = Modifier.size(64.dp).clip(CircleShape).background(colors.errorContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(if (failed) Res.drawable.ic_error else Res.drawable.ic_delete_forever),
+                contentDescription = null,
+                tint = colors.onErrorContainer,
+                modifier = Modifier.size(AppTokens.Size.iconLarge),
+            )
+        }
+        Column(
+            modifier = if (failed) {
+                Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Assertive }
+            } else {
+                Modifier
+            },
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = stringResource(if (failed) Res.string.wipe_failed_title else Res.string.wipe_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(if (failed) Res.string.wipe_failed_body else Res.string.wipe_body),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * The hold progress ("Wipe hold progress"), with "Erasing in 2 seconds" said as it changes. The value comes from
+ * the component; it keeps running under reduce motion (a flat bar instead of the wave).
+ */
+@Composable
+private fun HoldProgress(progress: Float, holdMillis: Long, erasing: Boolean) {
+    val motion = rememberAppMotion()
+    val label = stringResource(Res.string.wipe_progress)
+    val secondsLeft = ceil((1f - progress.coerceIn(0f, 1f)) * holdMillis / 1000.0).toInt().coerceAtLeast(1)
+    val left = pluralStringResource(Res.plurals.wipe_progress_left, secondsLeft, secondsLeft)
+    val barModifier = Modifier
+        .fillMaxWidth()
+        .semantics {
+            contentDescription = label
+            if (!erasing) stateDescription = left
+            liveRegion = LiveRegionMode.Assertive
+        }
+    if (motion.reduceMotion) {
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = barModifier,
+            color = MaterialTheme.colorScheme.error,
+        )
+    } else {
+        LinearWavyProgressIndicator(
+            progress = { progress },
+            modifier = barModifier,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+/**
+ * "Hold to erase": 96 dp high, full width, error / on-error, extra-large corners that tighten to large while the
+ * hold runs (not under reduce motion). Pointer down starts the hold and up or leaving the button releases it; a
+ * keyboard's Space or Enter does the same. Screen readers hear "Erase all data. Double tap and hold for 3
+ * seconds." and get no click action: the hold is the confirmation.
+ */
+@Composable
+private fun HoldButton(
+    holding: Boolean,
+    enabled: Boolean,
+    holdMillis: Long,
+    onHoldStarted: () -> Unit,
+    onHoldReleased: () -> Unit,
+) {
+    val motion = rememberAppMotion()
+    val colors = MaterialTheme.colorScheme
+    val corner by animateDpAsState(
+        targetValue = if (holding && !motion.reduceMotion) AppTokens.Corner.large else AppTokens.Corner.extraLarge,
+        animationSpec = motion.fastSpatial(),
+    )
+    val shape = RoundedCornerShape(corner)
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val seconds = (holdMillis / 1000.0).roundToInt()
+    val description = pluralStringResource(Res.plurals.wipe_hold_description, seconds, seconds)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val start by rememberUpdatedState(onHoldStarted)
+    val release by rememberUpdatedState(onHoldReleased)
+    var keyHeld by remember { mutableStateOf(false) }
+    val container = if (enabled) colors.error else colors.onSurface.copy(alpha = AppTokens.Opacity.disabledContainer)
+    val content = if (enabled) colors.onError else colors.onSurface.copy(alpha = AppTokens.Opacity.disabledContent)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 96.dp)
+            .focusRing(focused, shape, colors.primary)
+            .clip(shape)
+            .background(container)
+            .clearAndSetSemantics {
+                contentDescription = description
+                role = Role.Button
+                if (!enabled) disabled()
+            }
+            .onKeyEvent { event ->
+                val holdKey = event.key == Key.Spacebar || event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter || event.key == Key.DirectionCenter
+                if (!holdKey || !currentEnabled) return@onKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> if (!keyHeld) {
+                        keyHeld = true
+                        start()
+                    }
+                    KeyEventType.KeyUp -> if (keyHeld) {
+                        keyHeld = false
+                        release()
+                    }
+                }
+                true
+            }
+            .focusable(enabled = enabled, interactionSource = interactions)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+                    down.consume()
+                    start()
+                    waitForUpOrCancellation()?.consume()
+                    // Once erasing has started the release changes nothing.
+                    if (currentEnabled) release()
+                }
+            }
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_delete_forever),
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(28.dp),
+        )
+        Text(
+            text = stringResource(Res.string.wipe_hold),
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = content,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun WipePreview(state: PreviewWipeComponent.State, dark: Boolean) {
+    AppTheme(darkTheme = dark) {
+        WipeContent(remember(state) { PreviewWipeComponent(state) })
+    }
+}
+
+@Preview
+@Composable
+private fun WipeReadyPreview() = WipePreview(PreviewWipeComponent.State.Ready, dark = false)
+
+@Preview
+@Composable
+private fun WipeReadyDarkPreview() = WipePreview(PreviewWipeComponent.State.Ready, dark = true)
+
+@Preview
+@Composable
+private fun WipeHoldingPreview() = WipePreview(PreviewWipeComponent.State.Holding, dark = false)
+
+@Preview
+@Composable
+private fun WipeHoldingDarkPreview() = WipePreview(PreviewWipeComponent.State.Holding, dark = true)
+
+@Preview
+@Composable
+private fun WipeErrorPreview() = WipePreview(PreviewWipeComponent.State.Error, dark = false)
+
+@Preview
+@Composable
+private fun WipeErrorDarkPreview() = WipePreview(PreviewWipeComponent.State.Error, dark = true)

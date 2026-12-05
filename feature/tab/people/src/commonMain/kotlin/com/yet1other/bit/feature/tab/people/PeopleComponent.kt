@@ -1,11 +1,95 @@
 package com.yet1other.bit.feature.tab.people
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.value.Value
+import com.yet1other.bit.domain.chat.ChatId
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
 
-/** C6 People: the peers met nearby. Its content comes with M3; the tab is there now. */
+/**
+ * C6 People: the search bar, the My QR code / Scan QR code button group and the people in sections (In this area
+ * now, Favorites, Verified, Recently seen; each peer in one section only, moved after a 10 s delay). A row opens the
+ * peer's profile ([Output.OpenProfile]); "Message" there opens the chat.
+ *
+ * There is no people API yet: the Default shows the empty state ("No people yet") until M3 brings announces,
+ * nicknames, hops and "last seen". The QR buttons come with pairing (M5), favorites and verified with M5.
+ * New chat and New group ([com.yet1other.bit.feature.tab.people.page.newchat.NewChatComponent],
+ * [com.yet1other.bit.feature.tab.people.page.newgroup.NewGroupComponent]) open from the Home FAB, not from here.
+ * [PreviewPeopleComponent] draws the design.
+ */
 interface PeopleComponent {
+    val model: Value<Model>
+
+    fun onSearchChanged(query: String)
+
+    fun onPersonClicked(chat: ChatId)
+
+    fun onMyQrCodeClicked()
+
+    fun onScanQrCodeClicked()
+
+    /** Pull to refresh: scan the area again. Only when [Model.canRefresh]. */
+    fun onRefresh()
+
+    data class Model(
+        val query: String,
+        /** In this order: In this area now, Favorites, Verified, Recently seen; or the search results alone. */
+        val sections: List<Section>,
+        /** "No people yet": no search bar, no sections. */
+        val empty: Boolean,
+        val canShowMyQrCode: Boolean,
+        val canScanQrCode: Boolean,
+        val canRefresh: Boolean,
+        val refreshing: Boolean,
+    )
+
+    enum class SectionKind {
+        /** "In this area now · 4"; shown even when empty, with the note "No one in this area now". */
+        InArea,
+        Favorites,
+        Verified,
+        RecentlySeen,
+
+        /** "Results for “sa”". */
+        Results,
+    }
+
+    data class Section(
+        val kind: SectionKind,
+        val people: List<Person>,
+    )
+
+    data class Person(
+        /** The private chat with this peer: a chat exists for every proven peer. */
+        val chat: ChatId,
+        val name: String,
+        val initial: String,
+        /** Identity colour 0..7; null when unknown. */
+        val colorIndex: Int?,
+        val reach: Reach,
+        val verified: Boolean,
+        val favorite: Boolean,
+    )
+
+    /** "Nearby", "Via 2 hops", "Seen 14:32"; the avatar has the radar badge unless [Seen]. */
+    sealed interface Reach {
+        data object Nearby : Reach
+        data class ViaHops(val hops: Int) : Reach
+        data class Seen(val at: Time) : Reach
+    }
+
+    /** The clock today, the weekday this week, else the date. */
+    sealed interface Time {
+        data class Today(val clock: String) : Time
+        data class ThisWeek(val day: DayOfWeek) : Time
+        data class Earlier(val date: LocalDate) : Time
+    }
+
+    sealed interface Output {
+        data class OpenProfile(val chat: ChatId) : Output
+    }
 
     fun interface Factory {
-        operator fun invoke(componentContext: ComponentContext): PeopleComponent
+        operator fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): PeopleComponent
     }
 }

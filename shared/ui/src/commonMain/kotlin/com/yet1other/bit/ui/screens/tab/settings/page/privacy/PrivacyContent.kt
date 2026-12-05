@@ -1,0 +1,132 @@
+package com.yet1other.bit.ui.screens.tab.settings.page.privacy
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
+import com.arkivanov.decompose.extensions.compose.subscribeAsState
+import com.yet1other.bit.feature.tab.settings.page.privacy.PreviewPrivacyComponent
+import com.yet1other.bit.feature.tab.settings.page.privacy.PrivacyComponent
+import com.yet1other.bit.resources.AppTheme
+import com.yet1other.bit.resources.Res
+import com.yet1other.bit.resources.ic_block
+import com.yet1other.bit.resources.ic_done_all
+import com.yet1other.bit.resources.settings_blocked
+import com.yet1other.bit.resources.settings_blocked_count
+import com.yet1other.bit.resources.settings_blocked_none
+import com.yet1other.bit.resources.settings_open_profile_label
+import com.yet1other.bit.resources.settings_privacy
+import com.yet1other.bit.resources.settings_read_receipts
+import com.yet1other.bit.resources.settings_read_receipts_summary
+import com.yet1other.bit.resources.settings_verified_header
+import com.yet1other.bit.resources.settings_verified_since
+import com.yet1other.bit.ui.common.AvatarSize
+import com.yet1other.bit.ui.common.GroupedListItem
+import com.yet1other.bit.ui.common.GroupedListSection
+import com.yet1other.bit.ui.common.GroupedSwitchListItem
+import com.yet1other.bit.ui.common.IdentityAvatar
+import com.yet1other.bit.ui.screens.tab.settings.component.SettingsChevron
+import com.yet1other.bit.ui.screens.tab.settings.component.SettingsPage
+import com.yet1other.bit.ui.screens.tab.settings.component.SettingsRowIcon
+import com.yet1other.bit.ui.screens.tab.settings.component.SettingsRowMinHeight
+import com.yet1other.bit.ui.screens.tab.settings.component.settingsDate
+import com.yet1other.bit.ui.screens.tab.settings.page.privacy.dialog.blocked.BlockedPeersDialog
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * C10 Privacy and security: Read receipts (switch) and Blocked peers (opens the list dialog), then Verified peers,
+ * each opening its profile. [showBack]: false when the page sits beside the settings list.
+ */
+@Composable
+internal fun PrivacyContent(component: PrivacyComponent, modifier: Modifier = Modifier, showBack: Boolean = true) {
+    val model by component.model.subscribeAsState()
+    val rowModifier = Modifier.heightIn(min = SettingsRowMinHeight)
+
+    SettingsPage(
+        title = stringResource(Res.string.settings_privacy),
+        onBack = if (showBack) component::onBackClicked else null,
+        modifier = modifier,
+    ) {
+        GroupedListSection {
+            GroupedSwitchListItem(
+                index = 0,
+                count = 2,
+                checked = model.readReceipts,
+                onCheckedChange = { component.onReadReceiptsToggled() },
+                modifier = rowModifier,
+                leadingContent = { SettingsRowIcon(painterResource(Res.drawable.ic_done_all)) },
+                supportingContent = { Text(stringResource(Res.string.settings_read_receipts_summary)) },
+            ) { Text(stringResource(Res.string.settings_read_receipts)) }
+            // Opens a dialog, so no chevron.
+            GroupedListItem(
+                index = 1,
+                count = 2,
+                onClick = component::onBlockedClicked,
+                modifier = rowModifier,
+                leadingContent = { SettingsRowIcon(painterResource(Res.drawable.ic_block)) },
+                supportingContent = {
+                    Text(
+                        if (model.blocked > 0) {
+                            pluralStringResource(Res.plurals.settings_blocked_count, model.blocked, model.blocked)
+                        } else {
+                            stringResource(Res.string.settings_blocked_none)
+                        },
+                    )
+                },
+            ) { Text(stringResource(Res.string.settings_blocked)) }
+        }
+
+        if (model.verified.isNotEmpty()) {
+            GroupedListSection(header = stringResource(Res.string.settings_verified_header)) {
+                model.verified.forEachIndexed { index, peer ->
+                    val openLabel = stringResource(Res.string.settings_open_profile_label, peer.name)
+                    GroupedListItem(
+                        index = index,
+                        count = model.verified.size,
+                        onClick = { component.onVerifiedPeerClicked(peer.chat) },
+                        modifier = rowModifier.semantics {
+                            onClick(label = openLabel) {
+                                component.onVerifiedPeerClicked(peer.chat)
+                                true
+                            }
+                        },
+                        leadingContent = { IdentityAvatar(peer.initial, peer.colorIndex, AvatarSize.Medium) },
+                        supportingContent = { Text(stringResource(Res.string.settings_verified_since, settingsDate(peer.since))) },
+                        trailingContent = { SettingsChevron() },
+                    ) { Text(peer.name) }
+                }
+            }
+        }
+    }
+
+    val dialogSlot by component.dialogSlot.subscribeAsState()
+    dialogSlot.child?.instance?.let { dialog ->
+        when (dialog) {
+            is PrivacyComponent.Dialog.Blocked -> BlockedPeersDialog(dialog.component)
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun PrivacyLightPreview() {
+    AppTheme(darkTheme = false) { PrivacyContent(PreviewPrivacyComponent()) }
+}
+
+@Preview
+@Composable
+private fun PrivacyDarkPreview() {
+    AppTheme(darkTheme = true) { PrivacyContent(PreviewPrivacyComponent()) }
+}
+
+@Preview
+@Composable
+private fun PrivacyBlockedOpenPreview() {
+    AppTheme(darkTheme = false) { PrivacyContent(PreviewPrivacyComponent(blockedOpen = true)) }
+}

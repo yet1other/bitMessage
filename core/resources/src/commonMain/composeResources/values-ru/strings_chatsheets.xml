@@ -1,0 +1,178 @@
+<resources>
+    <!-- Наложения чата C3 в shared/ui screens/chat: меню чата, сведения о сообщении, выбор эмодзи, реакции,
+         вложения, пересылка, удаление на этом телефоне. -->
+
+    <!-- Меню чата -->
+    <string name="chatsheet_menu_view_profile">Открыть профиль</string>
+    <string name="chatsheet_menu_mute">Без звука</string>
+    <string name="chatsheet_menu_unmute">Включить звук</string>
+    <string name="chatsheet_menu_clear_history">Очистить историю на этом телефоне</string>
+    <string name="chatsheet_menu_block">Заблокировать</string>
+
+    <!-- Дни, время, размеры и цитаты -->
+    <string name="chatsheet_day_today">Сегодня</string>
+    <string name="chatsheet_day_yesterday">Вчера</string>
+    <string name="chatsheet_day_date">%1$d %2$s</string>
+    <string-array name="chatsheet_months">
+        <item>янв.</item>
+        <item>февр.</item>
+        <item>мар.</item>
+        <item>апр.</item>
+        <item>мая</item>
+        <item>июн.</item>
+        <item>июл.</item>
+        <item>авг.</item>
+        <item>сент.</item>
+        <item>окт.</item>
+        <item>нояб.</item>
+        <item>дек.</item>
+    </string-array>
+    <string name="chatsheet_moment">%1$s %2$s</string>
+    <string name="chatsheet_size_kb">%1$d КБ</string>
+    <string name="chatsheet_size_mb">%1$d,%2$d МБ</string>
+    <string name="chatsheet_size_mb_whole">%1$d МБ</string>
+    <string name="chatsheet_quote">«%1$s»</string>
+    <string name="chatsheet_body_photo">Фото</string>
+    <plurals name="chatsheet_body_photos">
+        <item quantity="one">%1$d фото</item>
+        <item quantity="few">%1$d фото</item>
+        <item quantity="many">%1$d фото</item>
+        <item quantity="other">%1$d фото</item>
+    </plurals>
+    <string name="chatsheet_body_voice">Голосовое сообщение</string>
+    <string name="chatsheet_body_with_size">%1$s · %2$s</string>
+    <string name="chatsheet_body_with_size_a11y">%1$s, %2$s</string>
+
+    <!-- Сведения о сообщении -->
+    <string name="chatsheet_info_title">Сведения о сообщении</string>
+    <string name="chatsheet_info_read">Прочитано</string>
+    <string name="chatsheet_info_failed">Не доставлено</string>
+    <string name="chatsheet_info_received">Получено</string>
+    <string name="chatsheet_info_transport">Канал</string>
+    <string name="chatsheet_info_fast_transfer">Быстрая передача</string>
+    <string name="chatsheet_info_path">Путь</string>
+    <string name="chatsheet_info_path_direct">Напрямую</string>
+    <plurals name="chatsheet_info_path_hops">
+        <item quantity="one">Через %1$d узел</item>
+        <item quantity="few">Через %1$d узла</item>
+        <item quantity="many">Через %1$d узлов</item>
+        <item quantity="other">Через %1$d узла</item>
+    </plurals>
+
+    <!-- Выбор эмодзи -->
+    <string name="chatsheet_emoji_title">Добавить реакцию</string>
+    <string name="chatsheet_emoji_search">Поиск эмодзи</string>
+    <string name="chatsheet_emoji_categories">Категории эмодзи</string>
+    <string name="chatsheet_emoji_cat_recent">Недавние</string>
+    <string name="chatsheet_emoji_cat_smileys">Смайлики и люди</string>
+    <string name="chatsheet_emoji_cat_animals">Животные и природа</string>
+    <string name="chatsheet_emoji_cat_food">Еда и напитки</string>
+    <string name="chatsheet_emoji_cat_travel">Путешествия и места</string>
+    <string name="chatsheet_emoji_cat_activities">Занятия</string>
+    <string name="chatsheet_emoji_cat_objects">Предметы</string>
+    <string name="chatsheet_emoji_cat_symbols">Символы</string>
+    <string name="chatsheet_emoji_cat_flags">Флаги</string>
+    <plurals name="chatsheet_emoji_results">
+        <item quantity="one">%1$d результат</item>
+        <item quantity="few">%1$d результата</item>
+        <item quantity="many">%1$d результатов</item>
+        <item quantity="other">%1$d результата</item>
+    </plurals>
+    <string name="chatsheet_emoji_footer_browse">Нажмите, чтобы добавить. Выделенные — ваши: нажмите, чтобы убрать.</string>
+    <string name="chatsheet_emoji_footer_search">Нажмите, чтобы добавить. Нажмите на выделенный, чтобы убрать свою реакцию.</string>
+    <string name="chatsheet_emoji_react">Отреагировать</string>
+    <string name="chatsheet_emoji_remove">Убрать вашу реакцию</string>
+
+    <!-- Кто отреагировал -->
+    <plurals name="chatsheet_reactions_title">
+        <item quantity="one">%1$d реакция</item>
+        <item quantity="few">%1$d реакции</item>
+        <item quantity="many">%1$d реакций</item>
+        <item quantity="other">%1$d реакции</item>
+    </plurals>
+    <string name="chatsheet_reactions_you">Вы</string>
+    <plurals name="chatsheet_reactions_row">
+        <item quantity="one">%1$s: %2$d реакция</item>
+        <item quantity="few">%1$s: %2$d реакции</item>
+        <item quantity="many">%1$s: %2$d реакций</item>
+        <item quantity="other">%1$s: %2$d реакции</item>
+    </plurals>
+    <string name="chatsheet_reactions_yours">Ваша реакция: %1$s</string>
+    <string name="chatsheet_reactions_remove">Убрать</string>
+    <string name="chatsheet_reactions_peer">%1$s отреагировал(а) %2$s</string>
+    <string name="chatsheet_reactions_add">Добавить реакцию</string>
+
+    <!-- Вложения -->
+    <string name="chatsheet_attach_title">Прикрепить фото или файлы</string>
+    <string name="chatsheet_attach_recent">Недавние</string>
+    <string name="chatsheet_attach_gallery">Галерея</string>
+    <string name="chatsheet_attach_files">Файлы</string>
+    <string name="chatsheet_attach_files_note">Файлы отправляются как есть, вместе со всеми данными, сохранёнными внутри.</string>
+    <plurals name="chatsheet_attach_partial">
+        <item quantity="one">Вы открыли доступ к %1$d фото.</item>
+        <item quantity="few">Вы открыли доступ к %1$d фото.</item>
+        <item quantity="many">Вы открыли доступ к %1$d фото.</item>
+        <item quantity="other">Вы открыли доступ к %1$d фото.</item>
+    </plurals>
+    <string name="chatsheet_attach_manage">Изменить</string>
+    <string name="chatsheet_attach_bluetooth_only">Сейчас этот чат доступен только по Bluetooth. Фото сжимаются до 1 МБ каждое. Файлам больше 1 МБ нужна быстрая передача.</string>
+    <string name="chatsheet_attach_photo">Фото, %1$s</string>
+    <string name="chatsheet_attach_photo_selected">Фото, %1$s, выбрано под номером %2$d</string>
+    <string name="chatsheet_attach_none_title">Разрешите доступ к фото</string>
+    <string name="chatsheet_attach_none_body">Здесь появятся недавние фото. Можно также выбирать фото по одному.</string>
+    <string name="chatsheet_attach_choose">Выбрать в галерее</string>
+    <string name="chatsheet_attach_allow">Разрешить доступ</string>
+    <string name="chatsheet_attach_original">Исходное качество</string>
+    <string name="chatsheet_attach_original_off">Выключено: фото сжимаются до 1 МБ каждое.</string>
+    <string name="chatsheet_attach_original_on">Фото отправляются как есть. Больше и медленнее.</string>
+    <string name="chatsheet_attach_original_needs_fast">Нужна быстрая передача</string>
+    <plurals name="chatsheet_attach_selected">
+        <item quantity="one">Выбрано: %1$d</item>
+        <item quantity="few">Выбрано: %1$d</item>
+        <item quantity="many">Выбрано: %1$d</item>
+        <item quantity="other">Выбрано: %1$d</item>
+    </plurals>
+    <string name="chatsheet_attach_select">Выберите фото</string>
+    <string name="chatsheet_attach_send">Отправить</string>
+    <string name="chatsheet_attach_send_count">Отправить %1$d · %2$s</string>
+    <string name="chatsheet_attach_send_count_a11y">Отправить %1$d, %2$s</string>
+
+    <!-- Переслать -->
+    <string name="chatsheet_forward_title">Переслать</string>
+    <string name="chatsheet_forward_search">Поиск людей и групп</string>
+    <string name="chatsheet_forward_nearby">Рядом</string>
+    <string name="chatsheet_forward_waits">Вне зоны. Подождёт в исходящих.</string>
+    <string name="chatsheet_forward_photos_nearby">Вне зоны. Фото уходят только тем, кто рядом.</string>
+    <plurals name="chatsheet_forward_members">
+        <item quantity="one">%1$d участник</item>
+        <item quantity="few">%1$d участника</item>
+        <item quantity="many">%1$d участников</item>
+        <item quantity="other">%1$d участника</item>
+    </plurals>
+    <plurals name="chatsheet_forward_members_in_range">
+        <item quantity="one">Получит %1$d участник в зоне</item>
+        <item quantity="few">Получат %1$d участника в зоне</item>
+        <item quantity="many">Получат %1$d участников в зоне</item>
+        <item quantity="other">Получат %1$d участника в зоне</item>
+    </plurals>
+    <string name="chatsheet_forward_not_available">Недоступно</string>
+    <plurals name="chatsheet_forward_send">
+        <item quantity="one">Отправить в %1$d чат</item>
+        <item quantity="few">Отправить в %1$d чата</item>
+        <item quantity="many">Отправить в %1$d чатов</item>
+        <item quantity="other">Отправить в %1$d чата</item>
+    </plurals>
+    <string name="chatsheet_forward_none">Никого не найдено</string>
+
+    <!-- Удалить на этом телефоне -->
+    <string name="chatsheet_delete_one_title">Удалить это сообщение на этом телефоне?</string>
+    <plurals name="chatsheet_delete_many_title">
+        <item quantity="one">Удалить %1$d сообщение на этом телефоне?</item>
+        <item quantity="few">Удалить %1$d сообщения на этом телефоне?</item>
+        <item quantity="many">Удалить %1$d сообщений на этом телефоне?</item>
+        <item quantity="other">Удалить %1$d сообщения на этом телефоне?</item>
+    </plurals>
+    <string name="chatsheet_delete_one_body">Оно останется на телефоне %1$s. Это нельзя отменить.</string>
+    <string name="chatsheet_delete_many_body">Они останутся на телефоне %1$s. Это нельзя отменить.</string>
+    <string name="chatsheet_delete_confirm">Удалить</string>
+</resources>

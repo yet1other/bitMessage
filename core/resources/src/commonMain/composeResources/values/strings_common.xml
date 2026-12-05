@@ -1,0 +1,19 @@
+<resources>
+    <!-- Design-system components in shared/ui ui/common. -->
+    <string name="common_back">Back</string>
+    <string name="common_close">Close</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_ok">OK</string>
+    <string name="common_more_options">More options</string>
+    <string name="common_search">Search</string>
+    <string name="common_clear_search">Clear search</string>
+    <string name="common_loading">Loading</string>
+    <string name="common_expanded">Expanded</string>
+    <string name="common_collapsed">Collapsed</string>
+    <string name="common_network_details">Open network details</string>
+    <string name="common_reactions_show_all">Show who reacted</string>
+    <plurals name="common_reactions_more">
+        <item quantity="one">%1$d more reaction</item>
+        <item quantity="other">%1$d more reactions</item>
+    </plurals>
+</resources>

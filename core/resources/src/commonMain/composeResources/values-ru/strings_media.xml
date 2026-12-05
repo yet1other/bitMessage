@@ -1,0 +1,56 @@
+<resources>
+    <!-- C12 media viewer in shared/ui screens/media: top bar, photo, request, transfer, Connect to phone. Fast
+         transfer is "Fast transfer", never the radio's name. -->
+
+    <!-- Top bar -->
+    <string name="media_close">Закрыть просмотр</string>
+    <string name="media_share">Поделиться фото</string>
+    <string name="media_you">Вы</string>
+    <!-- "Today 14:10 · 18 MB". 1: time, 2: size. -->
+    <string name="media_subtitle">%1$s · %2$s</string>
+    <!-- The title as read: "Sam K., Today 14:10, 18 MB". 1: sender, 2: time, 3: size. -->
+    <string name="media_title_description">%1$s, %2$s, %3$s</string>
+
+    <!-- Photo. 1: sender, 2: file name. -->
+    <string name="media_photo_description">Фото от %1$s, %2$s</string>
+    <!-- 1: file name. -->
+    <string name="media_photo_own_description">Ваше фото, %1$s</string>
+
+    <!-- Request. 1: sender. -->
+    <string name="media_request_title">%1$s хочет отправить фото</string>
+    <!-- 1: file name, 2: size. -->
+    <string name="media_request_details">%1$s · Исходное качество · %2$s</string>
+    <string name="media_request_details_plain">%1$s · %2$s</string>
+    <!-- The card as read. 1: sender, 2: file name, 3: size. -->
+    <string name="media_request_description">%1$s хочет отправить фото, %2$s, %3$s</string>
+    <string name="media_bluetooth_pair">Bluetooth передаёт файлы до 1 МБ. Чтобы получить это фото, выполните сопряжение для быстрой передачи.</string>
+    <!-- 1: sender. -->
+    <string name="media_bluetooth_wait">Bluetooth передаёт файлы до 1 МБ. Это фото придёт быстрой передачей, когда она станет доступна с собеседником %1$s.</string>
+    <string name="media_pair">Сопряжение для быстрой передачи</string>
+    <string name="media_decline">Отклонить</string>
+    <string name="media_decline_description">Отклонить фото</string>
+    <string name="media_accept">Принять</string>
+    <string name="media_accept_description">Принять фото</string>
+
+    <!-- Transfer -->
+    <string name="media_waiting_connect">Ожидание подключения</string>
+    <string name="media_waiting_fast">Ожидание · Быстрая передача</string>
+    <!-- "7.6 of 18 MB · Fast transfer". 1: amount, 2: bearer. -->
+    <string name="media_progress">%1$s · %2$s</string>
+    <string name="media_bearer_fast">Быстрая передача</string>
+    <string name="media_bearer_bluetooth">Bluetooth-сеть</string>
+    <!-- 1: percent, 2: amount ("7.6 of 18 MB"). -->
+    <string name="media_progress_description">Загрузка: %1$d%, %2$s</string>
+    <string name="media_cancel">Отмена</string>
+    <!-- 1: file name. -->
+    <string name="media_cancel_description">Отменить загрузку %1$s</string>
+    <!-- 1: sender (twice). -->
+    <string name="media_paused">Пауза: %1$s вне зоны. Загрузка продолжится, когда %1$s вернётся.</string>
+    <string name="media_failed">Не загружено</string>
+    <string name="media_retry">Повторить</string>
+
+    <!-- Connect to phone (iPhone with an Android phone). 1: peer. -->
+    <string name="media_connect_title">Подключиться к телефону: %1$s?</string>
+    <string name="media_connect_body">iPhone ненадолго отключится от своей сети Wi-Fi и снова подключится к ней после передачи.</string>
+    <string name="media_connect_continue">Продолжить</string>
+</resources>

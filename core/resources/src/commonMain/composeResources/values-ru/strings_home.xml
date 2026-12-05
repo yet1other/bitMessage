@@ -1,0 +1,180 @@
+<resources>
+    <!-- C2 Home (the Chats tab), the network sheet and the Archived page. shared/ui screens/tab/chats. -->
+    <string name="home_search">Поиск по чатам</string>
+
+    <plurals name="home_chip_in_area">
+        <item quantity="one">%1$d собеседник в этой зоне. Bluetooth-сеть включена.</item>
+        <item quantity="few">%1$d собеседника в этой зоне. Bluetooth-сеть включена.</item>
+        <item quantity="many">%1$d собеседников в этой зоне. Bluetooth-сеть включена.</item>
+        <item quantity="other">%1$d собеседника в этой зоне. Bluetooth-сеть включена.</item>
+    </plurals>
+    <string name="home_chip_no_peers">В этой зоне никого нет. Bluetooth-сеть включена.</string>
+    <string name="home_chip_bluetooth_on">Bluetooth-сеть включена.</string>
+    <string name="home_chip_bluetooth_off">Bluetooth выключен.</string>
+    <string name="home_chip_bluetooth_not_allowed">Доступ к Bluetooth не разрешён.</string>
+    <string name="home_chip_location_off">Геолокация выключена.</string>
+
+    <string name="home_bt_off_title">Bluetooth выключен</string>
+    <string name="home_bt_off_body">Без Bluetooth приложение не может найти собеседников и отправить сообщения.</string>
+    <string name="home_bt_off_action">Включить Bluetooth</string>
+    <string name="home_bt_denied_title">Доступ к Bluetooth не разрешён</string>
+    <string name="home_bt_denied_body">Разрешите доступ к Bluetooth, чтобы приложение могло находить собеседников и отправлять сообщения.</string>
+    <string name="home_bt_denied_action">Разрешить Bluetooth</string>
+    <string name="home_location_off_title">Геолокация выключена</string>
+    <string name="home_location_off_body">В этой версии Android приложение не находит собеседников, пока геолокация выключена.</string>
+
+    <string name="home_live_area">Зона рядом</string>
+    <plurals name="home_live_area_sub">
+        <item quantity="one">%1$d в этой зоне · Общий</item>
+        <item quantity="few">%1$d в этой зоне · Общий</item>
+        <item quantity="many">%1$d в этой зоне · Общий</item>
+        <item quantity="other">%1$d в этой зоне · Общий</item>
+    </plurals>
+    <plurals name="home_live_area_label">
+        <item quantity="one">Зона рядом, общий чат. %1$d собеседник в этой зоне</item>
+        <item quantity="few">Зона рядом, общий чат. %1$d собеседника в этой зоне</item>
+        <item quantity="many">Зона рядом, общий чат. %1$d собеседников в этой зоне</item>
+        <item quantity="other">Зона рядом, общий чат. %1$d собеседника в этой зоне</item>
+    </plurals>
+
+    <string name="home_section_pinned">Закреплённые</string>
+    <string name="home_section_private">Личные</string>
+    <string name="home_section_groups">Группы рядом</string>
+    <string name="home_section_recent">Недавние / Вне зоны</string>
+    <plurals name="home_section_count">
+        <item quantity="one">%1$d чат</item>
+        <item quantity="few">%1$d чата</item>
+        <item quantity="many">%1$d чатов</item>
+        <item quantity="other">%1$d чата</item>
+    </plurals>
+
+    <string name="home_row_group">группа</string>
+    <string name="home_row_muted">без звука</string>
+    <plurals name="home_row_hops">
+        <item quantity="one">Через %1$d узел</item>
+        <item quantity="few">Через %1$d узла</item>
+        <item quantity="many">Через %1$d узлов</item>
+        <item quantity="other">Через %1$d узла</item>
+    </plurals>
+    <plurals name="home_row_unread">
+        <item quantity="one">%1$d непрочитанное</item>
+        <item quantity="few">%1$d непрочитанных</item>
+        <item quantity="many">%1$d непрочитанных</item>
+        <item quantity="other">%1$d непрочитанного</item>
+    </plurals>
+    <string name="home_preview_sender">%1$s: %2$s</string>
+    <string name="home_preview_reaction">%1$s: %2$s на «%3$s»</string>
+    <string name="home_status_failed">Не отправлено</string>
+
+    <string name="home_action_pin">Закрепить</string>
+    <string name="home_action_unpin">Открепить</string>
+    <string name="home_action_mute">Без звука</string>
+    <string name="home_action_unmute">Включить звук</string>
+    <string name="home_action_archive">В архив</string>
+    <string name="home_action_unarchive">Из архива</string>
+    <string name="home_action_delete">Удалить</string>
+    <string name="home_action_open">Открыть чат</string>
+    <string name="home_action_select">Выбрать</string>
+    <string name="home_action_unselect">Снять выбор</string>
+
+    <plurals name="home_selected">
+        <item quantity="one">Выбран %1$d</item>
+        <item quantity="few">Выбрано %1$d</item>
+        <item quantity="many">Выбрано %1$d</item>
+        <item quantity="other">Выбрано %1$d</item>
+    </plurals>
+    <string name="home_cancel_selection">Отменить выбор</string>
+
+    <string name="home_archived">Архив</string>
+    <plurals name="home_archived_label">
+        <item quantity="one">Архив, %1$d чат</item>
+        <item quantity="few">Архив, %1$d чата</item>
+        <item quantity="many">Архив, %1$d чатов</item>
+        <item quantity="other">Архив, %1$d чата</item>
+    </plurals>
+
+    <plurals name="home_empty_peers_fab">
+        <item quantity="one">В этой зоне %1$d собеседник. Начните чат кнопкой ниже.</item>
+        <item quantity="few">В этой зоне %1$d собеседника. Начните чат кнопкой ниже.</item>
+        <item quantity="many">В этой зоне %1$d собеседников. Начните чат кнопкой ниже.</item>
+        <item quantity="other">В этой зоне %1$d собеседника. Начните чат кнопкой ниже.</item>
+    </plurals>
+    <plurals name="home_empty_peers">
+        <item quantity="one">В этой зоне %1$d собеседник.</item>
+        <item quantity="few">В этой зоне %1$d собеседника.</item>
+        <item quantity="many">В этой зоне %1$d собеседников.</item>
+        <item quantity="other">В этой зоне %1$d собеседника.</item>
+    </plurals>
+    <string name="home_empty_open_live">Открыть зону рядом</string>
+    <string name="home_no_results_title">Чаты не найдены</string>
+    <string name="home_no_results_body">Нет чатов по запросу «%1$s».</string>
+
+    <string name="home_fab">Новый чат, новая группа или сканирование QR-кода</string>
+    <string name="home_fab_close">Закрыть меню</string>
+    <string name="home_fab_new_chat">Новый чат</string>
+    <string name="home_fab_new_group">Новая группа</string>
+    <string name="home_fab_scan">Сканировать QR-код</string>
+
+    <plurals name="home_snackbar_deleted">
+        <item quantity="one">%1$d чат удалён</item>
+        <item quantity="few">%1$d чата удалено</item>
+        <item quantity="many">%1$d чатов удалено</item>
+        <item quantity="other">%1$d чата удалено</item>
+    </plurals>
+    <string name="home_snackbar_undo">Отменить</string>
+    <plurals name="home_snackbar_left_area">
+        <item quantity="one">Вы покинули зону. %1$d группа перемещена в недавние.</item>
+        <item quantity="few">Вы покинули зону. %1$d группы перемещены в недавние.</item>
+        <item quantity="many">Вы покинули зону. %1$d групп перемещено в недавние.</item>
+        <item quantity="other">Вы покинули зону. %1$d группы перемещено в недавние.</item>
+    </plurals>
+
+    <string name="home_network_title">Сеть</string>
+    <string name="home_network_in_area">В этой зоне</string>
+    <string name="home_network_nearby">Рядом (1 узел)</string>
+    <string name="home_network_via_hops">Через узлы (до 7)</string>
+    <plurals name="home_network_peers">
+        <item quantity="one">%1$d собеседник</item>
+        <item quantity="few">%1$d собеседника</item>
+        <item quantity="many">%1$d собеседников</item>
+        <item quantity="other">%1$d собеседника</item>
+    </plurals>
+    <string name="home_network_fast_transfer">Быстрая передача</string>
+    <string name="home_network_battery">Режим батареи</string>
+    <string name="home_network_on">Вкл.</string>
+    <string name="home_network_off">Выкл.</string>
+    <string name="home_network_not_allowed">Не разрешено</string>
+    <string name="home_network_location_off">Геолокация выкл.</string>
+    <string name="home_battery_balanced">Сбалансированный</string>
+    <string name="home_battery_saver">Экономия заряда</string>
+    <string name="home_battery_always_on">Всегда включено</string>
+    <string name="home_network_settings">Настройки сети</string>
+
+    <string name="home_archive_back">Назад к чатам</string>
+    <string name="home_archive_note">Чат вернётся в «Чаты», когда придёт новое сообщение. Чаты без звука остаются здесь.</string>
+
+    <string-array name="home_weekdays">
+        <item>Пн</item>
+        <item>Вт</item>
+        <item>Ср</item>
+        <item>Чт</item>
+        <item>Пт</item>
+        <item>Сб</item>
+        <item>Вс</item>
+    </string-array>
+    <string-array name="home_months">
+        <item>янв.</item>
+        <item>февр.</item>
+        <item>мар.</item>
+        <item>апр.</item>
+        <item>мая</item>
+        <item>июн.</item>
+        <item>июл.</item>
+        <item>авг.</item>
+        <item>сент.</item>
+        <item>окт.</item>
+        <item>нояб.</item>
+        <item>дек.</item>
+    </string-array>
+    <string name="home_date">%1$d %2$s</string>
+</resources>

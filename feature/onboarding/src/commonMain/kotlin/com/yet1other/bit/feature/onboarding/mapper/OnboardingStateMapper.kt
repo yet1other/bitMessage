@@ -20,4 +20,5 @@ internal fun OnboardingStore.State.toModel() = OnboardingComponent.Model(
     fingerprint = keys?.fingerprint.orEmpty(),
     qrText = keys?.qrText.orEmpty(),
     busy = busy,
+    canAddPhoto = false,
 )

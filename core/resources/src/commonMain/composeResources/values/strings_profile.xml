@@ -1,0 +1,125 @@
+<resources>
+    <!-- C7 peer profile and verification in shared/ui screens/profile: hero, actions, fingerprint, trust, fast
+         transfer, block, the more-options menu, the block dialog, the verify page and the confirm dialog. -->
+
+    <!-- Title pill and hero -->
+    <string name="profile_verified">Verified</string>
+    <!-- 1: the peer's name. -->
+    <string name="profile_name_verified">%1$s, verified</string>
+    <string name="profile_reach">Reachability</string>
+    <plurals name="profile_reach_hops">
+        <item quantity="one">Via %1$d hop</item>
+        <item quantity="other">Via %1$d hops</item>
+    </plurals>
+    <!-- 1: clock time ("14:20"). -->
+    <string name="profile_reach_out_seen">Out of range · seen %1$s</string>
+    <string name="profile_reach_out_seen_a11y">Out of range, seen %1$s</string>
+    <!-- 1: name ("Sam K., verified"), 2: reach ("Nearby"), 3: "End-to-end encrypted". -->
+    <string name="profile_pill_label">%1$s. %2$s. %3$s</string>
+    <string name="profile_scroll_top">Scroll to top</string>
+
+    <!-- Actions -->
+    <string name="profile_action_message">Message</string>
+    <string name="profile_action_favorite">Favorite</string>
+    <string name="profile_action_verify">Verify</string>
+
+    <!-- Fingerprint and trust -->
+    <!-- 1: the groups, comma separated ("7C41, E0B2, …"). -->
+    <string name="profile_fingerprint_a11y">Fingerprint: %1$s</string>
+    <string name="profile_trust">Trust level</string>
+    <string name="profile_trust_unknown">Unknown</string>
+    <string name="profile_trust_favorite">Favorite</string>
+    <string name="profile_trust_verified">Verified</string>
+    <string name="profile_trust_verified_mutual">Verified · Mutual favorite</string>
+    <string name="profile_trust_verified_mutual_a11y">Verified, mutual favorite</string>
+    <string name="profile_trust_blocked">Blocked</string>
+    <!-- 1: the level ("Verified, mutual favorite"). -->
+    <string name="profile_trust_a11y">Trust level: %1$s</string>
+
+    <!-- Fast transfer -->
+    <string name="profile_fast_pair">Pair for fast transfer</string>
+    <!-- 1: the peer's name. -->
+    <string name="profile_fast_pair_needs">%1$s’s phone needs a one-time pairing.</string>
+    <string name="profile_fast_available">Fast transfer available</string>
+    <string name="profile_fast_paired">Paired for fast transfer</string>
+    <string name="profile_fast_when_nearby">Available when %1$s is nearby</string>
+    <!-- 1: title, 2: line under it. -->
+    <string name="profile_fast_a11y">%1$s. %2$s</string>
+
+    <!-- Block -->
+    <string name="profile_block">Block %1$s</string>
+    <string name="profile_unblock">Unblock %1$s</string>
+    <string name="profile_menu_unpair">Unpair fast transfer</string>
+    <string name="profile_block_title">Block %1$s?</string>
+    <string name="profile_block_body">%1$s cannot send you messages. You can unblock %1$s in Settings, Privacy.</string>
+    <string name="profile_block_confirm">Block</string>
+
+    <!-- Verify: titles and method -->
+    <string name="profile_verify_title">Verify %1$s</string>
+    <string name="profile_verify_my_code_title">My QR code</string>
+    <string name="profile_verify_compare_title">Compare safety number</string>
+    <string name="profile_verify_method">Scan or show code</string>
+    <string name="profile_verify_scan_code">Scan code</string>
+    <string name="profile_verify_my_code">My code</string>
+
+    <!-- Verify: camera -->
+    <string name="profile_verify_camera">Camera view. Point it at %1$s’s QR code.</string>
+    <string name="profile_verify_point">Point the camera at %1$s’s QR code.</string>
+    <string name="profile_verify_camera_off_title">Camera access is off</string>
+    <string name="profile_verify_camera_off_body">To scan %1$s’s QR code, allow the camera in your phone’s settings.</string>
+    <string name="profile_verify_compare_instead">Compare safety number instead</string>
+
+    <!-- Verify: my code -->
+    <string name="profile_verify_qr">Your QR code. Changes every 30 seconds</string>
+    <string name="profile_verify_qr_changes">The code changes every 30 seconds.</string>
+    <string name="profile_verify_friends">Friends scan this code to verify you.</string>
+
+    <!-- Verify: compare the safety number -->
+    <string name="profile_verify_compare_body">Compare this number with %1$s. It is the same on both phones.</string>
+    <!-- 1: the groups with each digit spelled ("3 7 2 8 1, 0 4 6 1 9, …"). -->
+    <string name="profile_verify_safety_a11y">Safety number: %1$s</string>
+    <plurals name="profile_verify_digits">
+        <item quantity="one">%1$d digit</item>
+        <item quantity="other">%1$d digits</item>
+    </plurals>
+    <!-- 1: how many groups, 2: digits in each. -->
+    <plurals name="profile_verify_groups">
+        <item quantity="one">%1$d group of %2$d</item>
+        <item quantity="other">%1$d groups of %2$d</item>
+    </plurals>
+    <!-- 1: "60 digits", 2: "12 groups of 5". -->
+    <string name="profile_verify_compare_hint">%1$s in %2$s. Read them aloud in turns.</string>
+
+    <!-- Verify: waiting with the check code -->
+    <string name="profile_verify_show_code">Show this code to %1$s:</string>
+    <!-- 1: the characters spelled ("A 7 F 3, 0 9 C 2"). -->
+    <string name="profile_verify_check_a11y">Check code: %1$s</string>
+    <string name="profile_verify_waiting">Waiting for %1$s to confirm…</string>
+    <!-- 1: name, 2: the first fingerprint groups ("3F2A, 9C1E"). -->
+    <string name="profile_verify_fp_start_a11y">%1$s, fingerprint starts %2$s</string>
+
+    <!-- Verify: results -->
+    <string name="profile_verify_each_other_title">You and %1$s verified each other.</string>
+    <string name="profile_verify_each_other_body">%1$s shows as Verified on your phone, and you show as Verified on %1$s’s phone.</string>
+    <string name="profile_verify_not_verified">Not verified</string>
+    <string name="profile_verify_they_saw_body">%1$s saw a different code. This may not be %1$s’s phone. %1$s is not marked as verified.</string>
+    <string name="profile_verify_different_body">The codes are different. This may not be %1$s’s phone. %1$s is not marked as verified.</string>
+    <string name="profile_verify_you_verified_title">You verified %1$s</string>
+    <string name="profile_verify_you_verified_body">%1$s must also tap They match on %1$s’s phone.</string>
+    <string name="profile_verify_mismatch_title">The codes do not match</string>
+    <string name="profile_verify_mismatch_body">This may not be %1$s’s phone. %1$s is not marked as verified.</string>
+
+    <!-- Verify: actions -->
+    <string name="profile_verify_they_match">They match</string>
+    <string name="profile_verify_they_do_not_match">They do not match</string>
+    <string name="profile_verify_try_again">Try again</string>
+    <string name="profile_verify_show_again">Show my code again</string>
+    <string name="profile_verify_done">Done</string>
+    <string name="profile_verify_message">Message %1$s</string>
+
+    <!-- Confirm on the scanned phone -->
+    <string name="profile_confirm_title">%1$s scanned your code.</string>
+    <string name="profile_confirm_body">Check that %1$s’s screen shows the same code:</string>
+    <string name="profile_confirm_different">Codes are different</string>
+    <string name="profile_confirm_match">Codes match</string>
+</resources>

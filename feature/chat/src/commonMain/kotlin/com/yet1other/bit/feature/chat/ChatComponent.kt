@@ -1,39 +1,389 @@
 package com.yet1other.bit.feature.chat
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.value.Value
 import com.yet1other.bit.domain.chat.ChatId
-import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.feature.chat.dialog.delete.DeleteMessagesComponent
+import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
+import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
+import com.yet1other.bit.feature.chat.sheet.attach.AttachComponent
+import com.yet1other.bit.feature.chat.sheet.emoji.EmojiPickerComponent
+import com.yet1other.bit.feature.chat.sheet.forward.ForwardComponent
+import com.yet1other.bit.feature.chat.sheet.info.MessageInfoComponent
+import com.yet1other.bit.feature.chat.sheet.reactions.ReactionsComponent
+import com.yet1other.bit.feature.chat.voice.VoiceRecorderComponent
 
-/** C3 private chat, M2 form: header (reach, transport, lock), messages with Sending / Sent / Delivered, composer. */
+/**
+ * C3 private conversation (Chat.dc.html, Chat-states, Msgact, Msgact2, Reactions, Composer, Limits, Album).
+ *
+ * The Model carries what the current domain can do; the UI draws whatever it holds (capabilities, not dead
+ * buttons). In the code today (M2): the header (code, identity colour, nearby or out of range, Bluetooth while
+ * nearby), text messages with Queued / Sending / Sent / Delivered, day separators, bubble runs, the "Queued in
+ * the Outbox" note, the composer with the byte counter (4 096 B, Limits) and Send, selection with Copy, and the
+ * overlays [Menu.Message] (Copy, Info, Select), [Menu.Chat] (View profile) and [Sheet.Info] (status and time).
+ *
+ * Beyond the code, filled only by [PreviewChatComponent] (docs/architecture/12-milestones.md):
+ * - M3: nicknames (announces, ADR-029), "via N hops", "seen 14:20", the no-peers banner, system lines from
+ *   reachability.
+ * - M4: Read and Failed, the Outbox time limit and Send again, reply and quotes, reactions (the quick six),
+ *   per-step times in message info, Delete on this phone ([Dialog.DeleteMessages]).
+ * - M5: verified, favorite, blocked (Unblock in place of the composer), Block in the chat menu.
+ * - M7: files, albums and transfers, the attachment sheet ([Sheet.Attach]), avatar photos (ADR-016).
+ * - M10: fast transfer ([Transport.FastTransfer], "Needs fast transfer").
+ * - Not in the milestones (design only): Forward ([Sheet.Forward]), Mute, Clear history on this phone, the
+ *   "2 new messages" divider, and Pass 5 reactions (any emoji, several per person: [Sheet.EmojiPicker],
+ *   [Sheet.Reactions]).
+ * - After the beta (ADR-017): voice messages and the recorder ([recorderSlot]); today the mic shows disabled
+ *   with "Not available yet" ([Voice.NotAvailable]).
+ *
+ * Overlays are child components in slots: [menuSlot] (long press, chat menu), [sheetSlot], [dialogSlot] and
+ * [recorderSlot] (the recorder replaces the composer row while the mic is held or locked).
+ */
 interface ChatComponent {
     val model: Value<Model>
+
+    val menuSlot: Value<ChildSlot<*, Menu>>
+
+    val sheetSlot: Value<ChildSlot<*, Sheet>>
+
+    val dialogSlot: Value<ChildSlot<*, Dialog>>
+
+    val recorderSlot: Value<ChildSlot<*, VoiceRecorderComponent>>
+
+    fun onBackClicked()
+
+    /** The title pill (avatar and name): the profile ([Output.OpenProfile]). */
+    fun onTitleClicked()
+
+    /** More options: the chat menu. */
+    fun onMoreClicked()
+
+    /** A tap on a bubble: toggles it while [Model.selection] is on; nothing otherwise. */
+    fun onMessageClicked(key: MessageKey)
+
+    /** Long press (or the screen reader's actions): the message menu; toggles the message while selecting. */
+    fun onMessageLongPressed(key: MessageKey)
+
+    /** Swipe right past the threshold: reply. Only when [Model.canReply]. */
+    fun onMessageSwiped(key: MessageKey)
+
+    /** Tap on the quote inside [key]'s bubble: the original is highlighted; the UI scrolls to it. */
+    fun onQuoteClicked(key: MessageKey)
+
+    /** A reaction chip under [key]: removes yours, or adds the same emoji as the peer's. */
+    fun onReactionClicked(key: MessageKey, emoji: String)
+
+    /** The +N chip: who reacted ([Sheet.Reactions]). */
+    fun onMoreReactionsClicked(key: MessageKey)
+
+    /** "Send again" under a failed message whose peer is reachable ([Item.Message.sendAgain]). */
+    fun onSendAgainClicked(key: MessageKey)
 
     fun onTextChanged(text: String)
 
     fun onSendClicked()
 
-    fun onBackClicked()
+    /** Only when [Composer.canAttach]. */
+    fun onAttachClicked()
+
+    /**
+     * The mic is pressed. With [Voice.Available] the recorder opens in [recorderSlot]; with [Voice.NotAvailable]
+     * nothing happens (the UI shows the "Not available yet" tooltip itself).
+     */
+    fun onMicPressed()
+
+    fun onReplyCancelled()
+
+    /** Unblock in place of the composer ([Composer.blocked]). */
+    fun onUnblockClicked()
+
+    fun onSelectionCancelled()
+
+    /**
+     * An action of the selection bar ([Selection.actions]). For [SelectionAction.Copy] the UI puts
+     * [Selection.copyText] on the clipboard first, then calls this; the selection ends.
+     */
+    fun onSelectionActionClicked(action: SelectionAction)
 
     data class Model(
-        val peerCode: String,
-        val nearby: Boolean,
-        val messages: List<Message>,
+        val peer: Peer,
+        val reach: Reach,
+        /** How the peer is reached while reachable; null when out of range. */
+        val transport: Transport?,
+        /** "No peers nearby" banner: nobody is in the area (M3, area counts). */
+        val noPeers: Boolean,
+        /** Swipe to reply exists (M4). */
+        val canReply: Boolean,
+        /** In display order, oldest first. Empty: the empty state ("No messages yet"). */
+        val items: List<Item>,
+        val composer: Composer,
+        /** Selection mode: the selection bar replaces the top bar. Null when not selecting. */
+        val selection: Selection?,
+    )
+
+    data class Peer(
+        val name: PeerName,
+        val initial: String,
+        /** Identity colour (first fingerprint byte mod 8); null: neutral. */
+        val colorIndex: Int?,
+        /** M5. */
+        val verified: Boolean,
+        /** M5. */
+        val favorite: Boolean,
+        /** Beyond the code (a chat flag; not in the milestones). */
+        val muted: Boolean,
+    )
+
+    /** Reach of the peer (status icon map: radar, route, link_off). */
+    sealed interface Reach {
+        data object Nearby : Reach
+
+        /** M3. */
+        data class ViaHops(val hops: Int) : Reach
+
+        /** [lastSeen]: "14:20" (M3); null when not known. */
+        data class OutOfRange(val lastSeen: String?) : Reach
+    }
+
+    /** Status icon map: bluetooth, wifi_tethering. */
+    enum class Transport { Bluetooth, FastTransfer }
+
+    sealed interface Item {
+        /** Stable key for the list. */
+        val id: String
+
+        data class Day(val day: DayLabel) : Item {
+            override val id: String get() = "day:$day"
+        }
+
+        /** "2 new messages" divider above the first unread message (needs a first-unread marker; not in the milestones). */
+        data class NewMessages(val count: Int) : Item {
+            override val id: String get() = "new"
+        }
+
+        /** A centred system line with its icon (M3 reachability, M5 block). [time]: "14:20" where it has one. */
+        data class System(override val id: String, val event: SystemEvent, val time: String?) : Item
+
+        data class Message(
+            val key: MessageKey,
+            val mine: Boolean,
+            val body: Body,
+            val time: String,
+            /** Own messages only. */
+            val status: MessageStatus?,
+            /** The small line under the bubble. */
+            val note: Note? = null,
+            /** M4. */
+            val quote: Quote? = null,
+            /** Chips under the bubble; null when nobody reacted (M4). */
+            val reactions: Reactions? = null,
+            /** Joins the previous bubble of the same side (2 dp gap, 4 dp inner corners). */
+            val joined: Boolean = false,
+            val selected: Boolean = false,
+            /** The original of a tapped quote, highlighted for a moment (M4). */
+            val highlighted: Boolean = false,
+            /** "Sam is reachable now." and Send again under a failed message (M4). */
+            val sendAgain: Boolean = false,
+        ) : Item {
+            override val id: String get() = key.value
+        }
+    }
+
+    enum class SystemEvent {
+        /** link_off "Sam went out of range at 14:20". */
+        WentOutOfRange,
+
+        /** radar "Sam is nearby. Sending photos and files". */
+        CameNearby,
+
+        /** block "You blocked Sam at 14:30". */
+        Blocked,
+    }
+
+    sealed interface Body {
+        data class Text(val text: String) : Body
+
+        /** A file, or one large photo as a file row (M7). [transfer]: while it moves; null when done. */
+        data class File(
+            val name: String,
+            val bytes: Long,
+            val photo: Boolean,
+            val transport: Transport?,
+            val transfer: Transfer?,
+        ) : Body
+
+        /**
+         * Photos in a grid (Album.dc.html, M7): 1 photo at its [ratio] (height clamped 120-320 dp), 2 side by
+         * side, 3 as 1 + 2, 4 as 2 x 2, 5 and more as 4 tiles with "+N" (N = count - 3) on the last. [tiles]
+         * holds at most 4.
+         */
+        data class Album(
+            val count: Int,
+            val bytes: Long,
+            val tiles: List<Tile>,
+            /** Width / height of a single photo; null for 2 and more. */
+            val ratio: Float?,
+            /** Photos on this phone, for the screen reader label ("2 downloaded"). */
+            val downloaded: Int,
+        ) : Body
+
+        /** A voice message (Voice-recorder phase 7; after the beta, ADR-017). */
+        data class Voice(
+            val duration: String,
+            /** Bar heights 0..1. */
+            val levels: List<Float>,
+            /** Incoming and not played: the primary dot. */
+            val played: Boolean,
+            /** While playing: "0:05"; null otherwise. */
+            val position: String?,
+            /** While playing: the share of bars filled, 0..1. */
+            val progress: Float?,
+        ) : Body
+    }
+
+    data class Transfer(
+        /** 0..1. */
+        val progress: Float,
+        val doneBytes: Long,
+        val totalBytes: Long,
+        val transport: Transport?,
+        /** "Waiting to connect": not started yet. */
+        val waiting: Boolean,
+        /** A Cancel button under the bubble. */
+        val cancellable: Boolean,
+    )
+
+    data class Tile(
+        val state: TileState,
+        /** Index into the identity palette the UI paints while there is no photo to show (M7 brings images). */
+        val placeholder: Int,
+        val bytes: Long?,
+        /** [TileState.Loading] only. */
+        val doneBytes: Long?,
+        val progress: Float?,
+    )
+
+    enum class TileState {
+        /** Not downloaded: blurred preview with the download chip (decision 2.5). */
+        Preview,
+        Loading,
+        Failed,
+        Done,
+
+        /** Sender side: waiting in the Outbox. */
+        Queued,
+    }
+
+    sealed interface Note {
+        /** "Read 14:04" (M4). */
+        data class Read(val time: String) : Note
+
+        /** "Queued in the Outbox"; with "· fails in 47 h" once the Outbox has a time limit (M4). */
+        data class Queued(val failsInHours: Int?) : Note
+
+        /** "This photo goes when Sam is nearby." / "This file goes …" by the body (M7, ADR-023). */
+        data object WaitsForNearby : Note
+
+        /** "Not delivered. The Outbox time limit ended." in the error colour (M4). */
+        data object Failed : Note
+
+        /** "Paused: Sam is out of range. Resumes when Sam is back." (M7). */
+        data object Paused : Note
+    }
+
+    /** A quoted message: in a bubble, and as the reply draft above the composer. */
+    data class Quote(val key: MessageKey, val mine: Boolean, val body: Body)
+
+    /** Up to 5 chips, else 4 chips and [more] ("+N", opens who reacted). The peer's emoji first, then yours. */
+    data class Reactions(val chips: List<ReactionChip>, val more: Int)
+
+    data class ReactionChip(
+        val emoji: String,
+        /** 1 or 2 in a private chat; the UI shows the number from 2. */
+        val count: Int,
+        /** Yours is in it: selected (secondary container); a tap removes it. */
+        val mine: Boolean,
+        /** Yours, not delivered yet: 50 % opacity, no Outbox card. */
+        val pending: Boolean,
+    )
+
+    data class Composer(
         val text: String,
         val canSend: Boolean,
+        /** From 80 % of the limit (Limits rule 1); null below. */
+        val counter: Counter?,
+        /** "Replying to Sam: …" above the field (M4). */
+        val reply: Quote?,
+        /** The peer is out of range: placeholder "Message (goes to Outbox)". */
+        val toOutbox: Boolean,
+        /** Attach photo or file (M7). */
+        val canAttach: Boolean,
+        val voice: Voice,
+        /** You blocked the peer: "You blocked Sam" and Unblock replace the composer (M5). */
+        val blocked: Boolean,
     )
 
-    data class Message(
-        val key: MessageKey,
-        val text: String,
-        val mine: Boolean,
-        /** Own messages only. */
-        val status: DeliveryStatus?,
-        val time: String,
+    /**
+     * Characters you can still type: bytes left ÷ bytes of the last character (Latin 1, Cyrillic 2, emoji 4).
+     * [over]: [left] is negative, Send is off and the hint shows ("Too long to send. Shorten it or send it in
+     * two parts.").
+     */
+    data class Counter(val left: Int, val over: Boolean)
+
+    enum class Voice {
+        /** ADR-017: the mic shows, disabled; long press or focus shows "Not available yet". */
+        NotAvailable,
+
+        /** After the beta: hold to record ([recorderSlot]). */
+        Available,
+    }
+
+    data class Selection(
+        val count: Int,
+        /** The selection bar's actions; Default: Copy. Delete on this phone is M4; Forward is not in the milestones. */
+        val actions: List<SelectionAction>,
+        /** The selected texts in list order, one per line: what Copy puts on the clipboard. */
+        val copyText: String,
     )
+
+    enum class SelectionAction { Copy, Forward, Delete }
+
+    sealed interface Menu {
+        class Message(val component: MessageMenuComponent) : Menu
+
+        class Chat(val component: ChatMenuComponent) : Menu
+    }
+
+    sealed interface Sheet {
+        class Info(val component: MessageInfoComponent) : Sheet
+
+        /** Pass 5: Preview only. */
+        class EmojiPicker(val component: EmojiPickerComponent) : Sheet
+
+        /** Pass 5: Preview only. */
+        class Reactions(val component: ReactionsComponent) : Sheet
+
+        /** M7: Preview only. */
+        class Attach(val component: AttachComponent) : Sheet
+
+        /** Not in the milestones: Preview only. */
+        class Forward(val component: ForwardComponent) : Sheet
+    }
+
+    sealed interface Dialog {
+        /** M4: Preview only. */
+        class DeleteMessages(val component: DeleteMessagesComponent) : Dialog
+    }
+
+    sealed interface Output {
+        data object Back : Output
+
+        data class OpenProfile(val chat: ChatId) : Output
+    }
 
     fun interface Factory {
-        operator fun invoke(componentContext: ComponentContext, chat: ChatId, onBack: () -> Unit): ChatComponent
+        operator fun invoke(componentContext: ComponentContext, chat: ChatId, onOutput: (Output) -> Unit): ChatComponent
     }
 }

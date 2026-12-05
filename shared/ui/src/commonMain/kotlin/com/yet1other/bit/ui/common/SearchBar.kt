@@ -1,0 +1,178 @@
+package com.yet1other.bit.ui.common
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.yet1other.bit.resources.AppTokens
+import com.yet1other.bit.resources.Res
+import com.yet1other.bit.resources.common_clear_search
+import com.yet1other.bit.resources.common_network_details
+import com.yet1other.bit.resources.ic_close
+import com.yet1other.bit.resources.ic_search
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+internal object AppSearchBarDefaults {
+    /** The design's 16 dp side and 8 dp vertical margins; apply on the caller's side. */
+    val OuterPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+}
+
+/**
+ * The tab screens' search app bar (M3 baseline search bar): 56 dp pill on surface-container-high, search
+ * icon, the field, a clear button while there is a query, then [trailing] (usually a [NetworkChip]).
+ * Grows with large text. [placeholder] ("Search chats") is the visible and spoken hint.
+ */
+@Composable
+internal fun AppSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    onSearch: (String) -> Unit = {},
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    textFieldModifier: Modifier = Modifier,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    val interactions = interactionSource ?: remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
+    Row(
+        modifier = modifier
+            .heightIn(min = AppTokens.Size.searchBar)
+            .focusRing(focused, CircleShape, colors.primary)
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHigh)
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_search),
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(AppTokens.Size.icon),
+        )
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = textFieldModifier
+                .weight(1f)
+                .padding(vertical = 12.dp),
+            enabled = enabled,
+            textStyle = textStyle,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+            interactionSource = interactions,
+            cursorBrush = SolidColor(colors.primary),
+            decorationBox = { inner ->
+                Box {
+                    if (query.isEmpty()) {
+                        Text(placeholder, style = textStyle.copy(color = colors.onSurfaceVariant), maxLines = 1)
+                    }
+                    inner()
+                }
+            },
+        )
+        if (query.isNotEmpty()) {
+            IconButton(onClick = { onQueryChange("") }) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_close),
+                    contentDescription = stringResource(Res.string.common_clear_search),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+/**
+ * The network chip at the end of the search bar: a 20 dp [icon] in [iconTint] and the peer [count]
+ * (hidden at the largest text sizes). 48 dp min, surface-container-highest. [contentDescription] is the
+ * whole spoken state ("12 in this area. Bluetooth mesh and fast transfer on."); the click hint is
+ * "Open network details".
+ */
+@Composable
+internal fun NetworkChip(
+    icon: Painter,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    count: String? = null,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    val interactions = interactionSource ?: remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val hideCount = isHugeText
+    Row(
+        modifier = modifier
+            .sizeIn(minWidth = AppTokens.Size.touchTarget, minHeight = AppTokens.Size.touchTarget)
+            .focusRing(focused, CircleShape, colors.primary)
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHighest)
+            .clickable(
+                interactionSource = interactions,
+                indication = ripple(),
+                onClickLabel = stringResource(Res.string.common_network_details),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { this.contentDescription = contentDescription }
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(AppTokens.Size.iconMedium).clearAndSetSemantics { },
+        )
+        if (count != null && !hideCount) {
+            Text(
+                text = count,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurface,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+        }
+    }
+}

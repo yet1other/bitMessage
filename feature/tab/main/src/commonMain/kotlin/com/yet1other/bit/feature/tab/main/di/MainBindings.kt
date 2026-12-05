@@ -2,6 +2,8 @@ package com.yet1other.bit.feature.tab.main.di
 
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
 import com.yet1other.bit.feature.tab.main.panel.chats.DefaultChatsPanelComponentFactory
+import com.yet1other.bit.feature.tab.main.panel.people.DefaultPeoplePanelComponentFactory
+import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.DefaultSettingsPanelComponentFactory
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
 import com.yet1other.bit.feature.tab.main.tab.DefaultTabComponentFactory
@@ -18,8 +20,14 @@ abstract class MainBindings {
     internal abstract val DefaultTabComponentFactory.bindTabComponentFactory: TabComponent.Factory
 
     @Binds
-    internal abstract val DefaultChatsPanelComponentFactory.bindChatsPanelComponentFactory: ChatsPanelComponent.Factory
+    internal abstract val DefaultChatsPanelComponentFactory.bindChatsPanelComponentFactory:
+        ChatsPanelComponent.Factory
 
     @Binds
-    internal abstract val DefaultSettingsPanelComponentFactory.bindSettingsPanelComponentFactory: SettingsPanelComponent.Factory
+    internal abstract val DefaultPeoplePanelComponentFactory.bindPeoplePanelComponentFactory:
+        PeoplePanelComponent.Factory
+
+    @Binds
+    internal abstract val DefaultSettingsPanelComponentFactory.bindSettingsPanelComponentFactory:
+        SettingsPanelComponent.Factory
 }

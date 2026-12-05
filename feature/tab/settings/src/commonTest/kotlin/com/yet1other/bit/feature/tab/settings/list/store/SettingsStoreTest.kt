@@ -9,7 +9,9 @@ import com.yet1other.bit.domain.identity.MyIdentity
 import com.yet1other.bit.domain.settings.AboutInfo
 import com.yet1other.bit.domain.settings.SettingsRepository
 import com.yet1other.bit.domain.settings.ThemeMode
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
 import com.yet1other.bit.feature.tab.settings.list.mapper.toModel
+import com.yet1other.bit.feature.tab.settings.list.mapper.toQrModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,7 +68,7 @@ class SettingsStoreTest {
         assertEquals("Ruslan", model.nickname)
         assertEquals("R", model.initial)
         assertEquals(4, model.colorIndex)
-        assertEquals("1.0", model.version)
+        assertEquals("qr", store.state.toQrModel().qrText)
 
         identityState.value = IdentityState.Ready(MyIdentity("Sam", IdentityKeysView("3F2A 9C1E 77B0 D45A", 4, "qr")))
         assertEquals("Sam", store.state.toModel(settings.about).nickname)
@@ -88,5 +90,19 @@ class SettingsStoreTest {
 
         assertEquals(ThemeMode.Dark, theme.value)
         assertEquals(ThemeMode.Dark, store.state.theme)
+    }
+
+    @Test
+    fun theListHasOnlyTheRowsThatWorkToday() {
+        val model = store().state.toModel(settings.about)
+
+        assertEquals(
+            listOf(SettingsComponent.Row.Appearance(ThemeMode.System), SettingsComponent.Row.About("1.0")),
+            model.rows,
+        )
+        assertEquals(false, model.canEmergencyWipe)
+        assertEquals(false, model.canEditPhoto)
+        assertEquals(null, model.status)
+        assertTrue(model.canShowMyQrCode)
     }
 }

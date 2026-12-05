@@ -1,0 +1,66 @@
+package com.yet1other.bit.feature.wipe
+
+import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.value.Value
+
+/**
+ * C11 emergency wipe confirmation (design: Wipe, Wipe-states, Wipe-entry, Flow-wipe). Entry: Settings > Emergency
+ * wipe, the Android static app shortcut and the iOS Home Screen quick action ("Emergency wipe"), which open this
+ * screen directly; there is no wipe without the hold. Close (top bar) and Cancel leave without erasing.
+ *
+ * Four frames: ready ("Erase everything?", "This erases all chats and your identity. You cannot undo this."),
+ * holding (the "Hold to erase" button fills over 3 s, progress bar; releasing early erases nothing), error ("Wipe
+ * did not finish", "Some data is still on this phone. Hold the button again to erase it."), and after the wipe the
+ * C1 welcome with no sign of a wipe (the root shows onboarding once the identity is gone). Icon delete_forever in
+ * every state; one strong haptic when the wipe starts; reduce motion drops the corner morph, keeps the bar. Known
+ * limitation: holding is hard with tremor or Switch Access (the developer decides the alternative).
+ *
+ * No Default yet: the wipe comes with **M9** (docs/architecture/12-milestones.md). The Default needs `WipeService`
+ * from `:core:wipe` behind a `core:domain` interface: `state` (Idle, Holding(progress), Erasing(step),
+ * Failed(step), Done), `holdStarted()` / `holdReleased()` (the 3 s hold is timed by the service, not the UI),
+ * and `resumeIfMarked()` at launch (architecture §2.7, §3.7); the entry points are the platform shortcut / quick
+ * action (§7.3, §7.4) and a deep link into this screen.
+ */
+interface WipeComponent {
+    val model: Value<Model>
+
+    /** "Hold to erase" pressed (pointer down, or a screen reader's double tap and hold). */
+    fun onHoldStarted()
+
+    /** Released before the wipe started: nothing is erased. */
+    fun onHoldReleased()
+
+    /** Close (top bar), Cancel or back: leaves without erasing. Ignored while [State.Erasing]. */
+    fun onCloseClicked()
+
+    data class Model(
+        val state: State,
+        /** The hold time (3 s, approved); the screen-reader progress says "Erasing in 2 seconds". */
+        val holdMillis: Long,
+    )
+
+    sealed interface State {
+        /** "Erase everything?". */
+        data object Ready : State
+
+        /** The hold runs: [progress] 0..1 of [Model.holdMillis]. */
+        data class Holding(val progress: Float) : State
+
+        /** The hold completed and the data is being erased (under 3 s; not drawn: full bar, button disabled). */
+        data object Erasing : State
+
+        /** "Wipe did not finish": hold again to finish (the next launch also resumes from the marker). */
+        data object Failed : State
+    }
+
+    sealed interface Output {
+        data object Close : Output
+
+        /** Everything is erased: the root shows C1. */
+        data object Wiped : Output
+    }
+
+    fun interface Factory {
+        operator fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): WipeComponent
+    }
+}

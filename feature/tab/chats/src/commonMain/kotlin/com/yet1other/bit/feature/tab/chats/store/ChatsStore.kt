@@ -2,18 +2,37 @@ package com.yet1other.bit.feature.tab.chats.store
 
 import com.arkivanov.mvikotlin.core.store.Store
 import com.yet1other.bit.domain.chat.ChatSummary
+import com.yet1other.bit.domain.device.BluetoothPermission
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.SectionKind
 
-internal interface ChatsStore : Store<Nothing, ChatsStore.State, Nothing> {
+internal interface ChatsStore : Store<ChatsStore.Intent, ChatsStore.State, Nothing> {
+
+    sealed interface Intent {
+        data class Search(val query: String) : Intent
+
+        data class ToggleSection(val kind: SectionKind) : Intent
+
+        /** The Bluetooth card's button: ask for the permission, or open the system page that fixes it. */
+        data object FixBluetooth : Intent
+    }
 
     data class State(
         val chats: List<ChatSummary> = emptyList(),
+        val query: String = "",
+        val permission: BluetoothPermission = BluetoothPermission.NotAsked,
+        /** Collapsible sections the user closed. */
+        val collapsed: Set<SectionKind> = emptySet(),
     )
 
     sealed interface Action {
         data object ObserveChats : Action
+        data object ObservePermission : Action
     }
 
     sealed interface Msg {
         data class ChatsLoaded(val chats: List<ChatSummary>) : Msg
+        data class PermissionChanged(val permission: BluetoothPermission) : Msg
+        data class QueryChanged(val query: String) : Msg
+        data class SectionToggled(val kind: SectionKind) : Msg
     }
 }

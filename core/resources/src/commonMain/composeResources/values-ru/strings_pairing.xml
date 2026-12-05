@@ -1,0 +1,32 @@
+<resources>
+    <!-- C13 fast transfer pairing sheet in shared/ui screens/pairing. The UI says "Fast transfer", never the
+         radio's name. 1: the peer's short name ("Sam"). -->
+    <string name="pairing_ask_title">Выполнить сопряжение для быстрой передачи?</string>
+    <string name="pairing_ask_body">Фото и файлы больше 1 МБ для %1$s отправляются только быстрой передачей. С телефоном %1$s нужно один раз выполнить сопряжение по PIN-коду из 6 цифр.</string>
+    <string name="pairing_pair">Подключить</string>
+    <!-- Read for the Pair button while it is off on the PIN entry step. -->
+    <string name="pairing_pair_unavailable">Подключить, недоступно, пока не введены 6 цифр</string>
+    <!-- Android shows the PIN for the other phone. -->
+    <string name="pairing_show_title">Введите этот PIN-код на телефоне %1$s</string>
+    <string name="pairing_show_body">Держите телефоны рядом.</string>
+    <!-- Read digit by digit: "PIN: 4 8 2, 9 1 3". 1: the spelled digits. -->
+    <string name="pairing_pin_description">PIN-код: %1$s</string>
+    <!-- Android asks for the other phone's PIN. -->
+    <string name="pairing_enter_title">Введите PIN-код с телефона %1$s</string>
+    <string name="pairing_enter_body">На телефоне %1$s показан PIN-код из 6 цифр.</string>
+    <string name="pairing_pin_label">PIN-код из 6 цифр</string>
+    <!-- Under the PIN field: "Shown on Sam’s phone · 4 of 6 digits". 2: digits typed. -->
+    <string name="pairing_pin_help">Показан на телефоне %1$s · %2$d из 6 цифр</string>
+    <string name="pairing_pin_help_description">Показан на телефоне %1$s. %2$d из 6 цифр.</string>
+    <!-- Waiting, also under the iPhone system pairing sheet. -->
+    <string name="pairing_waiting_title">Сопряжение с %1$s</string>
+    <string name="pairing_waiting_body">Держите телефоны рядом, пока сопряжение не завершится.</string>
+    <!-- The loading indicator, for screen readers. -->
+    <string name="pairing_progress">Сопряжение</string>
+    <string name="pairing_success_title">Быстрая передача включена</string>
+    <string name="pairing_success_body">Фото и файлы для %1$s идут быстрой передачей, когда %1$s рядом. Это теперь видно в профиле %1$s.</string>
+    <string name="pairing_done">Готово</string>
+    <string name="pairing_failure_title">Сопряжение не завершено</string>
+    <string name="pairing_failure_body">Держите телефоны рядом и проверьте, что Wi-Fi включён. Затем повторите попытку.</string>
+    <string name="pairing_try_again">Повторить</string>
+</resources>
