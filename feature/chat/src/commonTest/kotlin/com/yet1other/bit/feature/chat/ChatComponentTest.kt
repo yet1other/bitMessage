@@ -176,7 +176,7 @@ class ChatComponentTest {
         menu.onItemClicked(ChatMenuComponent.ChatMenuItem.ViewProfile)
 
         assertNull(chat.menuSlot.value.child)
-        assertEquals(listOf(ChatComponent.Output.OpenProfile(ChatId(1)), ChatComponent.Output.OpenProfile(ChatId(1))), outputs)
+        assertEquals(listOf<ChatComponent.Output>(ChatComponent.Output.OpenProfile(ChatId(1)), ChatComponent.Output.OpenProfile(ChatId(1))), outputs)
     }
 
     @Test
