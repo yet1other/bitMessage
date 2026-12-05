@@ -4,7 +4,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldValue
 import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,8 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.window.core.layout.WindowSizeClass
 import com.arkivanov.decompose.extensions.compose.stack.Children
-import com.arkivanov.decompose.extensions.compose.stack.animation.fade
-import com.arkivanov.decompose.extensions.compose.stack.animation.stackAnimation
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
 import com.arkivanov.decompose.router.panels.ChildPanels
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
@@ -76,7 +73,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
         modifier = modifier,
         state = navigation,
     ) {
-        Children(stack = component.childStack, animation = stackAnimation(fade())) { child ->
+        Children(stack = component.childStack) { child ->
             when (val instance = child.instance) {
                 is MainChild.ChatsChild -> ChatsPanelContent(instance.component)
                 is MainChild.PeopleChild -> PeopleContent(instance.component)
