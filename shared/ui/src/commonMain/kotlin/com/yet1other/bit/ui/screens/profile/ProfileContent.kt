@@ -32,13 +32,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
-import androidx.compose.material3.TonalToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -67,9 +67,6 @@ import com.yet1other.bit.feature.profile.ProfileComponent.ProfileAction
 import com.yet1other.bit.feature.profile.ProfileComponent.Reach
 import com.yet1other.bit.feature.profile.ProfileComponent.Trust
 import com.yet1other.bit.feature.profile.page.verify.PreviewVerifyComponent
-import com.yet1other.bit.resources.AppTheme
-import com.yet1other.bit.resources.AppTokens
-import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.*
 import com.yet1other.bit.ui.common.AvatarSize
 import com.yet1other.bit.ui.common.CircleIconButton
@@ -338,12 +335,12 @@ private fun ActionButtonView(button: ActionButton, onClick: (ProfileAction) -> U
             enabled = button.enabled,
             contentPadding = padding,
         ) { ButtonContent(Res.drawable.ic_chat, stringResource(Res.string.profile_action_message)) }
-        ProfileAction.Favorite -> TonalToggleButton(
+        ProfileAction.Favorite -> FilledTonalToggleButton(
             checked = button.on,
             onCheckedChange = { onClick(ProfileAction.Favorite) },
             modifier = modifier,
             enabled = button.enabled,
-            shapes = ToggleButtonDefaults.shapes().let {
+            shapes = ToggleButtonDefaults.shapesFor(height).let {
                 if (reduce) ToggleButtonShapes(it.shape, it.shape, it.checkedShape) else it
             },
             contentPadding = padding,
@@ -398,7 +395,7 @@ private fun FingerprintSection(fingerprint: List<String>) {
 /** person / star / verified / block, "Trust level" and the level. Read as "Trust level: Verified, mutual favorite". */
 @Composable
 private fun TrustRow(trust: Trust) {
-    val (icon, shown, spoken) = when (trust) {
+    val [icon, shown, spoken] = when (trust) {
         Trust.Unknown -> Triple(Res.drawable.ic_person, Res.string.profile_trust_unknown, Res.string.profile_trust_unknown)
         Trust.Favorite -> Triple(Res.drawable.ic_star, Res.string.profile_trust_favorite, Res.string.profile_trust_favorite)
         is Trust.Verified ->
