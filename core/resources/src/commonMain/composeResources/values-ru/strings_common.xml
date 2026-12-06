@@ -1,0 +1,21 @@
+<resources>
+    <!-- Компоненты дизайн-системы в shared/ui ui/common. -->
+    <string name="common_back">Назад</string>
+    <string name="common_close">Закрыть</string>
+    <string name="common_cancel">Отмена</string>
+    <string name="common_ok">ОК</string>
+    <string name="common_more_options">Другие действия</string>
+    <string name="common_search">Поиск</string>
+    <string name="common_clear_search">Очистить поиск</string>
+    <string name="common_loading">Загрузка</string>
+    <string name="common_expanded">Развёрнуто</string>
+    <string name="common_collapsed">Свёрнуто</string>
+    <string name="common_network_details">Открыть сведения о сети</string>
+    <string name="common_reactions_show_all">Показать, кто отреагировал</string>
+    <plurals name="common_reactions_more">
+        <item quantity="one">Ещё %1$d реакция</item>
+        <item quantity="few">Ещё %1$d реакции</item>
+        <item quantity="many">Ещё %1$d реакций</item>
+        <item quantity="other">Ещё %1$d реакции</item>
+    </plurals>
+</resources>

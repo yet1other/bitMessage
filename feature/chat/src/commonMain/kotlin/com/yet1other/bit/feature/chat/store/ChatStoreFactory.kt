@@ -42,6 +42,9 @@ internal class ChatStoreFactory(
             when (intent) {
                 is ChatStore.Intent.ChangeText -> dispatch(ChatStore.Msg.TextChanged(intent.text))
                 ChatStore.Intent.Send -> send()
+                is ChatStore.Intent.ToggleSelection ->
+                    if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.SelectionToggled(intent.key))
+                ChatStore.Intent.ClearSelection -> dispatch(ChatStore.Msg.SelectionCleared)
             }
         }
 
@@ -63,9 +66,16 @@ internal class ChatStoreFactory(
         override fun ChatStore.State.reduce(msg: ChatStore.Msg): ChatStore.State =
             when (msg) {
                 is ChatStore.Msg.HeaderLoaded -> copy(header = msg.header)
-                is ChatStore.Msg.MessagesLoaded -> copy(messages = msg.messages)
+                is ChatStore.Msg.MessagesLoaded -> {
+                    // A selected message that is gone leaves the selection.
+                    val keys = msg.messages.mapTo(HashSet()) { it.key }
+                    copy(messages = msg.messages, selection = selection.filterTo(LinkedHashSet()) { it in keys })
+                }
                 is ChatStore.Msg.TextChanged -> copy(text = msg.text)
                 is ChatStore.Msg.Committing -> copy(committing = msg.on)
+                is ChatStore.Msg.SelectionToggled ->
+                    copy(selection = if (msg.key in selection) selection - msg.key else selection + msg.key)
+                ChatStore.Msg.SelectionCleared -> copy(selection = emptySet())
             }
     }
 }

@@ -6,26 +6,35 @@ import com.arkivanov.decompose.router.slot.SlotNavigation
 import com.arkivanov.decompose.router.slot.activate
 import com.arkivanov.decompose.router.slot.childSlot
 import com.arkivanov.decompose.router.slot.dismiss
+import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.operator.map
 import com.arkivanov.mvikotlin.core.instancekeeper.getStore
 import com.yet1other.bit.common.decompose.asValue
 import com.yet1other.bit.domain.settings.SettingsRepository
-import com.yet1other.bit.domain.settings.ThemeMode
-import com.yet1other.bit.feature.tab.settings.dialog.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.dialog.choice.ChoiceComponent
+import com.yet1other.bit.feature.tab.settings.dialog.nickname.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.dialog.qr.MyQrCodeComponent
+import com.yet1other.bit.feature.tab.settings.dialog.theme.ThemeComponent
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Dialog
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Output
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Page
+import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Sheet
 import com.yet1other.bit.feature.tab.settings.list.mapper.toModel
+import com.yet1other.bit.feature.tab.settings.list.mapper.toQrModel
 import com.yet1other.bit.feature.tab.settings.list.store.SettingsStore
 import com.yet1other.bit.feature.tab.settings.list.store.SettingsStoreFactory
 import dev.zacsweers.metro.Inject
 import kotlinx.serialization.Serializable
 
+/**
+ * M2: the identity card, Appearance and About. The rows and the photo sheet the Model leaves out are never
+ * clicked, so their intents do nothing here.
+ */
 internal class DefaultSettingsComponent(
     componentContext: ComponentContext,
     storeFactory: SettingsStoreFactory,
-    private val editNickname: EditNicknameComponent.Factory,
+    private val dialogs: SettingsDialogFactories,
     settings: SettingsRepository,
     private val onOutput: (Output) -> Unit,
 ) : SettingsComponent, ComponentContext by componentContext {
@@ -38,17 +47,30 @@ internal class DefaultSettingsComponent(
     override val dialogSlot: Value<ChildSlot<*, Dialog>> = childSlot(
         source = dialogNavigation,
         serializer = DialogConfig.serializer(),
+        key = "dialog",
         handleBackButton = true,
         childFactory = ::dialog,
     )
 
+    /** No photo sheet until profile photos exist (M7). */
+    override val sheetSlot: Value<ChildSlot<*, Sheet>> = MutableValue(ChildSlot<Nothing, Sheet>())
+
     private fun dialog(config: DialogConfig, context: ComponentContext): Dialog =
         when (config) {
-            DialogConfig.MyQrCode -> Dialog.MyQrCode
-            is DialogConfig.EditNickname -> Dialog.EditNickname(
-                editNickname(context, config.nickname, onFinished = dialogNavigation::dismiss),
+            DialogConfig.MyQrCode -> Dialog.MyQrCode(
+                dialogs.myQrCode(context, store.asValue().map { it.toQrModel() }, onClose = dialogNavigation::dismiss),
             )
-            DialogConfig.Theme -> Dialog.Theme
+            is DialogConfig.EditNickname -> Dialog.EditNickname(
+                dialogs.editNickname(context, config.nickname, onFinished = dialogNavigation::dismiss),
+            )
+            DialogConfig.Theme -> Dialog.Theme(
+                dialogs.theme(context, store.state.theme) { output ->
+                    if (output is ChoiceComponent.Output.Confirmed) {
+                        store.accept(SettingsStore.Intent.SelectTheme(output.value))
+                    }
+                    dialogNavigation.dismiss()
+                },
+            )
         }
 
     override fun onFingerprintToggled() = store.accept(SettingsStore.Intent.ToggleFingerprint)
@@ -58,16 +80,25 @@ internal class DefaultSettingsComponent(
     override fun onEditClicked() =
         dialogNavigation.activate(DialogConfig.EditNickname(store.state.identity?.nickname.orEmpty()))
 
-    override fun onAppearanceClicked() = dialogNavigation.activate(DialogConfig.Theme)
+    override fun onPhotoClicked() = Unit
 
-    override fun onThemeSelected(mode: ThemeMode) {
-        store.accept(SettingsStore.Intent.SelectTheme(mode))
-        dialogNavigation.dismiss()
-    }
+    override fun onPrivacyClicked() = Unit
+
+    override fun onNotificationsClicked() = Unit
+
+    override fun onNetworkClicked() = Unit
+
+    override fun onChatsAndMediaClicked() = Unit
+
+    override fun onAppearanceClicked() = dialogNavigation.activate(DialogConfig.Theme)
 
     override fun onAboutClicked() = onOutput(Output.OpenPage(Page.About))
 
+    override fun onEmergencyWipeClicked() = Unit
+
     override fun onDialogDismissed() = dialogNavigation.dismiss()
+
+    override fun onSheetDismissed() = Unit
 
     @Serializable
     private sealed interface DialogConfig {
@@ -78,17 +109,26 @@ internal class DefaultSettingsComponent(
         @Serializable
         data class EditNickname(val nickname: String) : DialogConfig
 
+        /** Starts on the current theme. */
         @Serializable
         data object Theme : DialogConfig
     }
 }
 
+/** The dialog factories, so the component factory takes one dependency for them. */
+@Inject
+internal class SettingsDialogFactories(
+    val myQrCode: MyQrCodeComponent.Factory,
+    val editNickname: EditNicknameComponent.Factory,
+    val theme: ThemeComponent.Factory,
+)
+
 @Inject
 internal class DefaultSettingsComponentFactory(
     private val storeFactory: SettingsStoreFactory,
-    private val editNickname: EditNicknameComponent.Factory,
+    private val dialogs: SettingsDialogFactories,
     private val settings: SettingsRepository,
 ) : SettingsComponent.Factory {
     override fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): SettingsComponent =
-        DefaultSettingsComponent(componentContext, storeFactory, editNickname, settings, onOutput)
+        DefaultSettingsComponent(componentContext, storeFactory, dialogs, settings, onOutput)
 }

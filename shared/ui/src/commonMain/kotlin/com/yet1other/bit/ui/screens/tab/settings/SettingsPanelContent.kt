@@ -12,10 +12,13 @@ import com.arkivanov.decompose.extensions.compose.subscribeAsState
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
 import com.yet1other.bit.ui.screens.tab.main.PanelPlaceholder
-import com.yet1other.bit.ui.screens.tab.settings.about.AboutContent
 import com.yet1other.bit.ui.screens.tab.settings.list.SettingsContent
+import com.yet1other.bit.ui.screens.tab.settings.page.about.AboutContent
 
-/** The Settings tab: the list and the open subpage, one over the other or side by side (the component's mode). */
+/**
+ * The Settings tab: the list and the open subpage, one over the other or side by side (the component's mode).
+ * Side by side, the open page's row shows as selected and the page has no back button.
+ */
 @Composable
 fun SettingsPanelContent(
     component: SettingsPanelComponent,

@@ -7,22 +7,34 @@ import com.arkivanov.decompose.value.Value
 import com.arkivanov.essenty.backhandler.BackHandlerOwner
 import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.chat.ChatComponent
+import com.yet1other.bit.feature.profile.ProfileComponent
 import com.yet1other.bit.feature.tab.chats.ChatsComponent
 
 /**
- * The Chats tab: the chat list (C2) and the open chat (C3). In [ChildPanelsMode.SINGLE] the chat covers the
- * list; in [ChildPanelsMode.DUAL] they are side by side. [backHandler] drives the back gesture animation.
+ * The Chats tab: the chat list (C2) in the main panel, the open chat (C3) in details and the peer's profile (C7) in
+ * the extra panel. In [ChildPanelsMode.SINGLE] each covers the one before; in [ChildPanelsMode.DUAL] the list and
+ * the top one are side by side; in [ChildPanelsMode.TRIPLE] all three. [backHandler] drives the back gesture
+ * animation; back closes the profile first, then the chat.
  */
 interface ChatsPanelComponent : BackHandlerOwner {
-    val panels: Value<ChildPanels<*, ChatsComponent, *, Details, Nothing, Nothing>>
+    val panels: Value<ChildPanels<*, ChatsComponent, *, Details, *, Extra>>
 
     fun setMode(mode: ChildPanelsMode)
 
-    /** Closes the open chat. */
+    /** Closes the profile when it is open, else the chat. */
     fun onBackClicked()
+
+    /** Shows the chat over the list (from another tab, a profile, a notification later); closes any profile. */
+    fun openChat(id: ChatId)
+
+    /** Shows the peer's profile over the open chat. */
+    fun openProfile(chat: ChatId)
 
     /** The open chat; [id] lets the list mark it when both are shown. */
     class Details(val id: ChatId, val component: ChatComponent)
+
+    /** The open profile of the peer in [chat]. */
+    class Extra(val chat: ChatId, val component: ProfileComponent)
 
     fun interface Factory {
         operator fun invoke(componentContext: ComponentContext): ChatsPanelComponent

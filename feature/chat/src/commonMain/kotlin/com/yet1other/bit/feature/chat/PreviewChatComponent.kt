@@ -1,27 +1,754 @@
 package com.yet1other.bit.feature.chat
 
+import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
-import com.yet1other.bit.domain.chat.DeliveryStatus
+import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.MessageText
+import com.yet1other.bit.feature.chat.ChatComponent.Body
+import com.yet1other.bit.feature.chat.ChatComponent.Composer
+import com.yet1other.bit.feature.chat.ChatComponent.Dialog
+import com.yet1other.bit.feature.chat.ChatComponent.Item
+import com.yet1other.bit.feature.chat.ChatComponent.Menu
+import com.yet1other.bit.feature.chat.ChatComponent.Model
+import com.yet1other.bit.feature.chat.ChatComponent.Note
+import com.yet1other.bit.feature.chat.ChatComponent.Output
+import com.yet1other.bit.feature.chat.ChatComponent.Peer
+import com.yet1other.bit.feature.chat.ChatComponent.Quote
+import com.yet1other.bit.feature.chat.ChatComponent.Reach
+import com.yet1other.bit.feature.chat.ChatComponent.Selection
+import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
+import com.yet1other.bit.feature.chat.ChatComponent.Sheet
+import com.yet1other.bit.feature.chat.ChatComponent.SystemEvent
+import com.yet1other.bit.feature.chat.ChatComponent.Tile
+import com.yet1other.bit.feature.chat.ChatComponent.TileState
+import com.yet1other.bit.feature.chat.ChatComponent.Transfer
+import com.yet1other.bit.feature.chat.ChatComponent.Transport
+import com.yet1other.bit.feature.chat.ChatComponent.Voice
+import com.yet1other.bit.feature.chat.dialog.delete.DeleteMessagesComponent
+import com.yet1other.bit.feature.chat.dialog.delete.PreviewDeleteMessagesComponent
+import com.yet1other.bit.feature.chat.mapper.counterOf
+import com.yet1other.bit.feature.chat.mapper.joinRuns
+import com.yet1other.bit.feature.chat.mapper.reactionsOf
+import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
+import com.yet1other.bit.feature.chat.menu.chat.PreviewChatMenuComponent
+import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
+import com.yet1other.bit.feature.chat.menu.message.PreviewMessageMenuComponent
+import com.yet1other.bit.feature.chat.sheet.attach.AttachComponent
+import com.yet1other.bit.feature.chat.sheet.attach.PreviewAttachComponent
+import com.yet1other.bit.feature.chat.sheet.emoji.EmojiPickerComponent
+import com.yet1other.bit.feature.chat.sheet.emoji.PreviewEmojiPickerComponent
+import com.yet1other.bit.feature.chat.sheet.forward.ForwardComponent
+import com.yet1other.bit.feature.chat.sheet.forward.PreviewForwardComponent
+import com.yet1other.bit.feature.chat.sheet.info.MessageInfoComponent
+import com.yet1other.bit.feature.chat.sheet.info.PreviewMessageInfoComponent
+import com.yet1other.bit.feature.chat.sheet.reactions.PreviewReactionsComponent
+import com.yet1other.bit.feature.chat.sheet.reactions.ReactionsComponent
+import com.yet1other.bit.feature.chat.voice.PreviewVoiceRecorderComponent
+import com.yet1other.bit.feature.chat.voice.VoiceRecorderComponent
 
-/** For Compose previews and UI tests. */
+/**
+ * For Compose previews and UI tests: the chat with Sam K. from Chat.dc.html. [state] picks a frame of the Chat,
+ * Chat-states, Msgact, Reactions, Composer, Limits, Album and Voice-recorder boards; [overlay] opens a menu, sheet,
+ * dialog or the recorder over it. Every intent works as in the design: menus and sheets open as Preview children,
+ * reactions toggle, Send adds a message, selection, reply, delete and block change the list.
+ */
 class PreviewChatComponent(
-    model: ChatComponent.Model = ChatComponent.Model(
-        peerCode = "3F2A",
-        nearby = true,
-        messages = listOf(
-            ChatComponent.Message(MessageKey("1"), "Are you at the station?", mine = false, status = null, time = "14:01"),
-            ChatComponent.Message(MessageKey("2"), "On my way", mine = true, status = DeliveryStatus.Delivered, time = "14:02"),
-            ChatComponent.Message(MessageKey("3"), "Five minutes", mine = true, status = DeliveryStatus.Sent, time = "14:03"),
-            ChatComponent.Message(MessageKey("4"), "Wait at the gate", mine = true, status = DeliveryStatus.Sending, time = "14:04"),
-        ),
-        text = "",
-        canSend = false,
-    ),
+    state: State = State.Normal,
+    overlay: Overlay? = null,
+    private val onOutput: (Output) -> Unit = {},
 ) : ChatComponent {
-    override val model: Value<ChatComponent.Model> = MutableValue(model)
-    override fun onTextChanged(text: String) = Unit
-    override fun onSendClicked() = Unit
-    override fun onBackClicked() = Unit
+
+    /** The design's frames. */
+    enum class State {
+        Normal, Empty, NoPeers, OutOfRange, Error, Typing, TypingLong,
+
+        /** 3 784 B typed: "312 left". */
+        LimitNear,
+
+        /** 4 120 B typed: "−24", Send off. */
+        LimitOver,
+        Replying, ReplySent, QuoteJump, Reactions, ReactionPending, ReactionsMany, Unread, Select, Blocked, Muted,
+
+        /** The mic is on (after the beta) with a received and a playing voice message. */
+        Voice,
+        Albums, AlbumTiles, AlbumQueued, QueuedMedia, MediaTransfer, MediaPaused,
+    }
+
+    /** What opens over the frame. */
+    enum class Overlay {
+        MessageMenu, ReactionMenu, ChatMenu, MessageInfo, EmojiPicker, EmojiSearch, ReactionsSheet,
+        AttachFull, AttachPartial, AttachNone, AttachBluetooth, AttachOriginal, Forward, ForwardPhoto,
+        DeleteOne, DeleteMany, RecorderHold, RecorderRecording, RecorderSlideCancel, RecorderLocked, RecorderReview,
+    }
+
+    private var entries: List<PreviewEntry> = entriesOf(state)
+    private val reach: Reach = reachOf(state)
+    private val transport: Transport? = transportOf(state)
+    private val noPeers: Boolean = state == State.NoPeers
+    private var text: String = textOf(state)
+    private var reply: MessageKey? = if (state == State.Replying) BATTERY else null
+    private var selection: Set<MessageKey> = if (state == State.Select) setOf(BATTERY, MessageKey("5")) else emptySet()
+    private var highlighted: MessageKey? = if (state == State.QuoteJump) BATTERY else null
+    private var blocked: Boolean = state == State.Blocked
+    private var muted: Boolean = state == State.Muted
+    private val voice: Voice = if (state == State.Voice) Voice.Available else Voice.NotAvailable
+    private var nextKey = 100
+    private var minute = 33
+
+    private val current = MutableValue(modelOf())
+    override val model: Value<Model> = current
+
+    private val menus = MutableValue<ChildSlot<Any, Menu>>(ChildSlot())
+    override val menuSlot: Value<ChildSlot<*, Menu>> = menus
+
+    private val sheets = MutableValue<ChildSlot<Any, Sheet>>(ChildSlot())
+    override val sheetSlot: Value<ChildSlot<*, Sheet>> = sheets
+
+    private val dialogs = MutableValue<ChildSlot<Any, Dialog>>(ChildSlot())
+    override val dialogSlot: Value<ChildSlot<*, Dialog>> = dialogs
+
+    private val recorder = MutableValue<ChildSlot<Any, VoiceRecorderComponent>>(ChildSlot())
+    override val recorderSlot: Value<ChildSlot<*, VoiceRecorderComponent>> = recorder
+
+    init {
+        when (overlay) {
+            null -> Unit
+            Overlay.MessageMenu -> onMessageLongPressed(BATTERY)
+            Overlay.ReactionMenu -> {
+                updateMessage(BATTERY) { it.copy(mineRx = listOf(QuickReaction.FoldedHands.emoji)) }
+                onMessageLongPressed(BATTERY)
+            }
+            Overlay.ChatMenu -> onMoreClicked()
+            Overlay.MessageInfo -> openInfo(MessageKey("2"))
+            Overlay.EmojiPicker -> openEmojiPicker(BATTERY, query = "")
+            Overlay.EmojiSearch -> openEmojiPicker(BATTERY, query = "fire")
+            Overlay.ReactionsSheet -> onMoreReactionsClicked(BATTERY)
+            Overlay.AttachFull -> openAttach(PreviewAttachComponent.Mode.Full)
+            Overlay.AttachPartial -> openAttach(PreviewAttachComponent.Mode.Partial)
+            Overlay.AttachNone -> openAttach(PreviewAttachComponent.Mode.None)
+            Overlay.AttachBluetooth -> openAttach(PreviewAttachComponent.Mode.BluetoothOnly)
+            Overlay.AttachOriginal -> openAttach(PreviewAttachComponent.Mode.Original)
+            Overlay.Forward -> openForward(listOf(BATTERY), photo = false)
+            Overlay.ForwardPhoto -> openForward(listOf(BATTERY), photo = true)
+            Overlay.DeleteOne -> openDelete(listOf(BATTERY))
+            Overlay.DeleteMany -> openDelete(listOf(BATTERY, MessageKey("5")))
+            Overlay.RecorderHold -> openRecorder(VoiceRecorderComponent.Phase.Holding)
+            Overlay.RecorderRecording -> openRecorder(VoiceRecorderComponent.Phase.Recording)
+            Overlay.RecorderSlideCancel -> openRecorder(VoiceRecorderComponent.Phase.SlideToCancel)
+            Overlay.RecorderLocked -> openRecorder(VoiceRecorderComponent.Phase.Locked)
+            Overlay.RecorderReview -> openRecorder(VoiceRecorderComponent.Phase.Review)
+        }
+    }
+
+    override fun onBackClicked() = onOutput(Output.Back)
+
+    override fun onTitleClicked() = onOutput(Output.OpenProfile(CHAT))
+
+    override fun onMoreClicked() {
+        menus.value = previewSlot(Menu.Chat(PreviewChatMenuComponent(muted = muted, onOutput = ::onChatMenuOutput)))
+    }
+
+    override fun onMessageClicked(key: MessageKey) {
+        if (selection.isNotEmpty()) toggleSelection(key)
+    }
+
+    override fun onMessageLongPressed(key: MessageKey) {
+        if (selection.isNotEmpty()) return toggleSelection(key)
+        val message = messageOf(key) ?: return
+        val menu = PreviewMessageMenuComponent(
+            bubble = MessageMenuComponent.Bubble(message.body, message.time, message.mine),
+            mine = message.mineRx.mapNotNull { QuickReaction.of(it) }.toSet(),
+            onOutput = { onMessageMenuOutput(key, it) },
+        )
+        menus.value = previewSlot(Menu.Message(menu))
+    }
+
+    override fun onMessageSwiped(key: MessageKey) {
+        if (messageOf(key) == null || blocked) return
+        reply = key
+        render()
+    }
+
+    override fun onQuoteClicked(key: MessageKey) {
+        highlighted = messageOf(key)?.quote ?: return
+        render()
+    }
+
+    override fun onReactionClicked(key: MessageKey, emoji: String) = toggleReaction(key, emoji)
+
+    override fun onMoreReactionsClicked(key: MessageKey) {
+        val message = messageOf(key) ?: return
+        val sheet = PreviewReactionsComponent(
+            mine = message.mineRx,
+            peer = message.peerRx,
+            body = message.body,
+            onOutput = { output ->
+                when (output) {
+                    ReactionsComponent.Output.Dismissed -> closeSheet()
+                    is ReactionsComponent.Output.Removed -> toggleReaction(key, output.emoji)
+                    ReactionsComponent.Output.AddReaction -> openEmojiPicker(key, query = "")
+                }
+            },
+        )
+        sheets.value = previewSlot(Sheet.Reactions(sheet))
+    }
+
+    override fun onSendAgainClicked(key: MessageKey) =
+        updateMessage(key) { it.copy(status = MessageStatus.Sending, note = null, sendAgain = false) }
+
+    override fun onTextChanged(text: String) {
+        this.text = text
+        render()
+    }
+
+    override fun onSendClicked() {
+        if (!current.value.composer.canSend) return
+        val sent = PreviewEntry.Message(
+            key = MessageKey("p${nextKey++}"),
+            mine = true,
+            body = Body.Text(text.trim()),
+            time = nextTime(),
+            status = if (reach is Reach.OutOfRange) MessageStatus.Queued else MessageStatus.Sending,
+            note = if (reach is Reach.OutOfRange) Note.Queued(failsInHours = 48) else null,
+            quote = reply,
+        )
+        entries = entries + sent
+        text = ""
+        reply = null
+        render()
+    }
+
+    override fun onAttachClicked() = openAttach(PreviewAttachComponent.Mode.Full)
+
+    override fun onMicPressed() {
+        if (voice == Voice.Available && !blocked) openRecorder(VoiceRecorderComponent.Phase.Holding)
+    }
+
+    override fun onReplyCancelled() {
+        reply = null
+        render()
+    }
+
+    override fun onUnblockClicked() {
+        blocked = false
+        render()
+    }
+
+    override fun onSelectionCancelled() {
+        selection = emptySet()
+        render()
+    }
+
+    override fun onSelectionActionClicked(action: SelectionAction) {
+        val keys = entries.filterIsInstance<PreviewEntry.Message>().map { it.key }.filter { it in selection }
+        when (action) {
+            SelectionAction.Copy -> onSelectionCancelled()
+            SelectionAction.Forward -> openForward(keys, photo = false)
+            SelectionAction.Delete -> openDelete(keys)
+        }
+    }
+
+    private fun onMessageMenuOutput(key: MessageKey, output: MessageMenuComponent.Output) {
+        closeMenu()
+        when (output) {
+            MessageMenuComponent.Output.Dismissed -> Unit
+            is MessageMenuComponent.Output.ReactionToggled -> toggleReaction(key, output.reaction.emoji)
+            MessageMenuComponent.Output.MoreReactions -> openEmojiPicker(key, query = "")
+            is MessageMenuComponent.Output.ActionClicked -> when (output.action) {
+                MessageMenuComponent.MessageAction.Reply -> onMessageSwiped(key)
+                MessageMenuComponent.MessageAction.Copy -> Unit
+                MessageMenuComponent.MessageAction.Forward ->
+                    openForward(listOf(key), photo = messageOf(key)?.body !is Body.Text)
+                MessageMenuComponent.MessageAction.Info -> openInfo(key)
+                MessageMenuComponent.MessageAction.Delete -> openDelete(listOf(key))
+                MessageMenuComponent.MessageAction.Select -> toggleSelection(key)
+            }
+        }
+    }
+
+    private fun onChatMenuOutput(output: ChatMenuComponent.Output) {
+        closeMenu()
+        if (output !is ChatMenuComponent.Output.ItemClicked) return
+        when (output.item) {
+            ChatMenuComponent.ChatMenuItem.ViewProfile -> onOutput(Output.OpenProfile(CHAT))
+            ChatMenuComponent.ChatMenuItem.Mute -> muted = true
+            ChatMenuComponent.ChatMenuItem.Unmute -> muted = false
+            ChatMenuComponent.ChatMenuItem.ClearHistory -> {
+                entries = emptyList()
+                selection = emptySet()
+                reply = null
+            }
+            ChatMenuComponent.ChatMenuItem.Block -> {
+                blocked = true
+                reply = null
+                entries = entries + PreviewEntry.Line(Item.System("block${nextKey++}", SystemEvent.Blocked, nextTime()))
+            }
+        }
+        render()
+    }
+
+    private fun openInfo(key: MessageKey) {
+        val message = messageOf(key) ?: return
+        val info = if (key == MessageKey("2")) {
+            PreviewMessageInfoComponent.SAMPLE
+        } else {
+            val at = Moment(DayLabel.Today, message.time)
+            val steps = when (message.status) {
+                MessageStatus.Sent -> listOf(MessageInfoComponent.StepKind.Sent)
+                MessageStatus.Delivered -> listOf(MessageInfoComponent.StepKind.Sent, MessageInfoComponent.StepKind.Delivered)
+                MessageStatus.Read -> MessageInfoComponent.StepKind.entries
+                else -> emptyList()
+            }
+            MessageInfoComponent.Model(
+                body = message.body,
+                mine = message.mine,
+                status = message.status,
+                at = at,
+                steps = steps.map { MessageInfoComponent.Step(it, at) },
+                transport = transport,
+                path = when (reach) {
+                    Reach.Nearby -> MessageInfoComponent.Path.Direct
+                    is Reach.ViaHops -> MessageInfoComponent.Path.ViaHops(reach.hops)
+                    is Reach.OutOfRange -> null
+                },
+            )
+        }
+        sheets.value = previewSlot(Sheet.Info(PreviewMessageInfoComponent(info, onDismissedCallback = ::closeSheet)))
+    }
+
+    private fun openEmojiPicker(key: MessageKey, query: String) {
+        val message = messageOf(key) ?: return
+        val picker = PreviewEmojiPickerComponent(
+            query = query,
+            mine = message.mineRx.toSet(),
+            onOutput = { output ->
+                closeSheet()
+                if (output is EmojiPickerComponent.Output.Toggled) toggleReaction(key, output.emoji)
+            },
+        )
+        sheets.value = previewSlot(Sheet.EmojiPicker(picker))
+    }
+
+    private fun openAttach(mode: PreviewAttachComponent.Mode) {
+        if (blocked) return
+        val attach = PreviewAttachComponent(mode) { output ->
+            closeSheet()
+            if (output is AttachComponent.Output.Sent) {
+                val album = PreviewEntry.Message(
+                    key = MessageKey("p${nextKey++}"),
+                    mine = true,
+                    body = albumOf(output.count, output.bytes, List(output.count) { TileState.Done }),
+                    time = nextTime(),
+                    status = MessageStatus.Sending,
+                )
+                entries = entries + album
+                render()
+            }
+        }
+        sheets.value = previewSlot(Sheet.Attach(attach))
+    }
+
+    private fun openForward(keys: List<MessageKey>, photo: Boolean) {
+        if (keys.isEmpty()) return
+        val forward = PreviewForwardComponent(photo = photo) { output ->
+            closeSheet()
+            if (output is ForwardComponent.Output.Sent) onSelectionCancelled()
+        }
+        sheets.value = previewSlot(Sheet.Forward(forward))
+    }
+
+    private fun openDelete(keys: List<MessageKey>) {
+        if (keys.isEmpty()) return
+        val dialog = PreviewDeleteMessagesComponent(count = keys.size, peer = SAM) { output ->
+            dialogs.value = ChildSlot()
+            if (output == DeleteMessagesComponent.Output.Deleted) {
+                entries = entries.filterNot { it is PreviewEntry.Message && it.key in keys }
+                selection = emptySet()
+                if (keys.any { it == reply }) reply = null
+                render()
+            }
+        }
+        dialogs.value = previewSlot(Dialog.DeleteMessages(dialog))
+    }
+
+    private fun openRecorder(phase: VoiceRecorderComponent.Phase) {
+        val component = PreviewVoiceRecorderComponent(phase) { output ->
+            recorder.value = ChildSlot()
+            if (output is VoiceRecorderComponent.Output.Sent) {
+                val sent = PreviewEntry.Message(
+                    key = MessageKey("p${nextKey++}"),
+                    mine = true,
+                    body = Body.Voice(output.duration, output.levels.takeLast(40), played = true, position = null, progress = null),
+                    time = nextTime(),
+                    status = if (reach is Reach.OutOfRange) MessageStatus.Queued else MessageStatus.Sending,
+                )
+                entries = entries + sent
+                render()
+            }
+        }
+        recorder.value = previewSlot(component)
+    }
+
+    private fun closeMenu() {
+        menus.value = ChildSlot()
+    }
+
+    private fun closeSheet() {
+        sheets.value = ChildSlot()
+    }
+
+    private fun toggleSelection(key: MessageKey) {
+        if (messageOf(key) == null) return
+        selection = if (key in selection) selection - key else selection + key
+        render()
+    }
+
+    private fun toggleReaction(key: MessageKey, emoji: String) =
+        updateMessage(key) { message ->
+            if (emoji in message.mineRx) {
+                message.copy(mineRx = message.mineRx - emoji, pendingRx = message.pendingRx - emoji)
+            } else {
+                message.copy(
+                    mineRx = message.mineRx + emoji,
+                    pendingRx = if (reach is Reach.OutOfRange) message.pendingRx + emoji else message.pendingRx,
+                )
+            }
+        }
+
+    private fun updateMessage(key: MessageKey, change: (PreviewEntry.Message) -> PreviewEntry.Message) {
+        entries = entries.map { if (it is PreviewEntry.Message && it.key == key) change(it) else it }
+        render()
+    }
+
+    private fun messageOf(key: MessageKey): PreviewEntry.Message? =
+        entries.firstOrNull { it is PreviewEntry.Message && it.key == key } as? PreviewEntry.Message
+
+    private fun nextTime(): String = "14:${(minute++).coerceAtMost(59)}"
+
+    private fun render() {
+        current.value = modelOf()
+    }
+
+    private fun modelOf(): Model {
+        val messages = entries.filterIsInstance<PreviewEntry.Message>()
+        val selected = messages.filter { it.key in selection }
+        return Model(
+            peer = Peer(name = SAM, initial = "S", colorIndex = 5, verified = true, favorite = true, muted = muted),
+            reach = reach,
+            transport = transport,
+            noPeers = noPeers,
+            canReply = !blocked,
+            items = itemsOf(messages),
+            composer = Composer(
+                text = text,
+                canSend = !blocked && MessageText.normalize(text) != null,
+                counter = counterOf(text),
+                reply = reply?.let { key -> messages.firstOrNull { it.key == key }?.let { Quote(it.key, it.mine, it.body) } },
+                toOutbox = reach is Reach.OutOfRange,
+                canAttach = true,
+                voice = voice,
+                blocked = blocked,
+            ),
+            selection = if (selected.isEmpty()) {
+                null
+            } else {
+                Selection(
+                    count = selected.size,
+                    actions = SelectionAction.entries,
+                    copyText = selected.mapNotNull { (it.body as? Body.Text)?.text }.joinToString("\n"),
+                )
+            },
+        )
+    }
+
+    private fun itemsOf(messages: List<PreviewEntry.Message>): List<Item> {
+        if (entries.isEmpty()) return emptyList()
+        val items = ArrayList<Item>(entries.size + 1)
+        items += Item.Day(DayLabel.Today)
+        for (entry in entries) {
+            items += when (entry) {
+                is PreviewEntry.Line -> entry.item
+                is PreviewEntry.Message -> Item.Message(
+                    key = entry.key,
+                    mine = entry.mine,
+                    body = entry.body,
+                    time = entry.time,
+                    status = entry.status,
+                    note = entry.note,
+                    quote = entry.quote?.let { key ->
+                        messages.firstOrNull { it.key == key }?.let { Quote(it.key, it.mine, it.body) }
+                    },
+                    reactions = reactionsOf(entry.peerRx, entry.mineRx, entry.pendingRx),
+                    selected = entry.key in selection,
+                    highlighted = entry.key == highlighted,
+                    sendAgain = entry.sendAgain,
+                )
+            }
+        }
+        return joinRuns(items)
+    }
+}
+
+private val CHAT = ChatId(1)
+private val SAM = PeerName(nickname = "Sam K.", code = "7C41")
+
+/** "Battery at 40%. I stay near the tent.": the message the design's menus and sheets open on. */
+private val BATTERY = MessageKey("3")
+
+/** A message or a line of the Preview list, with what the Preview can change on it. */
+private sealed interface PreviewEntry {
+    class Line(val item: Item) : PreviewEntry
+
+    data class Message(
+        val key: MessageKey,
+        val mine: Boolean,
+        val body: Body,
+        val time: String,
+        val status: MessageStatus? = null,
+        val note: Note? = null,
+        val quote: MessageKey? = null,
+        val peerRx: List<String> = emptyList(),
+        val mineRx: List<String> = emptyList(),
+        val pendingRx: Set<String> = emptySet(),
+        val sendAgain: Boolean = false,
+    ) : PreviewEntry
+}
+
+private fun text(key: String, mine: Boolean, text: String, time: String, status: MessageStatus? = null) =
+    PreviewEntry.Message(MessageKey(key), mine, Body.Text(text), time, status)
+
+private fun line(id: String, event: SystemEvent, time: String?) = PreviewEntry.Line(Item.System(id, event, time))
+
+/** The design's `base`: 1 in, 2 out (read), 3 in. */
+private fun base(): List<PreviewEntry.Message> = listOf(
+    text("1", mine = false, "Are you still at the camp?", "14:02"),
+    text("2", mine = true, "Yes, at the east side near the water point", "14:03", MessageStatus.Read)
+        .copy(note = Note.Read("14:04")),
+    text("3", mine = false, "Battery at 40%. I stay near the tent.", "14:05"),
+)
+
+/** The design's `more`: a file and two texts going out. */
+private fun more(): List<PreviewEntry.Message> = listOf(
+    PreviewEntry.Message(
+        key = MessageKey("4"),
+        mine = true,
+        body = Body.File("trail-map.pdf", bytes = 840_000, photo = false, transport = Transport.FastTransfer, transfer = null),
+        time = "14:06",
+        status = MessageStatus.Delivered,
+    ),
+    text("5", mine = true, "Good. Meet at the north gate at 18:00", "14:07", MessageStatus.Sent),
+    text("6", mine = true, "Bring the power bank", "14:08", MessageStatus.Sending),
+)
+
+private fun quoteReply() =
+    text("7", mine = true, "I bring the power bank", "14:09", MessageStatus.Sent).copy(quote = BATTERY)
+
+private fun albumOf(count: Int, bytes: Long, states: List<TileState>, ratio: Float? = null): Body.Album =
+    Body.Album(
+        count = count,
+        bytes = bytes,
+        tiles = states.take(4).mapIndexed { index, state ->
+            Tile(
+                state = state,
+                placeholder = (index * 3 + 1) % 8,
+                bytes = bytes / count,
+                doneBytes = if (state == TileState.Loading) bytes / count / 3 else null,
+                progress = if (state == TileState.Loading) 0.3f else null,
+            )
+        },
+        ratio = if (count == 1) ratio ?: (4f / 3f) else null,
+        downloaded = states.count { it == TileState.Done },
+    )
+
+private fun album(key: String, mine: Boolean, count: Int, time: String, status: MessageStatus?, ratio: Float? = null) =
+    PreviewEntry.Message(
+        key = MessageKey(key),
+        mine = mine,
+        body = albumOf(count, count * 4_000_000L, List(count) { TileState.Done }, ratio),
+        time = time,
+        status = status,
+    )
+
+private fun photoFile(note: Note?, transfer: Transfer?) = PreviewEntry.Message(
+    key = MessageKey("img"),
+    mine = false,
+    body = Body.File("IMG_2041.jpg", bytes = 18_000_000, photo = true, transport = Transport.FastTransfer, transfer = transfer),
+    time = "14:10",
+    note = note,
+)
+
+private fun entriesOf(state: PreviewChatComponent.State): List<PreviewEntry> {
+    val base = base()
+    val more = more()
+    return when (state) {
+        PreviewChatComponent.State.Normal,
+        PreviewChatComponent.State.Typing,
+        PreviewChatComponent.State.TypingLong,
+        PreviewChatComponent.State.Replying,
+        PreviewChatComponent.State.Muted,
+        -> base + more
+        PreviewChatComponent.State.Empty -> emptyList()
+        PreviewChatComponent.State.NoPeers -> base +
+            text("8", mine = true, "Meet at the north gate at 18:00", "14:07", MessageStatus.Queued)
+                .copy(note = Note.Queued(failsInHours = null))
+        PreviewChatComponent.State.OutOfRange -> base + listOf(
+            line("out", SystemEvent.WentOutOfRange, "14:20"),
+            text("8", mine = true, "Did you get the map photo?", "14:24", MessageStatus.Queued),
+            text("9", mine = true, "Reply when you are back in range", "14:25", MessageStatus.Queued)
+                .copy(note = Note.Queued(failsInHours = 47)),
+        )
+        PreviewChatComponent.State.Error -> base +
+            text("8", mine = true, "Meet at the north gate at 18:00", "13:58", MessageStatus.Failed)
+                .copy(note = Note.Failed, sendAgain = true)
+        PreviewChatComponent.State.LimitNear, PreviewChatComponent.State.LimitOver -> base + more.take(2)
+        PreviewChatComponent.State.ReplySent -> base + more + quoteReply()
+        PreviewChatComponent.State.QuoteJump -> base + quoteReply()
+        PreviewChatComponent.State.Reactions -> listOf(
+            base[0],
+            base[1].copy(peerRx = listOf(QuickReaction.ThumbsUp.emoji)),
+            base[2].copy(mineRx = listOf(QuickReaction.FoldedHands.emoji)),
+        ) + more
+        PreviewChatComponent.State.ReactionPending -> listOf(
+            base[0],
+            base[1],
+            base[2].copy(mineRx = listOf("🙏"), pendingRx = setOf("🙏")),
+            line("out", SystemEvent.WentOutOfRange, "14:20"),
+            text("9", mine = true, "Reply when you are back in range", "14:25", MessageStatus.Queued)
+                .copy(note = Note.Queued(failsInHours = 47)),
+        )
+        PreviewChatComponent.State.ReactionsMany -> listOf(
+            base[0],
+            base[1].copy(peerRx = listOf("👍", "🔥"), mineRx = listOf("👍")),
+            base[2].copy(peerRx = listOf("🙏"), mineRx = listOf("🙏", "🔥", "😂", "❤️", "🎉", "👀")),
+        ) + more
+        PreviewChatComponent.State.Unread -> base.drop(1) + more + listOf(
+            PreviewEntry.Line(Item.NewMessages(2)),
+            text("10", mine = false, "I see your torch from here", "14:12"),
+            text("11", mine = false, "Coming to the gate now", "14:13"),
+        )
+        PreviewChatComponent.State.Select -> base + more
+        PreviewChatComponent.State.Blocked -> base + line("block", SystemEvent.Blocked, "14:30")
+        PreviewChatComponent.State.Voice -> base + listOf(
+            PreviewEntry.Message(
+                key = MessageKey("v1"),
+                mine = false,
+                body = Body.Voice("0:21", VOICE_LEVELS, played = false, position = null, progress = null),
+                time = "14:31",
+            ),
+            PreviewEntry.Message(
+                key = MessageKey("v2"),
+                mine = true,
+                body = Body.Voice("0:12", VOICE_LEVELS, played = true, position = "0:05", progress = 0.4f),
+                time = "14:32",
+                status = MessageStatus.Delivered,
+            ),
+        )
+        PreviewChatComponent.State.Albums -> listOf(
+            album("a1", mine = true, 1, "14:10", MessageStatus.Delivered, ratio = 4f / 3f),
+            album("a2", mine = false, 2, "14:12", null),
+            album("a3", mine = true, 3, "14:14", MessageStatus.Sent),
+            album("a4", mine = false, 4, "14:16", null),
+            album("a6", mine = true, 6, "14:18", MessageStatus.Delivered),
+        )
+        PreviewChatComponent.State.AlbumTiles -> listOf(
+            text("t1", mine = false, "Photos from the trail", "14:20"),
+            PreviewEntry.Message(
+                key = MessageKey("t2"),
+                mine = false,
+                body = albumOf(
+                    count = 4,
+                    bytes = 14_000_000,
+                    states = listOf(TileState.Preview, TileState.Loading, TileState.Failed, TileState.Done),
+                ),
+                time = "14:20",
+            ),
+        )
+        PreviewChatComponent.State.AlbumQueued -> base.take(2) + listOf(
+            line("out", SystemEvent.WentOutOfRange, "14:20"),
+            PreviewEntry.Message(
+                key = MessageKey("q1"),
+                mine = true,
+                body = albumOf(2, 8_000_000, listOf(TileState.Queued, TileState.Queued)),
+                time = "14:24",
+                status = MessageStatus.Queued,
+                note = Note.Queued(failsInHours = 47),
+            ),
+        )
+        PreviewChatComponent.State.QueuedMedia -> base.take(2) + listOf(
+            PreviewEntry.Message(
+                key = MessageKey("q1"),
+                mine = true,
+                body = albumOf(1, 800_000, listOf(TileState.Queued), ratio = 4f / 3f),
+                time = "14:24",
+                status = MessageStatus.Queued,
+                note = Note.WaitsForNearby,
+            ),
+            PreviewEntry.Message(
+                key = MessageKey("q2"),
+                mine = true,
+                body = Body.File("water-points.pdf", bytes = 2_400_000, photo = false, transport = null, transfer = null),
+                time = "14:25",
+                status = MessageStatus.Queued,
+                note = Note.WaitsForNearby,
+            ),
+        )
+        PreviewChatComponent.State.MediaTransfer -> base.take(2) + photoFile(
+            note = null,
+            transfer = Transfer(
+                progress = 0.42f,
+                doneBytes = 7_600_000,
+                totalBytes = 18_000_000,
+                transport = Transport.FastTransfer,
+                waiting = false,
+                cancellable = true,
+            ),
+        )
+        PreviewChatComponent.State.MediaPaused -> base.take(2) + listOf(
+            line("out", SystemEvent.WentOutOfRange, "14:12"),
+            photoFile(note = Note.Paused, transfer = null),
+        )
+    }
+}
+
+private fun reachOf(state: PreviewChatComponent.State): Reach =
+    when (state) {
+        PreviewChatComponent.State.NoPeers -> Reach.OutOfRange(lastSeen = null)
+        PreviewChatComponent.State.OutOfRange,
+        PreviewChatComponent.State.ReactionPending,
+        PreviewChatComponent.State.AlbumQueued,
+        -> Reach.OutOfRange(lastSeen = "14:20")
+        PreviewChatComponent.State.MediaPaused -> Reach.OutOfRange(lastSeen = "14:12")
+        PreviewChatComponent.State.Error, PreviewChatComponent.State.QueuedMedia -> Reach.ViaHops(2)
+        else -> Reach.Nearby
+    }
+
+private fun transportOf(state: PreviewChatComponent.State): Transport? =
+    when (reachOf(state)) {
+        is Reach.OutOfRange -> null
+        is Reach.ViaHops -> Transport.Bluetooth
+        Reach.Nearby -> if (state == PreviewChatComponent.State.Empty) Transport.Bluetooth else Transport.FastTransfer
+    }
+
+private fun textOf(state: PreviewChatComponent.State): String =
+    when (state) {
+        PreviewChatComponent.State.Typing, PreviewChatComponent.State.Replying -> "On my way, 5 minutes"
+        PreviewChatComponent.State.TypingLong ->
+            "On my way. I take the path along the river, then past the water point and the first aid tent. " +
+                "If the bridge is closed I go round by the north gate. Wait for me at the tent."
+        PreviewChatComponent.State.LimitNear -> longText(3_784)
+        PreviewChatComponent.State.LimitOver -> longText(4_120)
+        else -> ""
+    }
+
+/** ASCII text of exactly [bytes] bytes that does not end in a space (the counter counts trimmed text). */
+private fun longText(bytes: Int): String {
+    val words = "Water points: east side, north gate, tent 7. "
+    val raw = words.repeat(bytes / words.length + 1).take(bytes)
+    return if (raw.last() == ' ') raw.dropLast(1) + "." else raw
+}
+
+private val VOICE_LEVELS: List<Float> = List(40) { i ->
+    listOf(0.25f, 0.6f, 0.9f, 0.5f, 0.35f, 0.8f, 1f, 0.45f)[i % 8] * if (i % 13 < 2) 0.4f else 1f
 }

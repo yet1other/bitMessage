@@ -1,0 +1,199 @@
+<resources>
+    <!-- C3 личный чат (shared/ui screens/chat): верхняя панель, список, пузыри, поле ввода, меню сообщения, запись голоса. -->
+
+    <!-- Верхняя панель -->
+    <string name="chat_back_to_chats">Назад к чатам</string>
+    <string name="chat_open_profile">Открыть профиль</string>
+    <string name="chat_header_verified">подтверждён</string>
+    <string name="chat_header_favorite">избранный</string>
+    <string name="chat_header_muted">Без звука</string>
+    <plurals name="chat_reach_hops">
+        <item quantity="one">Через %1$d узел</item>
+        <item quantity="few">Через %1$d узла</item>
+        <item quantity="many">Через %1$d узлов</item>
+        <item quantity="other">Через %1$d узла</item>
+    </plurals>
+    <string name="chat_reach_seen">Вне зоны, был в %1$s</string>
+    <string name="chat_transport_fast">Быстрая передача</string>
+
+    <!-- Панель выбора -->
+    <string name="chat_cancel_selection">Отменить выбор</string>
+    <plurals name="chat_selected">
+        <item quantity="one">Выбрано: %1$d</item>
+        <item quantity="few">Выбрано: %1$d</item>
+        <item quantity="many">Выбрано: %1$d</item>
+        <item quantity="other">Выбрано: %1$d</item>
+    </plurals>
+    <string name="chat_copy">Копировать</string>
+    <string name="chat_forward">Переслать</string>
+    <string name="chat_delete_on_phone">Удалить на этом телефоне</string>
+
+    <!-- Никого рядом -->
+    <string name="chat_no_peers_title">Рядом никого нет</string>
+    <string name="chat_no_peers_android">Новые сообщения ждут в Исходящих. Оптимизация батареи может остановить доставку в фоне.</string>
+    <string name="chat_no_peers_ios">Новые сообщения ждут в Исходящих. Когда приложение закрыто, доставка идёт медленнее.</string>
+
+    <!-- Дни -->
+    <string name="chat_day_today">Сегодня</string>
+    <string name="chat_day_yesterday">Вчера</string>
+    <string name="chat_day_date">%1$d %2$s</string>
+    <string name="chat_month_1">января</string>
+    <string name="chat_month_2">февраля</string>
+    <string name="chat_month_3">марта</string>
+    <string name="chat_month_4">апреля</string>
+    <string name="chat_month_5">мая</string>
+    <string name="chat_month_6">июня</string>
+    <string name="chat_month_7">июля</string>
+    <string name="chat_month_8">августа</string>
+    <string name="chat_month_9">сентября</string>
+    <string name="chat_month_10">октября</string>
+    <string name="chat_month_11">ноября</string>
+    <string name="chat_month_12">декабря</string>
+
+    <!-- Строки списка -->
+    <plurals name="chat_new_messages">
+        <item quantity="one">%1$d новое сообщение</item>
+        <item quantity="few">%1$d новых сообщения</item>
+        <item quantity="many">%1$d новых сообщений</item>
+        <item quantity="other">%1$d новых сообщения</item>
+    </plurals>
+    <string name="chat_system_out_of_range">%1$s вне зоны с %2$s</string>
+    <string name="chat_system_out_of_range_now">%1$s вне зоны</string>
+    <string name="chat_system_nearby">%1$s рядом. Отправляем фото и файлы</string>
+    <string name="chat_system_blocked">Вы заблокировали %1$s в %2$s</string>
+    <string name="chat_system_blocked_now">Вы заблокировали %1$s</string>
+
+    <!-- Пузыри (подписи для экранного диктора) -->
+    <string name="chat_you">Вы</string>
+    <string name="chat_bubble_label">%1$s: %2$s</string>
+    <string name="chat_selected_state">Выбрано</string>
+    <string name="chat_message_actions">Действия с сообщением</string>
+    <string name="chat_status_read">Прочитано</string>
+    <string name="chat_status_failed">Не доставлено</string>
+    <string name="chat_reactions_label">Реакции: %1$s</string>
+
+    <!-- Строки под пузырями -->
+    <string name="chat_note_read">Прочитано в %1$s</string>
+    <string name="chat_note_queued">В очереди в Исходящих</string>
+    <string name="chat_note_queued_fails">В очереди в Исходящих · срок истекает через %1$d ч</string>
+    <string name="chat_note_waits_photo">Фото уйдёт, когда %1$s будет рядом.</string>
+    <string name="chat_note_waits_photos">Фото уйдут, когда %1$s будет рядом.</string>
+    <string name="chat_note_waits_file">Файл уйдёт, когда %1$s будет рядом.</string>
+    <string name="chat_note_waits_message">Сообщение уйдёт, когда %1$s будет рядом.</string>
+    <string name="chat_note_failed">Не доставлено. Время ожидания в Исходящих истекло.</string>
+    <string name="chat_note_paused">Пауза: %1$s вне зоны. Продолжим, когда %1$s вернётся.</string>
+    <string name="chat_reachable_now">%1$s снова на связи.</string>
+    <string name="chat_send_again">Отправить снова</string>
+    <string name="chat_send_again_label">Отправить снова: %1$s</string>
+
+    <!-- Цитаты -->
+    <string name="chat_quote_label">Ответ для %1$s: %2$s</string>
+    <string name="chat_show_original">Показать исходное</string>
+
+    <!-- Реакции -->
+    <string name="chat_reaction_both">Вы и %1$s: %2$s. Дважды коснитесь, чтобы убрать свою</string>
+    <string name="chat_reaction_peer">%1$s: %2$s. Дважды коснитесь, чтобы добавить такую же</string>
+    <string name="chat_reaction_mine">Ваша реакция: %1$s. Дважды коснитесь, чтобы убрать</string>
+    <string name="chat_reaction_mine_pending">Ваша реакция: %1$s, ждёт доставки. Дважды коснитесь, чтобы убрать</string>
+    <string name="chat_emoji_thumbs_up">большой палец вверх</string>
+    <string name="chat_emoji_red_heart">красное сердце</string>
+    <string name="chat_emoji_joy">лицо со слезами радости</string>
+    <string name="chat_emoji_open_mouth">лицо с открытым ртом</string>
+    <string name="chat_emoji_cry">плачущее лицо</string>
+    <string name="chat_emoji_folded_hands">сложенные ладони</string>
+
+    <!-- Файлы, фото, альбомы, голос -->
+    <string name="chat_kind_photo">Фото</string>
+    <string name="chat_kind_file">Файл</string>
+    <string name="chat_kind_voice">Голосовое сообщение</string>
+    <string name="chat_file_label">Файл %1$s, %2$s</string>
+    <string name="chat_photo_label">Фото %1$s, %2$s</string>
+    <string name="chat_meta_join">%1$s · %2$s</string>
+    <string name="chat_size_decimal">,</string>
+    <string name="chat_size_b">%1$s Б</string>
+    <string name="chat_size_kb">%1$s КБ</string>
+    <string name="chat_size_mb">%1$s МБ</string>
+    <string name="chat_size_gb">%1$s ГБ</string>
+    <string name="chat_size_of">%1$s из %2$s</string>
+    <string name="chat_transfer_waiting">Ждём соединения</string>
+    <string name="chat_progress_download">Загрузка, %1$d процентов, %2$s</string>
+    <string name="chat_progress_upload">Отправка, %1$d процентов, %2$s</string>
+    <plurals name="chat_photos">
+        <item quantity="one">%1$d фото</item>
+        <item quantity="few">%1$d фото</item>
+        <item quantity="many">%1$d фото</item>
+        <item quantity="other">%1$d фото</item>
+    </plurals>
+    <plurals name="chat_album_sent">
+        <item quantity="one">Вы отправили %1$d фото, %2$s</item>
+        <item quantity="few">Вы отправили %1$d фото, %2$s</item>
+        <item quantity="many">Вы отправили %1$d фото, %2$s</item>
+        <item quantity="other">Вы отправили %1$d фото, %2$s</item>
+    </plurals>
+    <plurals name="chat_album_from">
+        <item quantity="one">%1$d фото от %2$s, %3$s</item>
+        <item quantity="few">%1$d фото от %2$s, %3$s</item>
+        <item quantity="many">%1$d фото от %2$s, %3$s</item>
+        <item quantity="other">%1$d фото от %2$s, %3$s</item>
+    </plurals>
+    <string name="chat_album_downloaded">Загружено: %1$d</string>
+    <string name="chat_album_more">+%1$d</string>
+    <string name="chat_voice_label">Голосовое сообщение, %1$s</string>
+    <string name="chat_voice_unplayed">Не прослушано</string>
+    <string name="chat_voice_position">%1$s / %2$s</string>
+
+    <!-- Поле ввода -->
+    <string name="chat_attach">Прикрепить фото или файл</string>
+    <string name="chat_composer_outbox">Сообщение (уйдёт в Исходящие)</string>
+    <string name="chat_composer_label">Сообщение для %1$s</string>
+    <string name="chat_send_message">Отправить сообщение</string>
+    <string name="chat_send_too_long">Отправить сообщение. Слишком длинное</string>
+    <string name="chat_counter_left">Осталось %1$d</string>
+    <string name="chat_counter_over">−%1$d</string>
+    <plurals name="chat_counter_left_label">
+        <item quantity="one">Остался %1$d символ</item>
+        <item quantity="few">Осталось %1$d символа</item>
+        <item quantity="many">Осталось %1$d символов</item>
+        <item quantity="other">Осталось %1$d символа</item>
+    </plurals>
+    <plurals name="chat_counter_over_label">
+        <item quantity="one">На %1$d символ больше лимита</item>
+        <item quantity="few">На %1$d символа больше лимита</item>
+        <item quantity="many">На %1$d символов больше лимита</item>
+        <item quantity="other">На %1$d символа больше лимита</item>
+    </plurals>
+    <string name="chat_too_long">Слишком длинное. Сократите его или отправьте двумя частями.</string>
+    <string name="chat_record_voice">Записать голосовое сообщение</string>
+    <string name="chat_voice_unavailable_label">Голосовые сообщения. Пока недоступны</string>
+    <string name="chat_voice_unavailable">Голосовые сообщения пока недоступны</string>
+    <string name="chat_replying_to">Ответ для %1$s: %2$s</string>
+    <string name="chat_cancel_reply">Отменить ответ</string>
+    <string name="chat_blocked_title">Вы заблокировали %1$s</string>
+    <string name="chat_blocked_body">%1$s не может писать вам и не видит ваше фото.</string>
+    <string name="chat_unblock">Разблокировать</string>
+    <string name="chat_scroll_latest">К последнему сообщению</string>
+
+    <!-- Меню сообщения -->
+    <string name="chat_menu_close">Закрыть действия с сообщением</string>
+    <string name="chat_menu_react">Реакция: %1$s</string>
+    <string name="chat_menu_remove_reaction">Убрать вашу реакцию: %1$s</string>
+    <string name="chat_menu_more_reactions">Другие реакции</string>
+    <string name="chat_action_reply">Ответить</string>
+    <string name="chat_action_info">Сведения</string>
+    <string name="chat_action_select">Выбрать</string>
+
+    <!-- Запись голоса -->
+    <string name="chat_rec_hold">Удерживайте для записи…</string>
+    <string name="chat_rec_cancel">Отмена</string>
+    <string name="chat_rec_release_cancel">Отпустите для отмены</string>
+    <string name="chat_rec_lock">Сдвиньте вверх, чтобы записывать без рук</string>
+    <string name="chat_rec_recording">Идёт запись, %1$s</string>
+    <string name="chat_rec_locked">Запись без рук</string>
+    <string name="chat_rec_delete">Удалить запись</string>
+    <string name="chat_rec_stop">Остановить запись</string>
+    <string name="chat_rec_send">Отправить голосовое сообщение</string>
+    <string name="chat_rec_play">Прослушать запись</string>
+    <string name="chat_rec_pause">Пауза</string>
+    <string name="chat_rec_record_more">Дописать</string>
+    <string name="chat_rec_review">Запись, %1$s. Готово к отправке</string>
+</resources>

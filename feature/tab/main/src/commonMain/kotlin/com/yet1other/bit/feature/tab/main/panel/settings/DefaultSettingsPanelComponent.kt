@@ -10,7 +10,7 @@ import com.arkivanov.decompose.router.panels.childPanels
 import com.arkivanov.decompose.router.panels.dismissDetails
 import com.arkivanov.decompose.router.panels.setMode
 import com.arkivanov.decompose.value.Value
-import com.yet1other.bit.feature.tab.settings.about.AboutComponent
+import com.yet1other.bit.feature.tab.settings.page.about.AboutComponent
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent.Page
 import dev.zacsweers.metro.Inject

@@ -1,67 +1,68 @@
 package com.yet1other.bit.resources
 
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.Color
 
-/** The brand palette: change these and every screen follows. */
-object AppColors {
-    val Primary = Color(0xFF3D5AFE)
-    val PrimaryDark = Color(0xFF8C9EFF)
-}
-
-private val LightColors = lightColorScheme(primary = AppColors.Primary)
-private val DarkColors = darkColorScheme(primary = AppColors.PrimaryDark)
-
+/**
+ * The app theme: Material 3 Expressive with the design's tokens (colors, type, shapes) and the expressive
+ * motion scheme. With [reduceMotion] (iOS Reduce Motion, Android "Remove animations") the motion scheme is
+ * [ReducedMotionScheme]: no movement, short linear fades. shared/ui reads the platform setting with
+ * rememberReduceMotion() and passes it here.
+ */
 @Composable
 fun AppTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalDarkTheme provides darkTheme) {
-        MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+    CompositionLocalProvider(
+        LocalDarkTheme provides darkTheme,
+        LocalReduceMotion provides reduceMotion,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = if (darkTheme) AppDarkColorScheme else AppLightColorScheme,
+            motionScheme = if (reduceMotion) ReducedMotionScheme else MotionScheme.expressive(),
+            shapes = AppShapes,
+            typography = AppTypography,
             content = content,
         )
     }
 }
 
-/** True inside a dark [AppTheme]. */
+/** True inside a dark [AppTheme] (identity colours and other non-scheme colours pick their variant). */
 val LocalDarkTheme = staticCompositionLocalOf { false }
 
-/** A container colour and its content colour. */
-data class IdentityColor(val container: Color, val onContainer: Color)
+/** True when the platform asks for reduced motion; set by [AppTheme]. */
+val LocalReduceMotion = staticCompositionLocalOf { false }
 
 /**
- * The identity palette of the design (`theme/identity.css`, approved app tokens): 8 hues 45° apart, tone 80/10
- * in light, 30/90 in dark. Index = first fingerprint byte mod 8, so a person has the same colour on every phone.
+ * Motion for reduce motion (A11y-motion canvas): spatial motion jumps to the end state, effects are linear
+ * fades of 100 to 150 ms that never bounce. M3 components read it through MaterialTheme.motionScheme.
  */
-object IdentityColors {
-    private val light = listOf(
-        IdentityColor(Color(0xFFFFB2BC), Color(0xFF3B0714)),
-        IdentityColor(Color(0xFFFFB783), Color(0xFF301400)),
-        IdentityColor(Color(0xFFD9C76F), Color(0xFF211B00)),
-        IdentityColor(Color(0xFFA2D399), Color(0xFF002203)),
-        IdentityColor(Color(0xFF81D5CD), Color(0xFF00201E)),
-        IdentityColor(Color(0xFF90CEF4), Color(0xFF001E2C)),
-        IdentityColor(Color(0xFFBCC3FF), Color(0xFF0D154B)),
-        IdentityColor(Color(0xFFE9B5EF), Color(0xFF300A39)),
-    )
-    private val dark = listOf(
-        IdentityColor(Color(0xFF72333E), Color(0xFFFFD9DD)),
-        IdentityColor(Color(0xFF6D390B), Color(0xFFFFDCC5)),
-        IdentityColor(Color(0xFF524700), Color(0xFFF6E388)),
-        IdentityColor(Color(0xFF255023), Color(0xFFBDF0B3)),
-        IdentityColor(Color(0xFF00504B), Color(0xFF9DF2E9)),
-        IdentityColor(Color(0xFF004C69), Color(0xFFC4E7FF)),
-        IdentityColor(Color(0xFF3B4279), Color(0xFFDFE0FF)),
-        IdentityColor(Color(0xFF603768), Color(0xFFFDD6FF)),
-    )
+object ReducedMotionScheme : MotionScheme {
+    /** Fast fades (sheets, dialogs, menus). */
+    const val FastFadeMillis = 100
 
-    fun of(index: Int, dark: Boolean): IdentityColor = (if (dark) this.dark else light)[index.mod(8)]
+    /** Every other fade. */
+    const val FadeMillis = 150
+
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
+
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
+
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
+
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = tween(FadeMillis, easing = LinearEasing)
+
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = tween(FastFadeMillis, easing = LinearEasing)
+
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = tween(FadeMillis, easing = LinearEasing)
 }

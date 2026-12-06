@@ -26,6 +26,12 @@ kotlin {
             api(projects.feature.tab.people)
             api(projects.feature.tab.outbox)
             api(projects.feature.tab.settings)
+            api(projects.feature.profile)
+            api(projects.feature.groupchat)
+            api(projects.feature.live)
+            api(projects.feature.media)
+            api(projects.feature.wipe)
+            api(projects.feature.pairing)
             api(libs.bundles.decompose)
             // Not exposed: they contribute bindings to the graph, which provides their platform parts.
             implementation(projects.core.common)

@@ -1,0 +1,465 @@
+package com.yet1other.bit.ui.screens.chat.component
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.yet1other.bit.feature.chat.ChatComponent.Body
+import com.yet1other.bit.feature.chat.ChatComponent.Item
+import com.yet1other.bit.feature.chat.ChatComponent.Note
+import com.yet1other.bit.feature.chat.ChatComponent.Quote
+import com.yet1other.bit.feature.chat.ChatComponent.Reactions
+import com.yet1other.bit.resources.*
+import com.yet1other.bit.ui.common.ReactionChipItem
+import com.yet1other.bit.ui.common.ReactionChipRow
+import com.yet1other.bit.ui.common.ReactionOverflowChip
+import com.yet1other.bit.ui.common.focusRing
+import com.yet1other.bit.ui.common.rememberAppMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+import kotlin.math.roundToInt
+
+/** Swipe distance that replies (Motion specimens: 56 dp), and how far the row follows the finger. */
+private val SwipeThreshold = 56.dp
+private val SwipeMax = 72.dp
+
+/**
+ * One message in the list: the quote it answers, the bubble, reaction chips overlapping the bubble's lower
+ * edge, the note ("Queued in the Outbox") and "Send again". Aligned to its side with 16 dp page margins; a
+ * selected message gets a full-width primary 12 % band. Swipe toward the end replies when [canReply]
+ * (threshold 56 dp, a tick, then the row springs back). Long press opens the menu: [onLongPress] gets the
+ * bubble's coordinates so the menu can lift it in place.
+ *
+ * Screen readers get the bubble as one element ("Sam: Are you still at the camp? 14:02.") with Reply as a
+ * custom action and "Message actions" as the long-press action; the quote, chips and Send again are their
+ * own buttons.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MessageRow(
+    message: Item.Message,
+    peerName: String,
+    canReply: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongPress: (LayoutCoordinates?) -> Unit,
+    onReply: () -> Unit,
+    onQuoteClick: () -> Unit,
+    onReactionClick: (String) -> Unit,
+    onMoreReactionsClick: () -> Unit,
+    onSendAgainClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = rememberAppMotion()
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val swipe = remember { Animatable(0f) }
+    val coordinates = remember { CoordinatesHolder() }
+    val currentOnReply by rememberUpdatedState(onReply)
+    val swipeEnabled = canReply && !selecting
+
+    val label = messageLabel(message, peerName)
+    val actionsLabel = stringResource(Res.string.chat_message_actions)
+    val replyLabel = stringResource(Res.string.chat_action_reply)
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val highlight = rememberHighlightAlpha(message.highlighted)
+    val shape = BubbleDefaults.shape(message.mine, message.joined)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (message.selected) Modifier.background(colors.primary.copy(alpha = 0.12f)) else Modifier)
+            .then(
+                if (swipeEnabled) {
+                    Modifier.pointerInput(rtl) {
+                        val threshold = SwipeThreshold.toPx()
+                        val max = SwipeMax.toPx()
+                        var offset = 0f
+                        var crossed = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                offset = swipe.value
+                                crossed = false
+                            },
+                            onDragEnd = {
+                                if (crossed) currentOnReply()
+                                scope.launch { swipe.animateTo(0f, motion.fastSpatial()) }
+                            },
+                            onDragCancel = { scope.launch { swipe.animateTo(0f, motion.fastSpatial()) } },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume()
+                                offset = (offset + if (rtl) -amount else amount).coerceIn(0f, max)
+                                val target = offset
+                                scope.launch { swipe.snapTo(target) }
+                                if (!crossed && target >= threshold) {
+                                    crossed = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                } else if (crossed && target < threshold) {
+                                    crossed = false
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        // The reply icon waits 32 dp before the start edge and comes in with the row (state read in layout/draw).
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset { IntOffset((swipe.value - 32.dp.toPx()).roundToInt(), 0) }
+                .graphicsLayer { alpha = (swipe.value / SwipeThreshold.toPx()).coerceIn(0f, 1f) }
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(colors.secondaryContainer)
+                .clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(Res.drawable.ic_reply),
+                contentDescription = null,
+                tint = colors.onSecondaryContainer,
+                modifier = Modifier.size(AppTokens.Size.iconMedium),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipe.value.roundToInt(), 0) }
+                .padding(horizontal = 16.dp),
+            horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            message.quote?.let { QuoteBlock(it, peerName, onQuoteClick) }
+            MessageBubble(
+                body = message.body,
+                mine = message.mine,
+                time = message.time,
+                status = message.status,
+                joined = message.joined,
+                modifier = Modifier
+                    .onGloballyPositioned { coordinates.value = it }
+                    .focusRing(focused, shape, colors.primary)
+                    .focusRing(highlight > 0f, shape, colors.primary.copy(alpha = highlight), width = 2.dp)
+                    .clip(shape)
+                    .combinedClickable(
+                        interactionSource = interactions,
+                        indication = ripple(),
+                        onLongClickLabel = actionsLabel,
+                        onLongClick = { onLongPress(coordinates.value) },
+                        onClick = onClick,
+                    )
+                    .semantics {
+                        contentDescription = label
+                        if (selecting) selected = message.selected
+                        if (swipeEnabled) {
+                            customActions = listOf(CustomAccessibilityAction(replyLabel) { onReply(); true })
+                        }
+                    },
+            )
+            message.reactions?.let { reactions ->
+                MessageReactions(
+                    reactions = reactions,
+                    peerName = peerName,
+                    onReactionClick = onReactionClick,
+                    onMoreClick = onMoreReactionsClick,
+                    modifier = Modifier.overlapAbove(12.dp),
+                )
+            }
+            message.note?.let { NoteLine(it, message.body, peerName) }
+            if (message.sendAgain) SendAgainRow(message.body, peerName, onSendAgainClick)
+        }
+    }
+}
+
+/** Lays the content out [amount] higher than its place, taking that much less height (CSS negative margin). */
+private fun Modifier.overlapAbove(amount: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val shift = amount.roundToPx()
+    layout(placeable.width, (placeable.height - shift).coerceAtLeast(0)) {
+        placeable.place(0, -shift)
+    }
+}
+
+/** The tapped quote's original: a 2 dp primary outline for 1 s that fades (instant on and off under reduce motion). */
+@Composable
+private fun rememberHighlightAlpha(highlighted: Boolean): Float {
+    val motion = rememberAppMotion()
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(highlighted) {
+        if (!highlighted) {
+            alpha.snapTo(0f)
+            return@LaunchedEffect
+        }
+        alpha.snapTo(1f)
+        delay(HIGHLIGHT_MILLIS)
+        if (motion.reduceMotion) alpha.snapTo(0f) else alpha.animateTo(0f, tween(300, easing = LinearEasing))
+    }
+    return alpha.value
+}
+
+private const val HIGHLIGHT_MILLIS = 1_000L
+
+private class CoordinatesHolder {
+    var value: LayoutCoordinates? = null
+}
+
+/** "You: Yes, at the east side. 14:03. Read 14:04." with the status, note and reactions in words. */
+@Composable
+private fun messageLabel(message: Item.Message, peerName: String): String {
+    val sender = if (message.mine) stringResource(Res.string.chat_you) else peerName
+    val content = bodyLabel(message.body, message.mine, peerName)
+    val main = if (message.body is Body.Album) content else stringResource(Res.string.chat_bubble_label, sender, content)
+    val note = message.note
+    val status = message.status?.takeIf { note !is Note.Read && note !is Note.Queued }?.let { statusText(it) }
+    val noteText = note?.let { noteText(it, message.body, peerName) }
+    val reactions = message.reactions?.let { reactions ->
+        val names = reactions.chips.map { emojiName(it.emoji) }
+        val more = if (reactions.more > 0) pluralStringResource(Res.plurals.common_reactions_more, reactions.more, reactions.more) else null
+        stringResource(Res.string.chat_reactions_label, (names + listOfNotNull(more)).joinToString(", "))
+    }
+    val selected = if (message.selected) stringResource(Res.string.chat_selected_state) else null
+    return spokenLine(selected, main, message.time, status, noteText, reactions)
+}
+
+/** What a body says to a screen reader: the text, "File trail-map.pdf, 840 KB, Fast transfer", the album line. */
+@Composable
+internal fun bodyLabel(body: Body, mine: Boolean, peerName: String): String = when (body) {
+    is Body.Text -> body.text
+    is Body.File -> {
+        val size = body.transport?.let { stringResource(Res.string.chat_meta_join, bytesText(body.bytes), transportText(it)) }
+            ?: bytesText(body.bytes)
+        stringResource(if (body.photo) Res.string.chat_photo_label else Res.string.chat_file_label, body.name, size)
+    }
+    is Body.Album -> {
+        val size = bytesText(body.bytes)
+        if (mine) {
+            pluralStringResource(Res.plurals.chat_album_sent, body.count, body.count, size)
+        } else {
+            spokenLine(
+                pluralStringResource(Res.plurals.chat_album_from, body.count, body.count, peerName, size),
+                stringResource(Res.string.chat_album_downloaded, body.downloaded),
+            )
+        }
+    }
+    is Body.Voice -> spokenLine(
+        stringResource(Res.string.chat_voice_label, body.duration),
+        if (!mine && !body.played) stringResource(Res.string.chat_voice_unplayed) else null,
+    )
+}
+
+@Composable
+private fun noteText(note: Note, body: Body, peerName: String): String = when (note) {
+    is Note.Read -> stringResource(Res.string.chat_note_read, note.time)
+    is Note.Queued -> note.failsInHours?.let { stringResource(Res.string.chat_note_queued_fails, it) }
+        ?: stringResource(Res.string.chat_note_queued)
+    Note.WaitsForNearby -> stringResource(
+        when {
+            body is Body.File && body.photo -> Res.string.chat_note_waits_photo
+            body is Body.File -> Res.string.chat_note_waits_file
+            body is Body.Album && body.count == 1 -> Res.string.chat_note_waits_photo
+            body is Body.Album -> Res.string.chat_note_waits_photos
+            else -> Res.string.chat_note_waits_message
+        },
+        peerName,
+    )
+    Note.Failed -> stringResource(Res.string.chat_note_failed)
+    Note.Paused -> stringResource(Res.string.chat_note_paused, peerName)
+}
+
+/** The small line under a bubble; Failed in the error colour. Part of the bubble's label, so hidden here. */
+@Composable
+private fun NoteLine(note: Note, body: Body, peerName: String) {
+    Text(
+        text = noteText(note, body, peerName),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (note is Note.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics { },
+    )
+}
+
+/** "Sam is reachable now." and a small text button "Send again" (send icon). */
+@Composable
+private fun SendAgainRow(body: Body, peerName: String, onClick: () -> Unit) {
+    val label = stringResource(Res.string.chat_send_again_label, bodySummary(body))
+    FlowRow(
+        modifier = Modifier.padding(start = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            stringResource(Res.string.chat_reachable_now, peerName),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+            onClick = onClick,
+            contentPadding = ButtonDefaults.SmallContentPadding,
+            modifier = Modifier.semantics { contentDescription = label },
+        ) {
+            Icon(painterResource(Res.drawable.ic_send), contentDescription = null, modifier = Modifier.size(ButtonDefaults.SmallIconSize))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text(stringResource(Res.string.chat_send_again), modifier = Modifier.clearAndSetSemantics { })
+        }
+    }
+}
+
+/**
+ * The quote above a reply: reply icon, who and one line of the original on surface-container-highest,
+ * 48 dp minimum height. A tap shows the original ([onClick]); the list scrolls to it.
+ */
+@Composable
+internal fun QuoteBlock(quote: Quote, peerName: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val who = if (quote.mine) stringResource(Res.string.chat_you) else peerName
+    val text = bodySummary(quote.body)
+    val label = stringResource(Res.string.chat_quote_label, who, text)
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(AppTokens.Corner.medium)
+    Row(
+        modifier = modifier
+            .widthIn(max = BubbleDefaults.MaxWidth)
+            .heightIn(min = AppTokens.Size.touchTarget)
+            .focusRing(focused, shape, colors.primary)
+            .clip(shape)
+            .background(colors.surfaceContainerHighest)
+            .clickable(
+                interactionSource = interactions,
+                indication = ripple(),
+                onClickLabel = stringResource(Res.string.chat_show_original),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .clearAndSetSemantics {
+                contentDescription = label
+            }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painterResource(Res.drawable.ic_reply),
+            contentDescription = null,
+            tint = colors.onSurface,
+            modifier = Modifier.size(AppTokens.Size.iconMedium),
+        )
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(who, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1)
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Reaction chips under a bubble: up to 5, else 4 and "+N" ([Reactions.more], opens who reacted). Each chip
+ * is a button labelled as the design says ("Sam reacted thumbs up. Double tap to add the same").
+ */
+@Composable
+internal fun MessageReactions(
+    reactions: Reactions,
+    peerName: String,
+    onReactionClick: (String) -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val items = reactions.chips.map { chip ->
+        val name = emojiName(chip.emoji)
+        val description = when {
+            chip.mine && chip.count > 1 -> stringResource(Res.string.chat_reaction_both, peerName, name)
+            chip.mine && chip.pending -> stringResource(Res.string.chat_reaction_mine_pending, name)
+            chip.mine -> stringResource(Res.string.chat_reaction_mine, name)
+            else -> stringResource(Res.string.chat_reaction_peer, peerName, name)
+        }
+        ReactionChipItem(
+            key = chip.emoji,
+            emoji = chip.emoji,
+            count = chip.count,
+            selected = chip.mine,
+            contentDescription = description,
+            pending = chip.pending,
+        )
+    }
+    Row(
+        modifier = modifier.padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ReactionChipRow(
+            items = items,
+            onChipClick = { onReactionClick(it.emoji) },
+            onOverflowClick = onMoreClick,
+            maxChips = Int.MAX_VALUE,
+        )
+        if (reactions.more > 0) ReactionOverflowChip(reactions.more, onClick = onMoreClick)
+    }
+}

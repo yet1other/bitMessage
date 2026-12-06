@@ -1,35 +1,118 @@
 package com.yet1other.bit.feature.tab.chats
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.router.slot.ChildSlot
+import com.arkivanov.decompose.router.slot.SlotNavigation
+import com.arkivanov.decompose.router.slot.activate
+import com.arkivanov.decompose.router.slot.childSlot
+import com.arkivanov.decompose.router.slot.dismiss
+import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.operator.map
 import com.arkivanov.mvikotlin.core.instancekeeper.getStore
 import com.yet1other.bit.common.decompose.asValue
 import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.ChatAction
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.FabAction
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.Output
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.Page
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.SectionKind
+import com.yet1other.bit.feature.tab.chats.ChatsComponent.Sheet
 import com.yet1other.bit.feature.tab.chats.mapper.toModel
+import com.yet1other.bit.feature.tab.chats.mapper.toNetworkSheetModel
+import com.yet1other.bit.feature.tab.chats.sheet.network.NetworkSheetComponent
+import com.yet1other.bit.feature.tab.chats.store.ChatsStore
 import com.yet1other.bit.feature.tab.chats.store.ChatsStoreFactory
 import dev.zacsweers.metro.Inject
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.Serializable
+import kotlin.time.Clock
 
+/**
+ * M2: private chats, search, the network chip and its sheet, the Bluetooth card. The Model leaves out what the
+ * domain cannot do yet ([ChatsComponent.Model.actions], [ChatsComponent.Model.fab], Live area, archive, snackbars),
+ * so the intents for them are never called from the UI and do nothing here.
+ */
 internal class DefaultChatsComponent(
     componentContext: ComponentContext,
     storeFactory: ChatsStoreFactory,
-    private val onOutput: (ChatsComponent.Output) -> Unit,
+    private val networkSheet: NetworkSheetComponent.Factory,
+    private val onOutput: (Output) -> Unit,
 ) : ChatsComponent, ComponentContext by componentContext {
 
     // Retained across configuration changes (instanceKeeper) and disposed with the component.
     private val store = instanceKeeper.getStore { storeFactory.create() }
     private val zone = TimeZone.currentSystemDefault()
+    private val sheetNavigation = SlotNavigation<SheetConfig>()
 
-    override val model: Value<ChatsComponent.Model> = store.asValue().map { it.toModel(zone) }
+    override val model: Value<ChatsComponent.Model> = store.asValue().map { it.toModel(zone, Clock.System.now()) }
 
-    override fun onChatClicked(id: ChatId) = onOutput(ChatsComponent.Output.OpenChat(id))
+    override val sheetSlot: Value<ChildSlot<*, Sheet>> = childSlot(
+        source = sheetNavigation,
+        serializer = SheetConfig.serializer(),
+        key = "sheet",
+        handleBackButton = true,
+        childFactory = ::sheet,
+    )
+
+    /** No archive yet (see ArchiveComponent), so the page never opens. */
+    override val pageSlot: Value<ChildSlot<*, Page>> = MutableValue(ChildSlot<Nothing, Page>())
+
+    private fun sheet(config: SheetConfig, context: ComponentContext): Sheet =
+        when (config) {
+            SheetConfig.Network -> Sheet.Network(
+                networkSheet(context, store.asValue().map { it.toNetworkSheetModel() }) { output ->
+                    when (output) {
+                        // Settings > Network comes with M3; the Model keeps its button hidden until then.
+                        NetworkSheetComponent.Output.Close, NetworkSheetComponent.Output.OpenNetworkSettings ->
+                            sheetNavigation.dismiss()
+                    }
+                },
+            )
+        }
+
+    override fun onSearchChanged(query: String) = store.accept(ChatsStore.Intent.Search(query))
+
+    override fun onChatClicked(id: ChatId) = onOutput(Output.OpenChat(id))
+
+    override fun onChatLongClicked(id: ChatId) = Unit
+
+    override fun onChatAction(id: ChatId, action: ChatAction) = Unit
+
+    override fun onSelectionAction(action: ChatAction) = Unit
+
+    override fun onSelectionCancelled() = Unit
+
+    override fun onSectionClicked(kind: SectionKind) = store.accept(ChatsStore.Intent.ToggleSection(kind))
+
+    override fun onNetworkClicked() = sheetNavigation.activate(SheetConfig.Network)
+
+    override fun onBluetoothActionClicked() = store.accept(ChatsStore.Intent.FixBluetooth)
+
+    override fun onLiveAreaClicked() = Unit
+
+    override fun onArchivedClicked() = Unit
+
+    override fun onFabActionClicked(action: FabAction) = Unit
+
+    override fun onSnackbarActionClicked() = Unit
+
+    override fun onSnackbarDismissed() = Unit
+
+    override fun onSheetDismissed() = sheetNavigation.dismiss()
+
+    @Serializable
+    private sealed interface SheetConfig {
+        @Serializable
+        data object Network : SheetConfig
+    }
 }
 
 @Inject
 internal class ChatsComponentFactory(
     private val storeFactory: ChatsStoreFactory,
+    private val networkSheet: NetworkSheetComponent.Factory,
 ) : ChatsComponent.Factory {
-    override fun invoke(componentContext: ComponentContext, onOutput: (ChatsComponent.Output) -> Unit): ChatsComponent =
-        DefaultChatsComponent(componentContext, storeFactory, onOutput)
+    override fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): ChatsComponent =
+        DefaultChatsComponent(componentContext, storeFactory, networkSheet, onOutput)
 }

@@ -1,0 +1,98 @@
+package com.yet1other.bit.feature.profile.store
+
+import com.arkivanov.mvikotlin.core.utils.isAssertOnMainThreadEnabled
+import com.arkivanov.mvikotlin.main.store.DefaultStoreFactory
+import com.yet1other.bit.domain.chat.ChatHeader
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.ChatMessage
+import com.yet1other.bit.domain.chat.ChatRepository
+import com.yet1other.bit.domain.chat.ChatSummary
+import com.yet1other.bit.domain.chat.SendResult
+import com.yet1other.bit.feature.profile.ProfileComponent
+import com.yet1other.bit.feature.profile.mapper.toModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProfileStoreTest {
+
+    private val header = MutableStateFlow<ChatHeader?>(ChatHeader(ChatId(1), "7C41", nearby = true))
+    private val repository = object : ChatRepository {
+        override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
+        override fun chat(id: ChatId): Flow<ChatHeader?> = header
+        override fun messages(id: ChatId): Flow<List<ChatMessage>> = emptyFlow()
+        override suspend fun sendText(chat: ChatId, text: String): SendResult = SendResult.Committed
+    }
+    private lateinit var store: ProfileStore
+
+    @BeforeTest
+    fun setUp() {
+        isAssertOnMainThreadEnabled = false
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        store = ProfileStoreFactory(DefaultStoreFactory(), repository).create(ChatId(1))
+    }
+
+    @AfterTest
+    fun tearDown() {
+        store.dispose()
+        Dispatchers.resetMain()
+        isAssertOnMainThreadEnabled = true
+    }
+
+    @Test
+    fun thePeerHasItsCodeColourAndReach() {
+        val model = store.state.toModel()
+
+        assertEquals("7C41", model.peer.code)
+        assertNull(model.peer.nickname)
+        assertEquals("7", model.peer.initial)
+        assertEquals(0x7C % 8, model.peer.colorIndex)
+        assertEquals(ProfileComponent.Reach.Nearby, model.reach)
+    }
+
+    @Test
+    fun itFollowsTheReach() {
+        header.value = ChatHeader(ChatId(1), "7C41", nearby = false)
+
+        assertEquals(ProfileComponent.Reach.OutOfRange(lastSeen = null), store.state.toModel().reach)
+    }
+
+    @Test
+    fun todayOnlyMessageWorksAndTrustIsUnknown() {
+        val model = store.state.toModel()
+
+        assertEquals(
+            listOf(ProfileComponent.ActionButton(ProfileComponent.ProfileAction.Message, enabled = true, on = false)),
+            model.actions,
+        )
+        assertEquals(ProfileComponent.Trust.Unknown, model.trust)
+        assertNull(model.fingerprint)
+        assertNull(model.fastTransfer)
+        assertNull(model.block)
+        assertFalse(model.hasMenu)
+        assertFalse(model.peer.verified)
+    }
+
+    @Test
+    fun aGoneChatCannotBeMessaged() {
+        header.value = null
+
+        val model = store.state.toModel()
+
+        assertTrue(model.actions.none { it.enabled })
+        assertEquals("?", model.peer.initial)
+    }
+}

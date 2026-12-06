@@ -1,0 +1,89 @@
+package com.yet1other.bit.feature.chat.voice
+
+import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.value.Value
+import com.yet1other.bit.domain.chat.ChatId
+
+/**
+ * The voice recorder that replaces the composer row while the mic is held (Voice-recorder.dc.html, phases 2-6).
+ * Hold to record and release to send; slide left past 120 dp to cancel; slide up 80 dp to lock (Delete, Pause,
+ * Send); Pause or 60 s stops into review (play, Delete, record more, Send). Never sends by itself. Screen readers
+ * start straight in [Phase.Locked].
+ *
+ * Beyond the code: ADR-017 keeps the mic disabled until after the beta (a voice message is a FILE_OFFER with media
+ * kind audio; direct link only, ADR-023; the voice ADR decides codec and size). No Default. The finger tracking,
+ * the level ring and the haptics are UI; the component holds the phase and what the recording has.
+ */
+interface VoiceRecorderComponent {
+    val model: Value<Model>
+
+    /** The finger is up: sends while [Phase.Recording]; cancels while [Phase.SlideToCancel]. */
+    fun onReleased()
+
+    /** The finger crossed 120 dp to the left ([armed]) or came back. */
+    fun onCancelArmed(armed: Boolean)
+
+    /** The finger went 80 dp up: hands free. */
+    fun onLocked()
+
+    /** Pause while locked: stops into [Phase.Review]. */
+    fun onStopClicked()
+
+    /** delete (locked or review): the recording is gone. */
+    fun onDeleteClicked()
+
+    /** play_arrow / pause in review. */
+    fun onPlayClicked()
+
+    /** The mic in review: records more onto the end. */
+    fun onRecordMoreClicked()
+
+    fun onSendClicked()
+
+    data class Model(
+        val phase: Phase,
+        /** "0:07". */
+        val elapsed: String,
+        /** Bar heights 0..1, oldest first; one bar per 100 ms. */
+        val levels: List<Float>,
+        /** From 50 s: the timer in the error colour. */
+        val nearLimit: Boolean,
+        /** Review: playing. */
+        val playing: Boolean,
+        /** Review: the share played, 0..1. */
+        val position: Float,
+    )
+
+    enum class Phase {
+        /** "Hold to record…" while the mic grows to 64 dp (the first 200 ms; a tap is never a recording). */
+        Holding,
+
+        /** Red dot, timer, live waveform, "‹ Cancel" and the lock pill. */
+        Recording,
+
+        /** Past 120 dp: trash, timer and mic in the error colour; release cancels. */
+        SlideToCancel,
+
+        /** Hands free: two rows with Delete, Pause and Send. */
+        Locked,
+
+        /** The whole waveform with play, Delete, record more and Send. */
+        Review,
+    }
+
+    sealed interface Output {
+        /** The parent adds the voice message ([com.yet1other.bit.feature.chat.ChatComponent.Body.Voice]). */
+        data class Sent(val duration: String, val levels: List<Float>) : Output
+
+        /** Cancelled or deleted; the composer comes back. */
+        data object Cancelled : Output
+    }
+
+    fun interface Factory {
+        operator fun invoke(
+            componentContext: ComponentContext,
+            chat: ChatId,
+            onOutput: (Output) -> Unit,
+        ): VoiceRecorderComponent
+    }
+}

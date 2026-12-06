@@ -1,11 +1,15 @@
 package com.yet1other.bit.feature.tab.settings.di
 
-import com.yet1other.bit.feature.tab.settings.about.AboutComponent
-import com.yet1other.bit.feature.tab.settings.about.DefaultAboutComponentFactory
-import com.yet1other.bit.feature.tab.settings.dialog.DefaultEditNicknameComponentFactory
-import com.yet1other.bit.feature.tab.settings.dialog.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.dialog.nickname.DefaultEditNicknameComponentFactory
+import com.yet1other.bit.feature.tab.settings.dialog.nickname.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.dialog.qr.DefaultMyQrCodeComponentFactory
+import com.yet1other.bit.feature.tab.settings.dialog.qr.MyQrCodeComponent
+import com.yet1other.bit.feature.tab.settings.dialog.theme.DefaultThemeComponentFactory
+import com.yet1other.bit.feature.tab.settings.dialog.theme.ThemeComponent
 import com.yet1other.bit.feature.tab.settings.list.DefaultSettingsComponentFactory
 import com.yet1other.bit.feature.tab.settings.list.SettingsComponent
+import com.yet1other.bit.feature.tab.settings.page.about.AboutComponent
+import com.yet1other.bit.feature.tab.settings.page.about.DefaultAboutComponentFactory
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Binds
@@ -21,5 +25,12 @@ abstract class SettingsBindings {
     internal abstract val DefaultAboutComponentFactory.bindAboutComponentFactory: AboutComponent.Factory
 
     @Binds
-    internal abstract val DefaultEditNicknameComponentFactory.bindEditNicknameComponentFactory: EditNicknameComponent.Factory
+    internal abstract val DefaultEditNicknameComponentFactory.bindEditNicknameComponentFactory:
+        EditNicknameComponent.Factory
+
+    @Binds
+    internal abstract val DefaultThemeComponentFactory.bindThemeComponentFactory: ThemeComponent.Factory
+
+    @Binds
+    internal abstract val DefaultMyQrCodeComponentFactory.bindMyQrCodeComponentFactory: MyQrCodeComponent.Factory
 }

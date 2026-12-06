@@ -10,6 +10,8 @@ import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
 import com.yet1other.bit.domain.chat.SendResult
+import com.yet1other.bit.feature.chat.ChatComponent
+import com.yet1other.bit.feature.chat.MessageStatus
 import com.yet1other.bit.feature.chat.mapper.toModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -63,11 +66,11 @@ class ChatStoreTest {
     @Test
     fun theDraftStaysUntilTheCommitThenClears() {
         store.accept(ChatStore.Intent.ChangeText("hello"))
-        assertTrue(store.state.toModel(TimeZone.UTC).canSend)
+        assertTrue(store.state.toModel(TimeZone.UTC, NOW).composer.canSend)
 
         store.accept(ChatStore.Intent.Send)
         assertEquals("hello", store.state.text, "not committed yet")
-        assertFalse(store.state.toModel(TimeZone.UTC).canSend, "one send at a time")
+        assertFalse(store.state.toModel(TimeZone.UTC, NOW).composer.canSend, "one send at a time")
 
         commit.complete(SendResult.Committed)
         assertEquals("", store.state.text)
@@ -82,7 +85,7 @@ class ChatStoreTest {
         commit.complete(SendResult.NoSuchChat)
 
         assertEquals("hello", store.state.text)
-        assertTrue(store.state.toModel(TimeZone.UTC).canSend)
+        assertTrue(store.state.toModel(TimeZone.UTC, NOW).composer.canSend)
     }
 
     @Test
@@ -101,10 +104,85 @@ class ChatStoreTest {
             ChatMessage(MessageKey("b"), "yo", mine = true, status = DeliveryStatus.Delivered, at = at),
         )
 
-        val model = store.state.toModel(TimeZone.UTC)
+        val model = store.state.toModel(TimeZone.UTC, NOW)
+        val rows = model.items.filterIsInstance<ChatComponent.Item.Message>()
 
-        assertEquals("3F2A", model.peerCode)
-        assertEquals(listOf(null, DeliveryStatus.Delivered), model.messages.map { it.status })
-        assertEquals("14:04", model.messages[1].time)
+        assertEquals("3F2A", model.peer.name.code)
+        assertEquals(listOf(null, MessageStatus.Delivered), rows.map { it.status })
+        assertEquals("14:04", rows[1].time)
+    }
+
+    @Test
+    fun aToggleStartsSelectionAndASecondOneEndsIt() {
+        messages.value = listOf(message("a", "hi"), message("b", "yo"))
+
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("b")))
+        assertEquals(setOf(MessageKey("b")), store.state.selection)
+        assertEquals(1, store.state.toModel(TimeZone.UTC, NOW).selection?.count)
+
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("b")))
+        assertEquals(emptySet(), store.state.selection)
+        assertNull(store.state.toModel(TimeZone.UTC, NOW).selection)
+    }
+
+    @Test
+    fun anUnknownMessageIsNotSelected() {
+        messages.value = listOf(message("a", "hi"))
+
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("zz")))
+
+        assertEquals(emptySet(), store.state.selection)
+    }
+
+    @Test
+    fun clearEndsSelection() {
+        messages.value = listOf(message("a", "hi"), message("b", "yo"))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("a")))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("b")))
+
+        store.accept(ChatStore.Intent.ClearSelection)
+
+        assertEquals(emptySet(), store.state.selection)
+    }
+
+    @Test
+    fun aMessageThatIsGoneLeavesTheSelection() {
+        messages.value = listOf(message("a", "hi"), message("b", "yo"))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("a")))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("b")))
+
+        messages.value = listOf(message("b", "yo"))
+
+        assertEquals(setOf(MessageKey("b")), store.state.selection)
+    }
+
+    @Test
+    fun copyTakesTheSelectedTextsInListOrder() {
+        messages.value = listOf(message("a", "first"), message("b", "second"), message("c", "third"))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("c")))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("a")))
+
+        val selection = store.state.toModel(TimeZone.UTC, NOW).selection
+
+        assertEquals("first\nthird", selection?.copyText)
+        assertEquals(listOf(ChatComponent.SelectionAction.Copy), selection?.actions)
+    }
+
+    @Test
+    fun selectionKeepsTheDraft() {
+        messages.value = listOf(message("a", "hi"))
+        store.accept(ChatStore.Intent.ChangeText("draft"))
+
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("a")))
+        store.accept(ChatStore.Intent.ClearSelection)
+
+        assertEquals("draft", store.state.text)
+    }
+
+    private fun message(key: String, text: String) =
+        ChatMessage(MessageKey(key), text, mine = true, status = DeliveryStatus.Sent, at = NOW)
+
+    private companion object {
+        val NOW: Instant = Instant.parse("2026-11-27T15:00:00Z")
     }
 }

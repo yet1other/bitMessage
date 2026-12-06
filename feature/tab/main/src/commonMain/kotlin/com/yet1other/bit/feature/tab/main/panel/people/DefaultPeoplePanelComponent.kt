@@ -1,0 +1,72 @@
+package com.yet1other.bit.feature.tab.main.panel.people
+
+import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.router.panels.ChildPanels
+import com.arkivanov.decompose.router.panels.ChildPanelsMode
+import com.arkivanov.decompose.router.panels.Panels
+import com.arkivanov.decompose.router.panels.PanelsNavigation
+import com.arkivanov.decompose.router.panels.activateDetails
+import com.arkivanov.decompose.router.panels.childPanels
+import com.arkivanov.decompose.router.panels.dismissDetails
+import com.arkivanov.decompose.router.panels.setMode
+import com.arkivanov.decompose.value.Value
+import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.feature.profile.ProfileComponent
+import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent.Details
+import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent.Output
+import com.yet1other.bit.feature.tab.people.PeopleComponent
+import dev.zacsweers.metro.Inject
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
+
+internal class DefaultPeoplePanelComponent(
+    componentContext: ComponentContext,
+    private val people: PeopleComponent.Factory,
+    private val profile: ProfileComponent.Factory,
+    private val onOutput: (Output) -> Unit,
+) : PeoplePanelComponent, ComponentContext by componentContext {
+
+    private val navigation = PanelsNavigation<Unit, ProfileConfig, Nothing>()
+
+    override val panels: Value<ChildPanels<*, PeopleComponent, *, Details, Nothing, Nothing>> =
+        childPanels(
+            source = navigation,
+            serializers = Unit.serializer() to ProfileConfig.serializer(),
+            initialPanels = { Panels(main = Unit) },
+            handleBackButton = true,
+            mainFactory = { _, context -> people(context, ::onPeopleOutput) },
+            detailsFactory = { config, context ->
+                val id = ChatId(config.chatId)
+                Details(id, profile(context, id, ::onProfileOutput))
+            },
+        )
+
+    private fun onPeopleOutput(output: PeopleComponent.Output) {
+        when (output) {
+            is PeopleComponent.Output.OpenProfile -> navigation.activateDetails(ProfileConfig(output.chat.value))
+        }
+    }
+
+    private fun onProfileOutput(output: ProfileComponent.Output) {
+        when (output) {
+            ProfileComponent.Output.Back -> onBackClicked()
+            is ProfileComponent.Output.OpenChat -> onOutput(Output.OpenChat(output.chat))
+        }
+    }
+
+    override fun setMode(mode: ChildPanelsMode) = navigation.setMode(mode)
+
+    override fun onBackClicked() = navigation.dismissDetails()
+
+    @Serializable
+    private data class ProfileConfig(val chatId: Long)
+}
+
+@Inject
+internal class DefaultPeoplePanelComponentFactory(
+    private val people: PeopleComponent.Factory,
+    private val profile: ProfileComponent.Factory,
+) : PeoplePanelComponent.Factory {
+    override fun invoke(componentContext: ComponentContext, onOutput: (Output) -> Unit): PeoplePanelComponent =
+        DefaultPeoplePanelComponent(componentContext, people, profile, onOutput)
+}

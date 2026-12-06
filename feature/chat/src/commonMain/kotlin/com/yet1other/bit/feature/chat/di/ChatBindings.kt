@@ -2,14 +2,30 @@ package com.yet1other.bit.feature.chat.di
 
 import com.yet1other.bit.feature.chat.ChatComponent
 import com.yet1other.bit.feature.chat.DefaultChatComponentFactory
+import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
+import com.yet1other.bit.feature.chat.menu.chat.DefaultChatMenuComponentFactory
+import com.yet1other.bit.feature.chat.menu.message.DefaultMessageMenuComponentFactory
+import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
+import com.yet1other.bit.feature.chat.sheet.info.DefaultMessageInfoComponentFactory
+import com.yet1other.bit.feature.chat.sheet.info.MessageInfoComponent
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Binds
 import dev.zacsweers.metro.ContributesTo
 
+/** The children without a Default (emoji, reactions, attach, forward, delete, recorder) have no binding yet. */
 @ContributesTo(AppScope::class)
 @BindingContainer
 abstract class ChatBindings {
     @Binds
     internal abstract val DefaultChatComponentFactory.bindChatComponentFactory: ChatComponent.Factory
+
+    @Binds
+    internal abstract val DefaultMessageMenuComponentFactory.bindMessageMenuComponentFactory: MessageMenuComponent.Factory
+
+    @Binds
+    internal abstract val DefaultChatMenuComponentFactory.bindChatMenuComponentFactory: ChatMenuComponent.Factory
+
+    @Binds
+    internal abstract val DefaultMessageInfoComponentFactory.bindMessageInfoComponentFactory: MessageInfoComponent.Factory
 }

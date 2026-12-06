@@ -21,6 +21,12 @@ class ComposeMultiplatformPlugin : Plugin<Project> {
         }
 
         extensions.configure<KotlinMultiplatformExtension> {
+            compilerOptions {
+                // Material 3 Expressive (MaterialExpressiveTheme, MotionScheme.expressive(), ButtonGroup,
+                // LoadingIndicator, MaterialShapes) ships in material3 1.12 as experimental API.
+                optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
+                optIn.add("androidx.compose.material3.ExperimentalMaterial3Api")
+            }
             sourceSets.apply {
                 commonMain.dependencies {
                     implementation(libs.library("compose-runtime"))

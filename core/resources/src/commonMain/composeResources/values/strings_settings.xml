@@ -1,0 +1,178 @@
+<resources>
+    <!-- C10 Settings (shared/ui screens/tab/settings). Older keys still in strings.xml: settings_title, settings_my_qr,
+         settings_no_recovery, settings_appearance, settings_about, settings_version, theme_*, about_*, nickname_title. -->
+
+    <!-- Identity card -->
+    <string name="settings_fingerprint_closed_label">Fingerprint starts %1$s. Show all</string>
+    <string name="settings_fingerprint_open_label">Fingerprint: %1$s. Hide</string>
+    <string name="settings_edit_label">Edit nickname</string>
+    <string name="settings_photo_change_label">Change profile photo</string>
+
+    <!-- Rows -->
+    <string name="settings_privacy">Privacy and security</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_network">Network</string>
+    <string name="settings_chats_media">Chats and media</string>
+    <string name="settings_receipts_on">Read receipts on</string>
+    <string name="settings_receipts_off">Read receipts off</string>
+    <plurals name="settings_blocked_short">
+        <item quantity="one">%1$d blocked</item>
+        <item quantity="other">%1$d blocked</item>
+    </plurals>
+    <plurals name="settings_verified_short">
+        <item quantity="one">%1$d verified</item>
+        <item quantity="other">%1$d verified</item>
+    </plurals>
+    <string name="settings_notif_summary_messages">messages</string>
+    <string name="settings_notif_summary_groups">groups</string>
+    <string name="settings_notif_summary_reactions">reactions</string>
+    <string name="settings_notif_summary_none">All notifications off</string>
+    <string name="settings_notif_summary_hidden">text hidden when locked</string>
+    <string name="settings_notif_summary_shown">text on lock screen</string>
+    <string name="settings_network_summary_both">Bluetooth mesh and fast transfer on</string>
+    <string name="settings_network_summary_mesh">Bluetooth mesh on</string>
+    <string name="settings_network_summary_off">Bluetooth is off</string>
+    <string name="settings_network_warning_label">Network. Warning: Bluetooth is off</string>
+    <plurals name="settings_paired_short">
+        <item quantity="one">%1$d paired</item>
+        <item quantity="other">%1$d paired</item>
+    </plurals>
+    <plurals name="settings_history_short">
+        <item quantity="one">History %1$d day</item>
+        <item quantity="other">History %1$d days</item>
+    </plurals>
+    <string name="settings_outbox_short">Outbox %1$d h</string>
+    <string name="settings_wipe">Emergency wipe</string>
+    <string name="settings_wipe_summary">Erase all chats and your identity</string>
+
+    <!-- Subpages -->
+    <string name="settings_back_label">Back to Settings</string>
+    <string name="settings_month_1">Jan</string>
+    <string name="settings_month_2">Feb</string>
+    <string name="settings_month_3">Mar</string>
+    <string name="settings_month_4">Apr</string>
+    <string name="settings_month_5">May</string>
+    <string name="settings_month_6">Jun</string>
+    <string name="settings_month_7">Jul</string>
+    <string name="settings_month_8">Aug</string>
+    <string name="settings_month_9">Sep</string>
+    <string name="settings_month_10">Oct</string>
+    <string name="settings_month_11">Nov</string>
+    <string name="settings_month_12">Dec</string>
+    <!-- %1$d day of the month, %2$s short month name. -->
+    <string name="settings_date">%1$d %2$s</string>
+
+    <!-- Privacy and security -->
+    <string name="settings_read_receipts">Read receipts</string>
+    <string name="settings_read_receipts_summary">Peers see when you read their messages</string>
+    <string name="settings_blocked">Blocked peers</string>
+    <plurals name="settings_blocked_count">
+        <item quantity="one">%1$d peer</item>
+        <item quantity="other">%1$d peers</item>
+    </plurals>
+    <string name="settings_blocked_none">None</string>
+    <string name="settings_verified_header">Verified peers</string>
+    <string name="settings_verified_since">Verified %1$s</string>
+    <string name="settings_open_profile_label">Open profile of %1$s</string>
+    <string name="settings_blocked_body">Blocked peers cannot send you messages.</string>
+    <string name="settings_blocked_since">Blocked %1$s</string>
+    <string name="settings_unblock">Unblock</string>
+    <string name="settings_unblock_label">Unblock %1$s</string>
+    <string name="settings_blocked_empty">No blocked peers.</string>
+    <string name="settings_done">Done</string>
+
+    <!-- Notifications -->
+    <string name="settings_notif_messages">Messages</string>
+    <string name="settings_notif_messages_summary">Private chats</string>
+    <string name="settings_notif_groups">Groups</string>
+    <string name="settings_notif_groups_summary">Messages in groups you are in</string>
+    <string name="settings_notif_reactions">Reactions</string>
+    <string name="settings_notif_reactions_summary">Only to your messages</string>
+    <string name="settings_notif_privacy_header">Privacy</string>
+    <string name="settings_notif_lock">Text on lock screen</string>
+    <string name="settings_notif_lock_on">On. Anyone who sees your phone can read new messages.</string>
+    <string name="settings_notif_lock_off">Off. The lock screen shows only “Sam: New message”.</string>
+    <string name="settings_notif_previews">Previews on lock screen</string>
+    <string name="settings_notif_previews_ios">Set by iPhone. By default the lock screen shows only “Sam K.: New message”.</string>
+    <string name="settings_notif_system_android">Android notification settings</string>
+    <string name="settings_notif_system_android_summary">Sound, vibration and categories</string>
+    <string name="settings_notif_system_ios">iPhone notification settings</string>
+    <string name="settings_notif_system_ios_summary">Sounds, banners and Focus</string>
+    <string name="settings_notif_note_muted">Muted chats and the Live area never notify. Open a chat menu to mute it.</string>
+    <string name="settings_notif_note_android">While Bluetooth mesh is on, Android shows a quiet notification: “Bluetooth mesh is on · 12 in this area”. It keeps delivery running.</string>
+    <string name="settings_notif_note_ios">Delivery is slower when the app is not open. iPhone wakes the app only now and then.</string>
+
+    <!-- Network -->
+    <string name="settings_mesh">Bluetooth mesh</string>
+    <string name="settings_mesh_on">Required. The app cannot work without it.</string>
+    <string name="settings_mesh_off">Off. The app cannot find peers.</string>
+    <string name="settings_fast">Fast transfer</string>
+    <string name="settings_fast_summary">Photos and files over 1 MB, when the peer is near</string>
+    <string name="settings_battery">Battery mode</string>
+    <string name="settings_battery_balanced">Balanced</string>
+    <string name="settings_battery_saver">Battery saver</string>
+    <string name="settings_battery_always">Always on</string>
+    <string name="settings_battery_balanced_desc">Finds peers in a few seconds. Normal battery use.</string>
+    <string name="settings_battery_saver_desc">Finds peers more slowly. Uses less battery.</string>
+    <string name="settings_battery_always_desc">Finds peers fastest. Uses the most battery.</string>
+    <string name="settings_paired_header">Paired devices</string>
+    <string name="settings_paired_since">Paired %1$s</string>
+    <string name="settings_unpair">Unpair</string>
+    <string name="settings_unpair_label">Unpair fast transfer with %1$s</string>
+    <string name="settings_pairing_note">Some phones need a one-time pairing for fast transfer. You can pair only with Favorite and Verified peers.</string>
+    <string name="settings_mesh_off_title">Turn off Bluetooth mesh?</string>
+    <string name="settings_mesh_off_body">The app cannot find peers or send messages without Bluetooth mesh. Messages wait in the Outbox.</string>
+    <string name="settings_mesh_off_confirm">Turn off</string>
+    <string name="settings_unpair_title">Unpair fast transfer with %1$s?</string>
+    <string name="settings_unpair_body">Files over 1 MB to %1$s cannot be sent until you pair again.</string>
+
+    <!-- Chats and media -->
+    <string name="settings_history_header">History</string>
+    <string name="settings_group_history">Group history</string>
+    <string name="settings_group_history_desc">Older group messages are deleted from this phone.</string>
+    <plurals name="settings_keep_days">
+        <item quantity="one">Keep for %1$d day</item>
+        <item quantity="other">Keep for %1$d days</item>
+    </plurals>
+    <plurals name="settings_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="settings_live_history">Live area history</string>
+    <string name="settings_live_clear">Clear when I leave the area</string>
+    <string name="settings_delivery_header">Delivery</string>
+    <string name="settings_outbox_period">Outbox period</string>
+    <string name="settings_outbox_desc">After this time, waiting messages show as Failed. Files over 1 MB retry only by fast transfer.</string>
+    <string name="settings_hours">%1$d h</string>
+    <string name="settings_outbox_summary">%1$d h, then Failed</string>
+    <string name="settings_auto_download">Auto-download media</string>
+    <string name="settings_auto_download_desc">Only from Favorite and Verified peers. Never over Bluetooth. Stops when storage is low.</string>
+    <string name="settings_auto_all">Photos and files</string>
+    <string name="settings_auto_photos">Photos only</string>
+    <string name="settings_auto_never">Never</string>
+    <string name="settings_auto_all_summary">Photos and files from Favorite and Verified peers</string>
+    <string name="settings_auto_photos_summary">Photos from Favorite and Verified peers</string>
+
+    <!-- About -->
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="settings_source_code">Source code</string>
+
+    <!-- Edit nickname -->
+    <plurals name="settings_nickname_left">
+        <item quantity="one">%1$d left</item>
+        <item quantity="other">%1$d left</item>
+    </plurals>
+    <string name="settings_nickname_longest">Nicknames are short. This is the longest it can be.</string>
+
+    <!-- Profile photo -->
+    <string name="settings_photo_title">Profile photo</string>
+    <string name="settings_photo_take">Take photo</string>
+    <string name="settings_photo_gallery">Choose from gallery</string>
+    <string name="settings_photo_remove">Remove photo</string>
+    <string name="settings_photo_note">Peers you chat with see it. Blocked peers never get it.</string>
+    <string name="settings_crop_title">Move and zoom</string>
+    <string name="settings_crop_area_label">Photo crop. Drag to move, pinch to zoom.</string>
+    <string name="settings_crop_zoom">Zoom</string>
+    <string name="settings_crop_note">Saved as 128 × 128 px, 8 KB at most.</string>
+    <string name="settings_crop_use">Use photo</string>
+</resources>

@@ -5,6 +5,7 @@ import com.arkivanov.decompose.router.panels.ChildPanelsMode
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
+import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.domain.identity.IdentityKeysView
 import com.yet1other.bit.domain.identity.IdentityRepository
 import com.yet1other.bit.domain.identity.IdentityState
@@ -14,7 +15,7 @@ import com.yet1other.bit.domain.settings.SettingsRepository
 import com.yet1other.bit.domain.settings.ThemeMode
 import com.yet1other.bit.feature.onboarding.PreviewOnboardingComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent
-import com.yet1other.bit.feature.tab.people.PreviewPeopleComponent
+import com.yet1other.bit.feature.tab.outbox.PreviewOutboxComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -106,12 +107,14 @@ class RootComponentTest {
 
     private class FakeTabComponent : TabComponent {
         override val childStack = MutableValue(
-            ChildStack(configuration = Unit, instance = TabComponent.MainChild.PeopleChild(PreviewPeopleComponent())),
+            ChildStack(configuration = Unit, instance = TabComponent.MainChild.OutboxChild(PreviewOutboxComponent())),
         )
         override fun openChats() = Unit
         override fun openPeople() = Unit
         override fun openOutbox() = Unit
         override fun openSettings() = Unit
+        override fun openChat(id: ChatId) = Unit
         override fun setPanelsMode(mode: ChildPanelsMode) = Unit
+        override val model = MutableValue(TabComponent.Model(outboxFailed = 0))
     }
 }

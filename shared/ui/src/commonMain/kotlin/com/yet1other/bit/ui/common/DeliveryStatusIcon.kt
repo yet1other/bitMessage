@@ -1,5 +1,6 @@
 package com.yet1other.bit.ui.common
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -38,7 +39,10 @@ fun DeliveryStatus.label(): StringResource = when (this) {
     DeliveryStatus.Delivered -> Res.string.status_delivered
 }
 
-/** The screen-reader label is the status name. */
+/**
+ * The screen-reader label is the status name. A status change cross-fades (fast effects, 150 ms); under
+ * reduce motion it swaps at once.
+ */
 @Composable
 fun DeliveryStatusIcon(
     status: DeliveryStatus,
@@ -46,10 +50,13 @@ fun DeliveryStatusIcon(
     size: Dp = 16.dp,
     tint: Color = LocalContentColor.current,
 ) {
-    Icon(
-        painter = painterResource(status.icon()),
-        contentDescription = stringResource(status.label()),
-        modifier = modifier.size(size),
-        tint = tint,
-    )
+    val motion = rememberAppMotion()
+    Crossfade(targetState = status, modifier = modifier.size(size), animationSpec = motion.stateChange()) { shown ->
+        Icon(
+            painter = painterResource(shown.icon()),
+            contentDescription = stringResource(shown.label()),
+            modifier = Modifier.size(size),
+            tint = tint,
+        )
+    }
 }

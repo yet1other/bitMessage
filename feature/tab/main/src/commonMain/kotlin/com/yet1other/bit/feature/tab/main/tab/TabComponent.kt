@@ -4,17 +4,21 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.value.Value
+import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
+import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
 import com.yet1other.bit.feature.tab.outbox.OutboxComponent
-import com.yet1other.bit.feature.tab.people.PeopleComponent
 
 /**
  * The app after onboarding: the Chats, People, Outbox and Settings tabs. A tab keeps its state (an open chat,
- * an open subpage) while another tab is shown; back returns to the tab shown before.
+ * an open subpage) while another tab is shown; back returns to the tab shown before. Tabs switch instantly.
  */
 interface TabComponent {
     val childStack: Value<ChildStack<*, MainChild>>
+
+    /** What the navigation bar shows besides the tabs. */
+    val model: Value<Model>
 
     fun openChats()
 
@@ -24,15 +28,23 @@ interface TabComponent {
 
     fun openSettings()
 
+    /** Shows the Chats tab with this chat open (from a profile in People; later a notification or a share). */
+    fun openChat(id: ChatId)
+
     /**
      * One pane, or list and details side by side. The UI sets it from the window width; every tab with
      * details follows it, the ones not shown too, so a tab never opens in the wrong layout.
      */
     fun setPanelsMode(mode: ChildPanelsMode)
 
+    data class Model(
+        /** The Outbox badge: messages that failed. 0 until the Outbox exists (M4). */
+        val outboxFailed: Int,
+    )
+
     sealed class MainChild {
         class ChatsChild(val component: ChatsPanelComponent) : MainChild()
-        class PeopleChild(val component: PeopleComponent) : MainChild()
+        class PeopleChild(val component: PeoplePanelComponent) : MainChild()
         class OutboxChild(val component: OutboxComponent) : MainChild()
         class SettingsChild(val component: SettingsPanelComponent) : MainChild()
     }

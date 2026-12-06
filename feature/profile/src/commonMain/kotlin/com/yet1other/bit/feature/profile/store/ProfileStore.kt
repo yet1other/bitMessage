@@ -1,0 +1,19 @@
+package com.yet1other.bit.feature.profile.store
+
+import com.arkivanov.mvikotlin.core.store.Store
+import com.yet1other.bit.domain.chat.ChatHeader
+
+/** The peer of one private chat, as `ChatRepository.chat(id)` knows it (code and reach; M5 brings `PeerRepository`). */
+internal interface ProfileStore : Store<Nothing, ProfileStore.State, Nothing> {
+
+    /** [header]: null until it loads, and if the chat is gone. */
+    data class State(val header: ChatHeader? = null)
+
+    sealed interface Action {
+        data object Observe : Action
+    }
+
+    sealed interface Msg {
+        data class HeaderLoaded(val header: ChatHeader?) : Msg
+    }
+}

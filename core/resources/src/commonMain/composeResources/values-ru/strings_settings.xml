@@ -1,0 +1,192 @@
+<resources>
+    <!-- C10 Settings (shared/ui screens/tab/settings). -->
+
+    <!-- Identity card -->
+    <string name="settings_fingerprint_closed_label">Отпечаток начинается с %1$s. Показать весь</string>
+    <string name="settings_fingerprint_open_label">Отпечаток: %1$s. Скрыть</string>
+    <string name="settings_edit_label">Изменить имя</string>
+    <string name="settings_photo_change_label">Сменить фото профиля</string>
+
+    <!-- Rows -->
+    <string name="settings_privacy">Конфиденциальность и безопасность</string>
+    <string name="settings_notifications">Уведомления</string>
+    <string name="settings_network">Сеть</string>
+    <string name="settings_chats_media">Чаты и медиа</string>
+    <string name="settings_receipts_on">Отчёты о прочтении включены</string>
+    <string name="settings_receipts_off">Отчёты о прочтении выключены</string>
+    <plurals name="settings_blocked_short">
+        <item quantity="one">%1$d заблокирован</item>
+        <item quantity="few">%1$d заблокировано</item>
+        <item quantity="many">%1$d заблокировано</item>
+        <item quantity="other">%1$d заблокировано</item>
+    </plurals>
+    <plurals name="settings_verified_short">
+        <item quantity="one">%1$d подтверждён</item>
+        <item quantity="few">%1$d подтверждено</item>
+        <item quantity="many">%1$d подтверждено</item>
+        <item quantity="other">%1$d подтверждено</item>
+    </plurals>
+    <string name="settings_notif_summary_messages">сообщения</string>
+    <string name="settings_notif_summary_groups">группы</string>
+    <string name="settings_notif_summary_reactions">реакции</string>
+    <string name="settings_notif_summary_none">Все уведомления выключены</string>
+    <string name="settings_notif_summary_hidden">текст скрыт на заблокированном экране</string>
+    <string name="settings_notif_summary_shown">текст на заблокированном экране</string>
+    <string name="settings_network_summary_both">Bluetooth-сеть и быстрая передача включены</string>
+    <string name="settings_network_summary_mesh">Bluetooth-сеть включена</string>
+    <string name="settings_network_summary_off">Bluetooth выключен</string>
+    <string name="settings_network_warning_label">Сеть. Внимание: Bluetooth выключен</string>
+    <plurals name="settings_paired_short">
+        <item quantity="one">%1$d в паре</item>
+        <item quantity="few">%1$d в паре</item>
+        <item quantity="many">%1$d в паре</item>
+        <item quantity="other">%1$d в паре</item>
+    </plurals>
+    <plurals name="settings_history_short">
+        <item quantity="one">История %1$d день</item>
+        <item quantity="few">История %1$d дня</item>
+        <item quantity="many">История %1$d дней</item>
+        <item quantity="other">История %1$d дня</item>
+    </plurals>
+    <string name="settings_outbox_short">Исходящие %1$d ч</string>
+    <string name="settings_wipe">Экстренное удаление</string>
+    <string name="settings_wipe_summary">Стереть все чаты и вашу личность</string>
+
+    <!-- Subpages -->
+    <string name="settings_back_label">Назад к настройкам</string>
+    <string name="settings_month_1">янв.</string>
+    <string name="settings_month_2">февр.</string>
+    <string name="settings_month_3">марта</string>
+    <string name="settings_month_4">апр.</string>
+    <string name="settings_month_5">мая</string>
+    <string name="settings_month_6">июня</string>
+    <string name="settings_month_7">июля</string>
+    <string name="settings_month_8">авг.</string>
+    <string name="settings_month_9">сент.</string>
+    <string name="settings_month_10">окт.</string>
+    <string name="settings_month_11">нояб.</string>
+    <string name="settings_month_12">дек.</string>
+    <string name="settings_date">%1$d %2$s</string>
+
+    <!-- Privacy and security -->
+    <string name="settings_read_receipts">Отчёты о прочтении</string>
+    <string name="settings_read_receipts_summary">Собеседники видят, когда вы прочли их сообщения</string>
+    <string name="settings_blocked">Заблокированные</string>
+    <plurals name="settings_blocked_count">
+        <item quantity="one">%1$d человек</item>
+        <item quantity="few">%1$d человека</item>
+        <item quantity="many">%1$d человек</item>
+        <item quantity="other">%1$d человека</item>
+    </plurals>
+    <string name="settings_blocked_none">Нет</string>
+    <string name="settings_verified_header">Подтверждённые</string>
+    <string name="settings_verified_since">Подтверждён %1$s</string>
+    <string name="settings_open_profile_label">Открыть профиль: %1$s</string>
+    <string name="settings_blocked_body">Заблокированные не могут писать вам.</string>
+    <string name="settings_blocked_since">Заблокирован %1$s</string>
+    <string name="settings_unblock">Разблокировать</string>
+    <string name="settings_unblock_label">Разблокировать: %1$s</string>
+    <string name="settings_blocked_empty">Заблокированных нет.</string>
+    <string name="settings_done">Готово</string>
+
+    <!-- Notifications -->
+    <string name="settings_notif_messages">Сообщения</string>
+    <string name="settings_notif_messages_summary">Личные чаты</string>
+    <string name="settings_notif_groups">Группы</string>
+    <string name="settings_notif_groups_summary">Сообщения в ваших группах</string>
+    <string name="settings_notif_reactions">Реакции</string>
+    <string name="settings_notif_reactions_summary">Только на ваши сообщения</string>
+    <string name="settings_notif_privacy_header">Конфиденциальность</string>
+    <string name="settings_notif_lock">Текст на заблокированном экране</string>
+    <string name="settings_notif_lock_on">Включено. Любой, кто видит ваш телефон, прочтёт новые сообщения.</string>
+    <string name="settings_notif_lock_off">Выключено. На заблокированном экране только «Сэм: Новое сообщение».</string>
+    <string name="settings_notif_previews">Предпросмотр на заблокированном экране</string>
+    <string name="settings_notif_previews_ios">Задаётся в iPhone. По умолчанию на заблокированном экране только «Сэм К.: Новое сообщение».</string>
+    <string name="settings_notif_system_android">Настройки уведомлений Android</string>
+    <string name="settings_notif_system_android_summary">Звук, вибрация и категории</string>
+    <string name="settings_notif_system_ios">Настройки уведомлений iPhone</string>
+    <string name="settings_notif_system_ios_summary">Звуки, баннеры и фокусирование</string>
+    <string name="settings_notif_note_muted">Чаты без звука и Зона рядом никогда не уведомляют. Отключить звук чата можно в его меню.</string>
+    <string name="settings_notif_note_android">Пока Bluetooth-сеть включена, Android показывает тихое уведомление «Bluetooth-сеть включена · 12 в этой зоне». Оно не даёт доставке остановиться.</string>
+    <string name="settings_notif_note_ios">Когда приложение не открыто, доставка медленнее: iPhone лишь иногда будит приложение.</string>
+
+    <!-- Network -->
+    <string name="settings_mesh">Bluetooth-сеть</string>
+    <string name="settings_mesh_on">Обязательно. Без неё приложение не работает.</string>
+    <string name="settings_mesh_off">Выключено. Приложение не находит собеседников.</string>
+    <string name="settings_fast">Быстрая передача</string>
+    <string name="settings_fast_summary">Фото и файлы больше 1 МБ, когда собеседник рядом</string>
+    <string name="settings_battery">Режим батареи</string>
+    <string name="settings_battery_balanced">Сбалансированный</string>
+    <string name="settings_battery_saver">Экономия</string>
+    <string name="settings_battery_always">Всегда на связи</string>
+    <string name="settings_battery_balanced_desc">Находит собеседников за несколько секунд. Обычный расход батареи.</string>
+    <string name="settings_battery_saver_desc">Находит собеседников медленнее. Батарея расходуется меньше.</string>
+    <string name="settings_battery_always_desc">Находит собеседников быстрее всего. Батарея расходуется больше всего.</string>
+    <string name="settings_paired_header">Сопряжённые устройства</string>
+    <string name="settings_paired_since">В паре с %1$s</string>
+    <string name="settings_unpair">Разорвать</string>
+    <string name="settings_unpair_label">Разорвать пару быстрой передачи с %1$s</string>
+    <string name="settings_pairing_note">Некоторым телефонам для быстрой передачи нужно один раз создать пару. Пара возможна только с избранными и подтверждёнными собеседниками.</string>
+    <string name="settings_mesh_off_title">Выключить Bluetooth-сеть?</string>
+    <string name="settings_mesh_off_body">Без Bluetooth-сети приложение не находит собеседников и не отправляет сообщения. Сообщения будут ждать в Исходящих.</string>
+    <string name="settings_mesh_off_confirm">Выключить</string>
+    <string name="settings_unpair_title">Разорвать пару быстрой передачи с %1$s?</string>
+    <string name="settings_unpair_body">Файлы больше 1 МБ для %1$s нельзя будет отправить, пока вы снова не создадите пару.</string>
+
+    <!-- Chats and media -->
+    <string name="settings_history_header">История</string>
+    <string name="settings_group_history">История групп</string>
+    <string name="settings_group_history_desc">Старые сообщения групп удаляются с этого телефона.</string>
+    <plurals name="settings_keep_days">
+        <item quantity="one">Хранить %1$d день</item>
+        <item quantity="few">Хранить %1$d дня</item>
+        <item quantity="many">Хранить %1$d дней</item>
+        <item quantity="other">Хранить %1$d дня</item>
+    </plurals>
+    <plurals name="settings_days">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дня</item>
+    </plurals>
+    <string name="settings_live_history">История Зоны рядом</string>
+    <string name="settings_live_clear">Очищать, когда я ухожу из зоны</string>
+    <string name="settings_delivery_header">Доставка</string>
+    <string name="settings_outbox_period">Срок в Исходящих</string>
+    <string name="settings_outbox_desc">После этого срока ждущие сообщения помечаются как неотправленные. Файлы больше 1 МБ повторно отправляются только быстрой передачей.</string>
+    <string name="settings_hours">%1$d ч</string>
+    <string name="settings_outbox_summary">%1$d ч, затем не отправлено</string>
+    <string name="settings_auto_download">Автозагрузка медиа</string>
+    <string name="settings_auto_download_desc">Только от избранных и подтверждённых собеседников. Никогда по Bluetooth. Останавливается, когда мало памяти.</string>
+    <string name="settings_auto_all">Фото и файлы</string>
+    <string name="settings_auto_photos">Только фото</string>
+    <string name="settings_auto_never">Никогда</string>
+    <string name="settings_auto_all_summary">Фото и файлы от избранных и подтверждённых собеседников</string>
+    <string name="settings_auto_photos_summary">Фото от избранных и подтверждённых собеседников</string>
+
+    <!-- About -->
+    <string name="settings_licenses">Лицензии открытого ПО</string>
+    <string name="settings_source_code">Исходный код</string>
+
+    <!-- Edit nickname -->
+    <plurals name="settings_nickname_left">
+        <item quantity="one">Остался %1$d</item>
+        <item quantity="few">Осталось %1$d</item>
+        <item quantity="many">Осталось %1$d</item>
+        <item quantity="other">Осталось %1$d</item>
+    </plurals>
+    <string name="settings_nickname_longest">Имена короткие. Длиннее сделать нельзя.</string>
+
+    <!-- Profile photo -->
+    <string name="settings_photo_title">Фото профиля</string>
+    <string name="settings_photo_take">Сделать фото</string>
+    <string name="settings_photo_gallery">Выбрать из галереи</string>
+    <string name="settings_photo_remove">Удалить фото</string>
+    <string name="settings_photo_note">Его видят ваши собеседники. Заблокированные его не получают.</string>
+    <string name="settings_crop_title">Переместите и масштабируйте</string>
+    <string name="settings_crop_area_label">Кадрирование фото. Перетащите, чтобы сдвинуть, сведите пальцы, чтобы изменить масштаб.</string>
+    <string name="settings_crop_zoom">Масштаб</string>
+    <string name="settings_crop_note">Сохраняется как 128 × 128 пикс., не больше 8 КБ.</string>
+    <string name="settings_crop_use">Использовать фото</string>
+</resources>

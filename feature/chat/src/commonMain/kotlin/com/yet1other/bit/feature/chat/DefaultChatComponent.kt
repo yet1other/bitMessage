@@ -1,40 +1,214 @@
 package com.yet1other.bit.feature.chat
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.router.slot.ChildSlot
+import com.arkivanov.decompose.router.slot.SlotNavigation
+import com.arkivanov.decompose.router.slot.activate
+import com.arkivanov.decompose.router.slot.childSlot
+import com.arkivanov.decompose.router.slot.dismiss
+import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.operator.map
+import com.arkivanov.essenty.backhandler.BackCallback
+import com.arkivanov.essenty.lifecycle.doOnDestroy
 import com.arkivanov.mvikotlin.core.instancekeeper.getStore
 import com.yet1other.bit.common.decompose.asValue
+import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.feature.chat.ChatComponent.Dialog
+import com.yet1other.bit.feature.chat.ChatComponent.Menu
+import com.yet1other.bit.feature.chat.ChatComponent.Output
+import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
+import com.yet1other.bit.feature.chat.ChatComponent.Sheet
+import com.yet1other.bit.feature.chat.mapper.clockOf
 import com.yet1other.bit.feature.chat.mapper.toModel
+import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
+import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
+import com.yet1other.bit.feature.chat.sheet.info.MessageInfoComponent
 import com.yet1other.bit.feature.chat.store.ChatStore
 import com.yet1other.bit.feature.chat.store.ChatStoreFactory
+import com.yet1other.bit.feature.chat.voice.VoiceRecorderComponent
 import dev.zacsweers.metro.Inject
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.Serializable
+import kotlin.time.Instant
 
+/**
+ * The chat as M2 can do it: text, the composer, selection with Copy, and the overlays that have a Default (the
+ * message menu, the chat menu, message info). [dialogSlot] and [recorderSlot] stay empty: their children are
+ * Preview only. Intents for what the Model does not offer do nothing.
+ */
 internal class DefaultChatComponent(
     componentContext: ComponentContext,
     storeFactory: ChatStoreFactory,
-    chat: ChatId,
-    private val onBack: () -> Unit,
+    private val wallClock: WallClock,
+    private val messageMenu: MessageMenuComponent.Factory,
+    private val chatMenu: ChatMenuComponent.Factory,
+    private val messageInfo: MessageInfoComponent.Factory,
+    private val chat: ChatId,
+    private val onOutput: (Output) -> Unit,
 ) : ChatComponent, ComponentContext by componentContext {
 
     private val store = instanceKeeper.getStore { storeFactory.create(chat) }
     private val zone = TimeZone.currentSystemDefault()
+    private val menuNavigation = SlotNavigation<MenuConfig>()
+    private val sheetNavigation = SlotNavigation<SheetConfig>()
 
-    override val model: Value<ChatComponent.Model> = store.asValue().map { it.toModel(zone) }
+    override val model: Value<ChatComponent.Model> = store.asValue().map { it.toModel(zone, now()) }
+
+    override val menuSlot: Value<ChildSlot<*, Menu>> = childSlot(
+        source = menuNavigation,
+        serializer = MenuConfig.serializer(),
+        key = "MenuSlot",
+        handleBackButton = true,
+        childFactory = ::menu,
+    )
+
+    override val sheetSlot: Value<ChildSlot<*, Sheet>> = childSlot(
+        source = sheetNavigation,
+        serializer = SheetConfig.serializer(),
+        key = "SheetSlot",
+        handleBackButton = true,
+        childFactory = ::sheet,
+    )
+
+    /** Delete on this phone is M4. */
+    override val dialogSlot: Value<ChildSlot<*, Dialog>> = MutableValue(ChildSlot<Any, Dialog>())
+
+    /** Voice messages come after the beta (ADR-017). */
+    override val recorderSlot: Value<ChildSlot<*, VoiceRecorderComponent>> =
+        MutableValue(ChildSlot<Any, VoiceRecorderComponent>())
+
+    /** Back ends selection mode before it leaves the chat. */
+    private val selectionBack = BackCallback(isEnabled = false) { store.accept(ChatStore.Intent.ClearSelection) }
+
+    init {
+        backHandler.register(selectionBack)
+        val watch = store.asValue().subscribe { selectionBack.isEnabled = it.selection.isNotEmpty() }
+        lifecycle.doOnDestroy(watch::cancel)
+    }
+
+    private fun now(): Instant = Instant.fromEpochMilliseconds(wallClock.nowEpochMs())
+
+    private fun selecting(): Boolean = store.state.selection.isNotEmpty()
+
+    private fun menu(config: MenuConfig, context: ComponentContext): Menu =
+        when (config) {
+            is MenuConfig.Message -> {
+                val key = MessageKey(config.key)
+                val bubble = MessageMenuComponent.Bubble(ChatComponent.Body.Text(config.text), config.time, config.mine)
+                Menu.Message(messageMenu(context, bubble) { onMessageMenuOutput(key, it) })
+            }
+            MenuConfig.Chat -> Menu.Chat(chatMenu(context, ::onChatMenuOutput))
+        }
+
+    private fun sheet(config: SheetConfig, context: ComponentContext): Sheet =
+        when (config) {
+            is SheetConfig.Info ->
+                Sheet.Info(messageInfo(context, chat, MessageKey(config.key), onDismissed = sheetNavigation::dismiss))
+        }
+
+    private fun onMessageMenuOutput(key: MessageKey, output: MessageMenuComponent.Output) {
+        menuNavigation.dismiss()
+        if (output !is MessageMenuComponent.Output.ActionClicked) return
+        when (output.action) {
+            MessageMenuComponent.MessageAction.Info -> sheetNavigation.activate(SheetConfig.Info(key.value))
+            MessageMenuComponent.MessageAction.Select -> store.accept(ChatStore.Intent.ToggleSelection(key))
+            // Copy: the UI has put the text on the clipboard. The rest is not offered by the Default menu.
+            MessageMenuComponent.MessageAction.Copy,
+            MessageMenuComponent.MessageAction.Reply,
+            MessageMenuComponent.MessageAction.Forward,
+            MessageMenuComponent.MessageAction.Delete,
+            -> Unit
+        }
+    }
+
+    private fun onChatMenuOutput(output: ChatMenuComponent.Output) {
+        menuNavigation.dismiss()
+        if (output is ChatMenuComponent.Output.ItemClicked && output.item == ChatMenuComponent.ChatMenuItem.ViewProfile) {
+            onOutput(Output.OpenProfile(chat))
+        }
+    }
+
+    override fun onBackClicked() = onOutput(Output.Back)
+
+    override fun onTitleClicked() = onOutput(Output.OpenProfile(chat))
+
+    override fun onMoreClicked() = menuNavigation.activate(MenuConfig.Chat)
+
+    override fun onMessageClicked(key: MessageKey) {
+        if (selecting()) store.accept(ChatStore.Intent.ToggleSelection(key))
+    }
+
+    override fun onMessageLongPressed(key: MessageKey) {
+        if (selecting()) {
+            store.accept(ChatStore.Intent.ToggleSelection(key))
+            return
+        }
+        val message = store.state.messages.firstOrNull { it.key == key } ?: return
+        menuNavigation.activate(
+            MenuConfig.Message(key = key.value, text = message.text, time = clockOf(message.at, zone), mine = message.mine),
+        )
+    }
+
+    override fun onMessageSwiped(key: MessageKey) = Unit
+
+    override fun onQuoteClicked(key: MessageKey) = Unit
+
+    override fun onReactionClicked(key: MessageKey, emoji: String) = Unit
+
+    override fun onMoreReactionsClicked(key: MessageKey) = Unit
+
+    override fun onSendAgainClicked(key: MessageKey) = Unit
 
     override fun onTextChanged(text: String) = store.accept(ChatStore.Intent.ChangeText(text))
 
     override fun onSendClicked() = store.accept(ChatStore.Intent.Send)
 
-    override fun onBackClicked() = onBack()
+    override fun onAttachClicked() = Unit
+
+    override fun onMicPressed() = Unit
+
+    override fun onReplyCancelled() = Unit
+
+    override fun onUnblockClicked() = Unit
+
+    override fun onSelectionCancelled() = store.accept(ChatStore.Intent.ClearSelection)
+
+    override fun onSelectionActionClicked(action: SelectionAction) {
+        when (action) {
+            // The UI has put Selection.copyText on the clipboard.
+            SelectionAction.Copy -> store.accept(ChatStore.Intent.ClearSelection)
+            SelectionAction.Forward, SelectionAction.Delete -> Unit
+        }
+    }
+
+    @Serializable
+    private sealed interface MenuConfig {
+        /** A snapshot of the pressed message, so the menu survives a config change as it was opened. */
+        @Serializable
+        data class Message(val key: String, val text: String, val time: String, val mine: Boolean) : MenuConfig
+
+        @Serializable
+        data object Chat : MenuConfig
+    }
+
+    @Serializable
+    private sealed interface SheetConfig {
+        @Serializable
+        data class Info(val key: String) : SheetConfig
+    }
 }
 
 @Inject
 internal class DefaultChatComponentFactory(
     private val storeFactory: ChatStoreFactory,
+    private val wallClock: WallClock,
+    private val messageMenu: MessageMenuComponent.Factory,
+    private val chatMenu: ChatMenuComponent.Factory,
+    private val messageInfo: MessageInfoComponent.Factory,
 ) : ChatComponent.Factory {
-    override fun invoke(componentContext: ComponentContext, chat: ChatId, onBack: () -> Unit): ChatComponent =
-        DefaultChatComponent(componentContext, storeFactory, chat, onBack)
+    override fun invoke(componentContext: ComponentContext, chat: ChatId, onOutput: (Output) -> Unit): ChatComponent =
+        DefaultChatComponent(componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, chat, onOutput)
 }

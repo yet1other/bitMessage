@@ -6,10 +6,11 @@ import com.arkivanov.essenty.backhandler.BackDispatcher
 import com.arkivanov.essenty.backhandler.BackHandler
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
 import com.arkivanov.essenty.lifecycle.resume
+import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
+import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
 import com.yet1other.bit.feature.tab.outbox.PreviewOutboxComponent
-import com.yet1other.bit.feature.tab.people.PreviewPeopleComponent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -20,13 +21,18 @@ class TabComponentTest {
 
     private val back = BackDispatcher()
     private val modes = mutableMapOf<String, ChildPanelsMode>()
+    private val openedChats = mutableListOf<ChatId>()
+    private var peopleOutput: ((PeoplePanelComponent.Output) -> Unit)? = null
 
     private fun tabs(): TabComponent {
         val lifecycle = LifecycleRegistry().apply { resume() }
         return DefaultTabComponentFactory(
             TabFactories(
-                chats = { FakeChats { modes["chats"] = it } },
-                people = { PreviewPeopleComponent() },
+                chats = { FakeChats(openedChats) { modes["chats"] = it } },
+                people = { _, onOutput ->
+                    peopleOutput = onOutput
+                    FakePeople { modes["people"] = it }
+                },
                 outbox = { PreviewOutboxComponent() },
                 settings = { FakeSettings { modes["settings"] = it } },
             ),
@@ -69,13 +75,59 @@ class TabComponentTest {
 
         tabs.openSettings()
         assertEquals(ChildPanelsMode.DUAL, modes["settings"], "a tab created later starts in the current mode")
+        tabs.openPeople()
+        assertEquals(ChildPanelsMode.DUAL, modes["people"])
 
         tabs.setPanelsMode(ChildPanelsMode.SINGLE)
         assertEquals(ChildPanelsMode.SINGLE, modes["chats"], "a tab in the back stack follows too")
         assertEquals(ChildPanelsMode.SINGLE, modes["settings"])
+        assertEquals(ChildPanelsMode.SINGLE, modes["people"])
     }
 
-    private class FakeChats(private val onMode: (ChildPanelsMode) -> Unit) : ChatsPanelComponent {
+    @Test
+    fun openChatShowsTheChatsTabWithThatChat() {
+        val tabs = tabs()
+        tabs.openSettings()
+
+        tabs.openChat(ChatId(9))
+
+        assertIs<TabComponent.MainChild.ChatsChild>(tabs.childStack.value.active.instance)
+        assertEquals(listOf(ChatId(9)), openedChats)
+    }
+
+    @Test
+    fun messageOnAProfileInPeopleOpensThatChatInTheChatsTab() {
+        val tabs = tabs()
+        tabs.openPeople()
+
+        peopleOutput!!(PeoplePanelComponent.Output.OpenChat(ChatId(4)))
+
+        assertIs<TabComponent.MainChild.ChatsChild>(tabs.childStack.value.active.instance)
+        assertEquals(listOf(ChatId(4)), openedChats)
+        assertTrue(back.back(), "back returns to People")
+        assertIs<TabComponent.MainChild.PeopleChild>(tabs.childStack.value.active.instance)
+    }
+
+    @Test
+    fun noOutboxBadgeBeforeTheOutboxExists() {
+        assertEquals(0, tabs().model.value.outboxFailed)
+    }
+
+    private class FakeChats(
+        private val opened: MutableList<ChatId>,
+        private val onMode: (ChildPanelsMode) -> Unit,
+    ) : ChatsPanelComponent {
+        override val panels get() = error("unused")
+        override val backHandler: BackHandler = BackDispatcher()
+        override fun setMode(mode: ChildPanelsMode) = onMode(mode)
+        override fun onBackClicked() = Unit
+        override fun openChat(id: ChatId) {
+            opened += id
+        }
+        override fun openProfile(chat: ChatId) = Unit
+    }
+
+    private class FakePeople(private val onMode: (ChildPanelsMode) -> Unit) : PeoplePanelComponent {
         override val panels get() = error("unused")
         override val backHandler: BackHandler = BackDispatcher()
         override fun setMode(mode: ChildPanelsMode) = onMode(mode)

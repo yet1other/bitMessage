@@ -1,0 +1,216 @@
+package com.yet1other.bit.ui.screens.chat.component
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.yet1other.bit.feature.chat.ChatComponent.Peer
+import com.yet1other.bit.feature.chat.ChatComponent.Reach
+import com.yet1other.bit.feature.chat.ChatComponent.Selection
+import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
+import com.yet1other.bit.feature.chat.ChatComponent.Transport
+import com.yet1other.bit.resources.*
+import com.yet1other.bit.ui.common.AvatarSize
+import com.yet1other.bit.ui.common.CircleIconButton
+import com.yet1other.bit.ui.common.FloatingBarDefaults
+import com.yet1other.bit.ui.common.FloatingTitlePill
+import com.yet1other.bit.ui.common.FloatingTitlePillDefaults
+import com.yet1other.bit.ui.common.FloatingTopBar
+import com.yet1other.bit.ui.common.IdentityAvatar
+import com.yet1other.bit.ui.common.isApplePlatform
+import com.yet1other.bit.ui.common.isHugeText
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * The chat's floating top bar: Back (when [showBack]; the two-pane layout has none), the title pill (32 dp
+ * avatar, name with verified / favourite / muted icons, then reach · transport · lock) and More options.
+ * At large text the status line shrinks to the reach icon; at the largest the transport drops. Screen readers
+ * hear the pill as one button: "Sam K., verified, favorite. Nearby. Fast transfer. End-to-end encrypted."
+ * [moreMenu] is drawn in the Box that holds More, so a DropdownMenu there (ChatMenu) opens under the button.
+ */
+@Composable
+internal fun ChatTopBar(
+    peer: Peer,
+    reach: Reach,
+    transport: Transport?,
+    showBack: Boolean,
+    onBackClick: () -> Unit,
+    onTitleClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    moreMenu: @Composable () -> Unit = {},
+) {
+    val name = peerNameText(peer.name)
+    val reachLine = reachText(reach)
+    val transportLine = transport?.let { transportText(it) }
+    val encrypted = stringResource(Res.string.chat_encrypted)
+    val nameLine = listOfNotNull(
+        name,
+        if (peer.verified) stringResource(Res.string.chat_header_verified) else null,
+        if (peer.favorite) stringResource(Res.string.chat_header_favorite) else null,
+    ).joinToString(", ")
+    val muted = if (peer.muted) stringResource(Res.string.chat_header_muted) else null
+    val label = spokenLine(nameLine, muted, reachLine, transportLine, encrypted)
+    val hugeText = isHugeText
+    FloatingTopBar(
+        modifier = modifier,
+        navigationIcon = if (showBack) {
+            {
+                CircleIconButton(
+                    painter = painterResource(Res.drawable.ic_arrow_back),
+                    contentDescription = stringResource(Res.string.chat_back_to_chats),
+                    onClick = onBackClick,
+                )
+            }
+        } else {
+            null
+        },
+        actions = {
+            Box {
+                CircleIconButton(
+                    painter = painterResource(Res.drawable.ic_more_vert),
+                    contentDescription = stringResource(Res.string.common_more_options),
+                    onClick = onMoreClick,
+                )
+                moreMenu()
+            }
+        },
+        title = {
+            FloatingTitlePill(
+                title = name,
+                onClick = onTitleClick,
+                onClickLabel = stringResource(Res.string.chat_open_profile),
+                contentDescription = label,
+                avatar = { IdentityAvatar(peer.initial, peer.colorIndex, AvatarSize.Small) },
+                titleIcons = if (peer.verified || peer.favorite || peer.muted) {
+                    {
+                        if (peer.verified) FloatingTitlePillDefaults.TitleIcon(painterResource(Res.drawable.ic_verified_filled))
+                        if (peer.favorite) FloatingTitlePillDefaults.TitleIcon(painterResource(Res.drawable.ic_star_filled))
+                        if (peer.muted) FloatingTitlePillDefaults.TitleIcon(painterResource(Res.drawable.ic_notifications_off))
+                    }
+                } else {
+                    null
+                },
+                status = {
+                    FloatingTitlePillDefaults.StatusIcon(painterResource(reachIcon(reach)), Modifier.align(Alignment.CenterVertically))
+                    FloatingTitlePillDefaults.StatusText(reachLine)
+                    if (transport != null && !hugeText) {
+                        FloatingTitlePillDefaults.Separator()
+                        FloatingTitlePillDefaults.StatusIcon(
+                            painterResource(transportIcon(transport)),
+                            Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
+                    FloatingTitlePillDefaults.Separator()
+                    FloatingTitlePillDefaults.StatusIcon(painterResource(Res.drawable.ic_lock), Modifier.align(Alignment.CenterVertically))
+                },
+                compactStatus = {
+                    FloatingTitlePillDefaults.StatusIcon(painterResource(reachIcon(reach)))
+                },
+            )
+        },
+    )
+}
+
+/**
+ * Selection mode's bar in place of the top bar: Cancel selection, the static "2 selected" pill (a heading,
+ * announced when it changes) and one tonal circle per action the Model offers (Copy, Forward, Delete on this
+ * phone).
+ */
+@Composable
+internal fun SelectionBar(
+    selection: Selection,
+    onCancelClick: () -> Unit,
+    onActionClick: (SelectionAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val title = pluralStringResource(Res.plurals.chat_selected, selection.count, selection.count)
+    FloatingTopBar(
+        modifier = modifier,
+        navigationIcon = {
+            CircleIconButton(
+                painter = painterResource(Res.drawable.ic_close),
+                contentDescription = stringResource(Res.string.chat_cancel_selection),
+                onClick = onCancelClick,
+            )
+        },
+        actions = {
+            selection.actions.forEach { action ->
+                val (icon, text) = when (action) {
+                    SelectionAction.Copy -> Res.drawable.ic_content_copy to Res.string.chat_copy
+                    SelectionAction.Forward -> Res.drawable.ic_forward to Res.string.chat_forward
+                    SelectionAction.Delete -> Res.drawable.ic_delete to Res.string.chat_delete_on_phone
+                }
+                CircleIconButton(
+                    painter = painterResource(icon),
+                    contentDescription = stringResource(text),
+                    onClick = { onActionClick(action) },
+                )
+            }
+        },
+        title = {
+            FloatingTitlePill(
+                title = title,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+        },
+    )
+}
+
+/**
+ * "No peers nearby": a filled card under the top bar (radar, title, platform line). Read once as text.
+ */
+@Composable
+internal fun NoPeersBanner(modifier: Modifier = Modifier) {
+    val title = stringResource(Res.string.chat_no_peers_title)
+    val body = stringResource(if (isApplePlatform) Res.string.chat_no_peers_ios else Res.string.chat_no_peers_android)
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clearAndSetSemantics { contentDescription = spokenLine(title, body) },
+        colors = CardDefaults.cardColors(containerColor = FloatingBarDefaults.containerColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = FloatingBarDefaults.ShadowElevation),
+        border = FloatingBarDefaults.border(),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                painterResource(Res.drawable.ic_radar),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(AppTokens.Size.icon),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}

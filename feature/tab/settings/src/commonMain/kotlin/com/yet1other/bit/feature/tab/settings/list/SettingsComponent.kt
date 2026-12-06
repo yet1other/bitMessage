@@ -4,21 +4,31 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.value.Value
 import com.yet1other.bit.domain.settings.ThemeMode
-import com.yet1other.bit.feature.tab.settings.dialog.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.dialog.nickname.EditNicknameComponent
+import com.yet1other.bit.feature.tab.settings.dialog.qr.MyQrCodeComponent
+import com.yet1other.bit.feature.tab.settings.dialog.theme.ThemeComponent
+import com.yet1other.bit.feature.tab.settings.page.chats.ChatsAndMediaComponent
+import com.yet1other.bit.feature.tab.settings.sheet.photo.ProfilePhotoComponent
 import kotlinx.serialization.Serializable
 
 /**
- * C10 Settings list, M2 minimal form: the identity card (colour, nickname, fingerprint, My QR code, Edit), the
- * "only on this phone" note, Appearance and About. Privacy, Network, Chats and media and Emergency wipe come
- * with their milestones.
+ * C10 Settings list: the identity card (avatar, nickname, status, fingerprint, My QR code, Edit), the "only on this
+ * phone" note, one group of rows ([Model.rows]) and Emergency wipe in a group of its own.
  *
- * Dialogs live in [dialogSlot]. A subpage ([Page]) leaves through [Output.OpenPage]; the parent shows it over
- * the list on a phone and beside it on a wide window.
+ * A row is in [Model.rows] only when its page or dialog exists: the Default has Appearance (Theme dialog) and About
+ * (page). Privacy and security, Notifications, Network and Chats and media have contract and Preview pages
+ * (page/privacy, page/notifications, page/network, page/chats) and join with their milestones; Emergency wipe opens
+ * C11 (feature:wipe, M9). [PreviewSettingsComponent] draws every row.
+ *
+ * Dialogs live in [dialogSlot], the photo sheet in [sheetSlot]. A subpage ([Page]) leaves through
+ * [Output.OpenPage]; the parent shows it over the list on a phone and beside it on a wide window.
  */
 interface SettingsComponent {
     val model: Value<Model>
 
     val dialogSlot: Value<ChildSlot<*, Dialog>>
+
+    val sheetSlot: Value<ChildSlot<*, Sheet>>
 
     fun onFingerprintToggled()
 
@@ -26,16 +36,30 @@ interface SettingsComponent {
 
     fun onEditClicked()
 
+    /** The avatar on the identity card. Only when [Model.canEditPhoto]. */
+    fun onPhotoClicked()
+
+    fun onPrivacyClicked()
+
+    fun onNotificationsClicked()
+
+    fun onNetworkClicked()
+
+    fun onChatsAndMediaClicked()
+
     /** Appearance has one setting, so it opens the Theme dialog, not a subpage. */
     fun onAppearanceClicked()
 
-    fun onThemeSelected(mode: ThemeMode)
-
     fun onAboutClicked()
+
+    /** Only when [Model.canEmergencyWipe]. */
+    fun onEmergencyWipeClicked()
 
     fun onDialogDismissed()
 
-    /** The settings subpages. */
+    fun onSheetDismissed()
+
+    /** The settings subpages that have a Default. */
     @Serializable
     enum class Page { About }
 
@@ -43,18 +67,57 @@ interface SettingsComponent {
         val nickname: String,
         val initial: String,
         val colorIndex: Int?,
-        /** 8 groups of 4 hex digits; the first 2 groups while [fingerprintOpen] is false. */
+        /** 8 groups of 4 hex digits; the UI shows the first 2 groups while [fingerprintOpen] is false. */
         val fingerprint: String,
         val fingerprintOpen: Boolean,
-        val qrText: String,
-        val theme: ThemeMode,
-        val version: String,
+        /** "At camp B until Sunday"; null: no status line (statuses are beyond the code). */
+        val status: String?,
+        /** The photo instead of the initial (ADR-016, M7). */
+        val hasPhoto: Boolean,
+        val canEditPhoto: Boolean,
+        val canShowMyQrCode: Boolean,
+        /** The rows of the first group, in the design's order; see [Row]. */
+        val rows: List<Row>,
+        val canEmergencyWipe: Boolean,
     )
 
+    /** A row with its summary line. */
+    sealed interface Row {
+        /** "Read receipts on · 1 blocked · 2 verified". */
+        data class Privacy(val readReceipts: Boolean, val blocked: Int, val verified: Int) : Row
+
+        /** "Messages, groups, reactions · text hidden when locked"; [textOnLockScreen] null on iPhone. */
+        data class Notifications(
+            val messages: Boolean,
+            val groups: Boolean,
+            val reactions: Boolean,
+            val textOnLockScreen: Boolean?,
+        ) : Row
+
+        /** "Bluetooth mesh and fast transfer on · 2 paired", or the warning "Bluetooth is off". */
+        data class Network(val bluetoothOn: Boolean, val fastTransfer: Boolean, val paired: Int) : Row
+
+        /** "History 7 days · Outbox 72 h". */
+        data class ChatsAndMedia(
+            val groupHistory: ChatsAndMediaComponent.GroupHistory,
+            val outboxPeriod: ChatsAndMediaComponent.OutboxPeriod,
+        ) : Row
+
+        /** "Same as system". */
+        data class Appearance(val theme: ThemeMode) : Row
+
+        /** "Version 1.0". */
+        data class About(val version: String) : Row
+    }
+
     sealed interface Dialog {
-        data object MyQrCode : Dialog
+        class MyQrCode(val component: MyQrCodeComponent) : Dialog
         class EditNickname(val component: EditNicknameComponent) : Dialog
-        data object Theme : Dialog
+        class Theme(val component: ThemeComponent) : Dialog
+    }
+
+    sealed interface Sheet {
+        class Photo(val component: ProfilePhotoComponent) : Sheet
     }
 
     sealed interface Output {

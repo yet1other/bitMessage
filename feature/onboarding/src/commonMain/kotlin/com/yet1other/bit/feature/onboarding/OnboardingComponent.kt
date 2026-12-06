@@ -19,6 +19,9 @@ interface OnboardingComponent {
 
     fun onNicknameChanged(text: String)
 
+    /** "Add photo" under the avatar on the identity step. Only when [Model.canAddPhoto]. */
+    fun onAddPhotoClicked()
+
     /** [LocationOff]: Android 10 and 11, the permission is granted but location services are off. */
     enum class Step { Welcome, HowItWorks, Permissions, BluetoothRefused, LocationOff, Identity, MyQrCode }
 
@@ -38,6 +41,8 @@ interface OnboardingComponent {
         val qrText: String,
         /** Waiting for the system prompt or the vault. */
         val busy: Boolean,
+        /** The "Add photo" button on the identity step: profile photos come with ADR-016 (M7). */
+        val canAddPhoto: Boolean,
     )
 
     fun interface Factory {

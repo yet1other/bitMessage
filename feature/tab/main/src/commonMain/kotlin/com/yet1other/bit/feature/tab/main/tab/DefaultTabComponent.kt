@@ -6,12 +6,14 @@ import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.router.stack.StackNavigation
 import com.arkivanov.decompose.router.stack.bringToFront
 import com.arkivanov.decompose.router.stack.childStack
+import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
+import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
+import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent.MainChild
 import com.yet1other.bit.feature.tab.outbox.OutboxComponent
-import com.yet1other.bit.feature.tab.people.PeopleComponent
 import dev.zacsweers.metro.Inject
 import kotlinx.serialization.Serializable
 
@@ -33,13 +35,22 @@ internal class DefaultTabComponent(
         childFactory = ::child,
     )
 
+    /** No Outbox in the domain until M4, so no badge. */
+    override val model: Value<TabComponent.Model> = MutableValue(TabComponent.Model(outboxFailed = 0))
+
     private fun child(config: Config, context: ComponentContext): MainChild =
         when (config) {
             Config.Chats -> MainChild.ChatsChild(factories.chats(context))
-            Config.People -> MainChild.PeopleChild(factories.people(context))
+            Config.People -> MainChild.PeopleChild(factories.people(context, ::onPeopleOutput))
             Config.Outbox -> MainChild.OutboxChild(factories.outbox(context))
             Config.Settings -> MainChild.SettingsChild(factories.settings(context))
         }.also { it.setPanelsMode(panelsMode) }
+
+    private fun onPeopleOutput(output: PeoplePanelComponent.Output) {
+        when (output) {
+            is PeoplePanelComponent.Output.OpenChat -> openChat(output.chat)
+        }
+    }
 
     override fun openChats() = navigation.bringToFront(Config.Chats)
 
@@ -49,6 +60,15 @@ internal class DefaultTabComponent(
 
     override fun openSettings() = navigation.bringToFront(Config.Settings)
 
+    override fun openChat(id: ChatId) {
+        navigation.bringToFront(Config.Chats) {
+            childStack.value.items
+                .firstNotNullOfOrNull { it.instance as? MainChild.ChatsChild }
+                ?.component
+                ?.openChat(id)
+        }
+    }
+
     override fun setPanelsMode(mode: ChildPanelsMode) {
         panelsMode = mode
         childStack.value.items.forEach { it.instance.setPanelsMode(mode) }
@@ -57,8 +77,9 @@ internal class DefaultTabComponent(
     private fun MainChild.setPanelsMode(mode: ChildPanelsMode) =
         when (this) {
             is MainChild.ChatsChild -> component.setMode(mode)
+            is MainChild.PeopleChild -> component.setMode(mode)
             is MainChild.SettingsChild -> component.setMode(mode)
-            is MainChild.PeopleChild, is MainChild.OutboxChild -> Unit
+            is MainChild.OutboxChild -> Unit
         }
 
     @Serializable
@@ -81,7 +102,7 @@ internal class DefaultTabComponent(
 @Inject
 internal class TabFactories(
     val chats: ChatsPanelComponent.Factory,
-    val people: PeopleComponent.Factory,
+    val people: PeoplePanelComponent.Factory,
     val outbox: OutboxComponent.Factory,
     val settings: SettingsPanelComponent.Factory,
 )
