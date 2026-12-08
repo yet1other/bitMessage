@@ -106,6 +106,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import com.yet1other.bit.ui.common.frostedBar
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 /**
  * C3 private conversation (Chat.dc.html and its boards). Edge to edge: the floating top bar (or the selection
@@ -139,6 +142,11 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
     var menuAnchorJoined by remember { mutableStateOf(false) }
     val messageMenu = menuSlot.child?.instance as? Menu.Message
 
+    // Telegram-style frosted bars: the messages scroll under the top bar (with the status bar) and under the
+    // composer (with the navigation bar), blurred.
+    val hazeState = rememberHazeState()
+    val barColor = MaterialTheme.colorScheme.surface
+
     Box(modifier.fillMaxSize().onGloballyPositioned { root.coordinates = it }) {
         Scaffold(
             // Under the message menu the screen is hidden from screen readers: the menu is the whole screen.
@@ -147,7 +155,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
             // The floating bars pad for the system bars, cutouts and keyboard themselves.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().frostedBar(hazeState, barColor)) {
                     AnimatedContent(
                         targetState = model.selection,
                         contentKey = { it != null },
@@ -194,6 +202,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .frostedBar(hazeState, barColor)
                         .voiceHoldTracking(holdState, haptics, rtl) { component.recorderSlot.value.child?.instance },
                 ) {
                     val recorder = recorderSlot.child?.instance
@@ -229,6 +238,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
                         barPadding = padding,
                         motion = motion,
                         component = component,
+                        modifier = Modifier.hazeSource(hazeState),
                         onMessageTap = { key, coordinates ->
                             val screen = root.coordinates
                             menuAnchor = if (coordinates != null && coordinates.isAttached && screen != null && screen.isAttached) {
@@ -388,20 +398,18 @@ private fun MessageList(
                 item is Item.Message && item.joined -> 2.dp
                 else -> 8.dp
             }
-            val appear = remember { MutableTransitionState(!seen.isNew(item.id)).apply { targetState = true } }
+            // Only a row that arrives while the chat is open gets the rise animation; the rest (the history and
+            // rows scrolling back into view) skip AnimatedVisibility, which is a Transition and a layout per row.
+            val rises = remember { seen.isNew(item.id) }
             SideEffect { seen.markShown(item.id) }
-            AnimatedVisibility(
-                visibleState = appear,
-                enter = motion.riseEnter(risePx),
-                exit = ExitTransition.None,
-                modifier = Modifier
-                    .animateItem(
-                        fadeInSpec = null,
-                        placementSpec = if (motion.reduceMotion) null else motion.defaultSpatial(),
-                        fadeOutSpec = motion.fastEffects(),
-                    )
-                    .padding(top = top),
-            ) {
+            val rowModifier = Modifier
+                .animateItem(
+                    fadeInSpec = null,
+                    placementSpec = if (motion.reduceMotion) null else motion.defaultSpatial(),
+                    fadeOutSpec = motion.fastEffects(),
+                )
+                .padding(top = top)
+            val row: @Composable () -> Unit = {
                 when (item) {
                     is Item.Day -> DaySeparator(item.day, Modifier.padding(horizontal = 16.dp))
                     is Item.NewMessages -> NewMessagesDivider(item.count, Modifier.padding(horizontal = 16.dp))
@@ -420,6 +428,17 @@ private fun MessageList(
                         onSendAgainClick = { component.onSendAgainClicked(item.key) },
                     )
                 }
+            }
+            if (rises) {
+                val appear = remember { MutableTransitionState(false).apply { targetState = true } }
+                AnimatedVisibility(
+                    visibleState = appear,
+                    enter = motion.riseEnter(risePx),
+                    exit = ExitTransition.None,
+                    modifier = rowModifier,
+                ) { row() }
+            } else {
+                Box(rowModifier) { row() }
             }
         }
     }

@@ -193,12 +193,9 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import dev.chrisbanes.haze.HazeInput
+import com.yet1other.bit.ui.common.frostedBar
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 
@@ -257,18 +254,6 @@ private fun AnimatedContentTransitionScope<*>.sharedAxisX(
 
 private val SharedAxisOffset = 30.dp
 
-/**
- * The frosted bar look, as in Telegram: what scrolls under the bar is blurred 24 dp and tinted with [color]
- * at 72 %. Below Android 12 there is no blur, so the tint goes to 94 % to keep the bar readable.
- */
-internal fun frostedBarStyle(color: Color): HazeBlurStyle = HazeBlurStyle {
-    blurRadius(24.dp)
-    noiseFactor(0f)
-    backgroundColor(color)
-    colorEffects(listOf(HazeColorEffect.tint(color.copy(alpha = 0.72f))))
-    fallbackColorEffect(HazeColorEffect.tint(color.copy(alpha = 0.94f)))
-}
-
 /** Room under the last row for the FAB (56 dp) and its 16 dp margin. */
 private val FabRoom = 88.dp
 
@@ -311,7 +296,6 @@ private fun HomeScreen(
     // Telegram-style frosted header: the list scrolls under the status bar and the search bar, blurred.
     val hazeState = rememberHazeState()
     val bandColor = if (selecting) colors.surfaceContainer else colors.surface
-    val bandStyle = remember(bandColor) { frostedBarStyle(bandColor) }
 
     Scaffold(
         containerColor = colors.surface,
@@ -351,7 +335,7 @@ private fun HomeScreen(
                         val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
                         layout(placeable.width, height) { placeable.place(0, 0) }
                     }
-                    .hazeBlur(HazeInput.Sources(hazeState), style = bandStyle)
+                    .frostedBar(hazeState, bandColor)
                     .clearAndSetSemantics { },
             )
             Box(

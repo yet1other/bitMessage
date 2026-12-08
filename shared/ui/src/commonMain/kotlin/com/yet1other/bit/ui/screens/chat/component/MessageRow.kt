@@ -45,7 +45,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -204,7 +204,9 @@ internal fun MessageRow(
                 status = message.status,
                 joined = message.joined,
                 modifier = Modifier
-                    .onGloballyPositioned { coordinates.value = it }
+                    // onPlaced, not onGloballyPositioned: the menu only needs the node, and global position callbacks
+                    // would run for every visible bubble on every scroll frame.
+                    .onPlaced { coordinates.value = it }
                     .focusRing(focused, shape, colors.primary)
                     .focusRing(highlight > 0f, shape, colors.primary.copy(alpha = highlight), width = 2.dp)
                     .clip(shape)
