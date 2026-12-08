@@ -26,6 +26,12 @@ kotlin {
     }
 
     sourceSets {
+        androidMain.dependencies {
+            // navigationevent 1.2.0 ignores back events sent to a removed input. 1.1.1 (from Compose 1.13.0) throws,
+            // which crashed the app on an edge swipe that dismissed a DropdownMenu (V1B6/crash-a, b/515890298).
+            // Drop this line when Compose brings 1.2.0 or later itself.
+            implementation(libs.androidx.navigationevent)
+        }
         iosMain.dependencies {
             // IosApp creates the platform radio (Blue Falcon) and hands it to AppRoot.
             implementation(projects.core.transport)
