@@ -217,8 +217,14 @@ class InboxTest {
             advanceTimeBy(10_000)
             runCurrent()
 
-            assertEquals(1, f.inbox.counters.value.acksNotSent, "$refusal")
-            assertEquals(0, f.inbox.counters.value.acksSent)
+            val c = f.inbox.counters.value
+            val byReason = mapOf(
+                SessionSendResult.Backpressure to c.acksNotSentBackpressure,
+                SessionSendResult.NoRoute to c.acksNotSentNoRoute,
+                SessionSendResult.NoSession to c.acksNotSentNoSession,
+            )
+            assertEquals(byReason.mapValues { (reason, _) -> if (reason == refusal) 1L else 0L }, byReason, "$refusal: its own counter only")
+            assertEquals(0, c.acksSent)
             assertEquals(0, f.resent, "no retry before M3")
             assertEquals(1, f.owed())
         }

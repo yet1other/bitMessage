@@ -10,8 +10,9 @@
   each ack went. After review: `Inbox.linksChanged()` on every emission of `links` compares the in-flight entries with
   the whole Ready set (`readyLinks()`, the value the mesh picks from); a `Sent` on a link no longer Ready resends at
   once; each recorded ack is checked again after 5 s, because `links` is conflated. This also bounds `acksInFlight`.
-- 2026-12-08 (P2): an ack refused by the session layer (Backpressure, NoRoute, NoSession) is counted
-  (`InboxCounters.acksNotSent`) and not retried before M3.
+- 2026-12-08 (P2): an ack refused by the session layer is counted per reason (`InboxCounters.acksNotSentBackpressure`,
+  `acksNotSentNoRoute`, `acksNotSentNoSession`) and not retried before M3. NoRoute and NoSession follow every ordinary
+  loss of the last link, so only Backpressure is a signal on its own in a device run (re-review finding 7).
 - 2026-12-08 (P2): `SimNode` derives the identity keys from the seed (test code). A sim seed now reproduces a run.
 - 2026-12-08 (P2): the Timeline is kept in time order (insert after every entry of the same or an earlier time).
   Link steps come from `LinkManager.linkUps` with their own `atMs`: `<atMs>:<Phase>/<role>/L<link id>`;

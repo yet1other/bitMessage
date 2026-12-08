@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.minutes
 class FirstContactAckTest {
 
     /** [rowKept]: the receiver still owed the ack 60 s after Delivered. */
-    private class Run(val rowKept: Boolean, val deliveredAfterMs: Long,val acksResentOnLinkDrop: Long, val duplicatesShown: Int)
+    private class Run(val rowKept: Boolean, val deliveredAfterMs: Long, val acksResentOnLinkDrop: Long, val duplicatesShown: Int)
 
     private suspend fun TestScope.firstContact(seed: Long, writeDelayMs: Long): Run {
         val air = SimAir(backgroundScope, seed) { testScheduler.currentTime }

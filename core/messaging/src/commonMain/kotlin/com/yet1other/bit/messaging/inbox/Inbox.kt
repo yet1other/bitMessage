@@ -33,8 +33,13 @@ data class InboxCounters(
     val malformedPayloads: Long = 0,
     /** Times the owed acks went out again because a link that carried one without a hop ack was gone. */
     val acksResentOnLinkDrop: Long = 0,
-    /** DELIVERY_ACK packets the session layer refused (Backpressure, NoRoute, NoSession); not retried before M3. */
-    val acksNotSent: Long = 0,
+    /**
+     * DELIVERY_ACK packets the session layer refused, by reason; not retried before M3. NoRoute and NoSession
+     * follow every ordinary loss of the last link to a peer; Backpressure (a full link queue) does not.
+     */
+    val acksNotSentBackpressure: Long = 0,
+    val acksNotSentNoRoute: Long = 0,
+    val acksNotSentNoSession: Long = 0,
 )
 
 /**
@@ -194,7 +199,14 @@ class Inbox(
         } else {
             // Backpressure, NoRoute, NoSession: no retry before M3. The sender's ack timeout brings the message
             // again and its duplicate is acked again; a new session or a gone link with acks on it also resends.
-            mutableCounters.update { it.copy(acksNotSent = it.acksNotSent + 1) }
+            mutableCounters.update {
+                when (result) {
+                    SessionSendResult.Backpressure -> it.copy(acksNotSentBackpressure = it.acksNotSentBackpressure + 1)
+                    SessionSendResult.NoRoute -> it.copy(acksNotSentNoRoute = it.acksNotSentNoRoute + 1)
+                    SessionSendResult.NoSession -> it.copy(acksNotSentNoSession = it.acksNotSentNoSession + 1)
+                    is SessionSendResult.Sent -> it
+                }
+            }
         }
         // The rows stay in pending_ack until the hop ack (onHopAck); peerReachable and linksChanged send them
         // again meanwhile.
