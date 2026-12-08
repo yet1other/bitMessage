@@ -9,7 +9,9 @@ import com.yet1other.bit.database.AppDatabase
 import com.yet1other.bit.database.di.DatabaseDaos
 import com.yet1other.bit.database.driver.DriverResult
 import com.yet1other.bit.mesh.DefaultMeshRouter
+import com.yet1other.bit.mesh.MeshRouter
 import com.yet1other.bit.mesh.MeshRouterFactory
+import com.yet1other.bit.mesh.ReceivedPacket
 import com.yet1other.bit.messaging.RuntimeMode
 import com.yet1other.bit.messaging.SendTextResult
 import com.yet1other.bit.messaging.runtime.DefaultMessaging
@@ -26,6 +28,7 @@ import com.yet1other.bit.vault.DefaultKeyVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -57,6 +60,9 @@ class SimNode(
     private val clock = MonotonicClock { test.testScheduler.currentTime }
     private val wall = WallClock { 1_800_000_000_000L + test.testScheduler.currentTime }
 
+    /** Changes a packet for this phone after the mesh took it and before the session layer sees it. */
+    var tamper: (ReceivedPacket) -> ReceivedPacket = { it }
+
     private val vault = DefaultKeyVault(store)
     private var job: Job? = null
     private var identityMade = false
@@ -87,7 +93,12 @@ class SimNode(
             chats = daos.chats,
             messages = daos.messages,
             linkManagers = LinkManagerFactory { self, s -> DefaultLinkManager(claimedPeerId ?: self, radioNow, s, clock, bytes) },
-            routers = MeshRouterFactory { self, links, s -> DefaultMeshRouter(claimedPeerId ?: self, links, s, clock, wall, bytes) },
+            routers = MeshRouterFactory { self, links, s ->
+                val router = DefaultMeshRouter(claimedPeerId ?: self, links, s, clock, wall, bytes)
+                object : MeshRouter by router {
+                    override val received = router.received.map { tamper(it) }
+                }
+            },
             sessions = SessionLayerFactory { keys, mesh, s -> SessionManager(keys, mesh, s, clock) },
             clock = clock,
             wall = wall,

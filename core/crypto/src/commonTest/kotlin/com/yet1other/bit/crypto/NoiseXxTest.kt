@@ -102,6 +102,22 @@ class NoiseXxTest {
     }
 
     @Test
+    fun aForgedMessageReadOnACopyLeavesTheHandshakeUsable() {
+        val alice = NoiseXxHandshake(NoiseRole.Initiator, X25519.generate(), ByteArray(0))
+        val bob = NoiseXxHandshake(NoiseRole.Responder, X25519.generate(), ByteArray(0))
+        bob.readMessage(assertIs<HandshakeStep.Write>(alice.writeMessage(X25519.generate()) { ByteArray(0) }).message)
+        alice.readMessage(assertIs<HandshakeStep.Write>(bob.writeMessage(X25519.generate()) { ByteArray(0) }).message)
+        val m3 = assertIs<HandshakeStep.Write>(alice.writeMessage(X25519.generate()) { "payload".encodeToByteArray() })
+        // The last byte is in the payload: the static key decrypts first and moves the copy's keys on.
+        val forged = m3.message.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() }
+
+        assertEquals(HandshakeStep.Failed(HandshakeFailure.Decrypt), bob.copy().readMessage(forged))
+        val read = assertIs<HandshakeStep.Read>(bob.copy().readMessage(m3.message))
+        assertContentEquals(assertNotNull(m3.result).keys.send, assertNotNull(read.result).keys.receive)
+        assertIs<HandshakeStep.Read>(bob.readMessage(m3.message), "the original is untouched")
+    }
+
+    @Test
     fun transportSurvivesLossAndReorderAndRejectsReplays() {
         val keys = TransportKeys(ByteArray(32) { 1 }, ByteArray(32) { 2 })
         val mirror = TransportKeys(keys.receive, keys.send)

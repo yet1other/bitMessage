@@ -14,12 +14,14 @@ package com.yet1other.bit.crypto
  * the payload can sign that hash (ADR-029); [HandshakeStep.Read.hashBeforePayload] gives the reader the same
  * value.
  */
-class NoiseXxHandshake(
+class NoiseXxHandshake private constructor(
     val role: NoiseRole,
     private val local: KeyPair,
-    prologue: ByteArray,
+    private val symmetric: SymmetricState,
 ) {
-    private val symmetric = SymmetricState(PROTOCOL_NAME).apply { mixHash(prologue) }
+    constructor(role: NoiseRole, local: KeyPair, prologue: ByteArray) :
+        this(role, local, SymmetricState(PROTOCOL_NAME).apply { mixHash(prologue) })
+
     private var ephemeral: KeyPair? = null
     private var remoteEphemeral: ByteArray? = null
     private var remoteStatic: ByteArray? = null
@@ -31,6 +33,18 @@ class NoiseXxHandshake(
 
     /** True when it is this side's turn to write. */
     val canWrite: Boolean get() = !failed && message < 3 && isMine(message)
+
+    /**
+     * The same handshake at the same point. A failed read ends a handshake, so a message that may be forged is
+     * read on a copy. Never write on both.
+     */
+    fun copy(): NoiseXxHandshake = NoiseXxHandshake(role, local, symmetric.copy()).also {
+        it.ephemeral = ephemeral
+        it.remoteEphemeral = remoteEphemeral
+        it.remoteStatic = remoteStatic
+        it.message = message
+        it.failed = failed
+    }
 
     fun writeMessage(ephemeral: KeyPair, payload: (hashBeforePayload: ByteArray) -> ByteArray): HandshakeStep {
         if (!canWrite) return fail(HandshakeFailure.State)
@@ -170,18 +184,22 @@ internal class CipherState {
         nonce++
         return plaintext
     }
+
+    fun copy(): CipherState = CipherState().also {
+        it.key = key
+        it.nonce = nonce
+    }
 }
 
-internal class SymmetricState(protocolName: String) {
-    private val cipher = CipherState()
-    private var chainingKey: ByteArray
-    private var hash: ByteArray
+/** The arrays are replaced, never changed in place, so a [copy] can share them. */
+internal class SymmetricState private constructor(
+    private val cipher: CipherState,
+    private var chainingKey: ByteArray,
+    private var hash: ByteArray,
+) {
+    constructor(protocolName: String) : this(CipherState(), initialHash(protocolName), initialHash(protocolName))
 
-    init {
-        val name = protocolName.encodeToByteArray()
-        hash = if (name.size <= Sha256.SIZE) name.copyOf(Sha256.SIZE) else Sha256.hash(name)
-        chainingKey = hash.copyOf()
-    }
+    fun copy(): SymmetricState = SymmetricState(cipher.copy(), chainingKey, hash)
 
     fun handshakeHash(): ByteArray = hash.copyOf()
 
@@ -203,6 +221,13 @@ internal class SymmetricState(protocolName: String) {
 
     /** (initiator → responder, responder → initiator). */
     fun split(): Pair<ByteArray, ByteArray> = hkdf2(chainingKey, ByteArray(0))
+
+    private companion object {
+        fun initialHash(protocolName: String): ByteArray {
+            val name = protocolName.encodeToByteArray()
+            return if (name.size <= Sha256.SIZE) name.copyOf(Sha256.SIZE) else Sha256.hash(name)
+        }
+    }
 }
 
 /** Noise HKDF with two outputs (HMAC-SHA256). */

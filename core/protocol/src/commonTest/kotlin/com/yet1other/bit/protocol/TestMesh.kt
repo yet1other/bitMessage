@@ -1,7 +1,13 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package com.yet1other.bit.protocol
 
 import com.yet1other.bit.common.state.MonotonicClock
+import com.yet1other.bit.crypto.ChaChaPoly
 import com.yet1other.bit.crypto.Ed25519
+import com.yet1other.bit.crypto.IdentityProof
+import com.yet1other.bit.crypto.KeyPair
+import com.yet1other.bit.crypto.TransportCipher
 import com.yet1other.bit.crypto.X25519
 import com.yet1other.bit.mesh.MeshCounters
 import com.yet1other.bit.mesh.MeshRouter
@@ -14,19 +20,30 @@ import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.PeerId
 import com.yet1other.bit.vault.IdentityKeys
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /** A one-hop in-memory mesh between two session managers: no radio, no loss unless [drop] says so. */
-internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
+internal class FakeMesh(val self: PeerId, private val scope: CoroutineScope) : MeshRouter {
     lateinit var other: FakeMesh
     val inbox = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 256)
     val links = MutableStateFlow<Map<PeerId, LinkId>>(emptyMap())
@@ -37,6 +54,9 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
     /** True = the packet is lost on the way. */
     var drop: (PacketType, ByteArray) -> Boolean = { _, _ -> false }
 
+    /** Time on the way; different values reorder packets. */
+    var delayMs: () -> Long = { 0 }
+
     /** While true, sent packets wait here; [release] delivers them. */
     var hold = false
     private val held = mutableListOf<ReceivedPacket>()
@@ -46,7 +66,30 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
         held.forEach { other.inbox.tryEmit(it) }
         held.clear()
     }
+
     private var nextId = 1L
+
+    /** Called when this side sealed twice with one key and nonce. */
+    var onNonceReuse: () -> Unit = {}
+    private val seals = HashMap<String, String>()
+
+    /**
+     * Finds nonce reuse without the keys. Test messages are short, so this part of a transport packet is padding
+     * zeros: its ciphertext is the key stream of this key and nonce. Handshake messages 2 and 3 of one handshake
+     * start with the same bytes and may only go out again unchanged.
+     */
+    private fun checkNonce(type: PacketType, payload: ByteArray) {
+        val transport = type == PacketType.NoiseTransport
+        val keyAndNonce = when {
+            transport -> payload.copyOf(TransportCipher.NONCE_SIZE) + payload.copyOfRange(120, 152)
+            isHandshake(2, type, payload) -> payload.copyOf(1 + 32)
+            isHandshake(3, type, payload) -> payload.copyOf(1 + 48)
+            else -> return
+        }
+        val data = if (transport) "" else payload.toHexString()
+        val before = seals.put(keyAndNonce.toHexString(), data)
+        if (before != null && (transport || before != data)) onNonceReuse()
+    }
 
     override val received: Flow<ReceivedPacket> = inbox
     override val neighborLinks: StateFlow<Map<PeerId, LinkId>> = links
@@ -56,6 +99,7 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
     override val written: Flow<Long> = emptyFlow()
 
     override fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean): MeshSendResult {
+        checkNonce(type, payload)
         val link = links.value[to] ?: return MeshSendResult.NoRoute
         val id = PacketId(nextId++)
         val packet = ReceivedPacket(type, self, id, 0, link, payload, 0)
@@ -63,7 +107,13 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
         when {
             drop(type, payload) -> Unit
             hold -> held += packet
-            else -> other.inbox.tryEmit(packet)
+            else -> when (val ms = delayMs()) {
+                0L -> other.inbox.tryEmit(packet)
+                else -> scope.launch {
+                    delay(ms)
+                    other.inbox.tryEmit(packet)
+                }
+            }
         }
         return MeshSendResult.Sent(listOf(id), link)
     }
@@ -79,9 +129,49 @@ internal class FakeMesh(val self: PeerId, scope: CoroutineScope) : MeshRouter {
     fun inject(packet: ReceivedPacket) {
         inbox.tryEmit(packet)
     }
+
+    /** [payload] arrives at this side as a new packet that names the other side as its sender. */
+    fun injectFromOther(type: PacketType, payload: ByteArray, hops: Int = 0, ingress: LinkId = LinkId(1)) =
+        inject(ReceivedPacket(type, other.self, PacketId(-nextId++), hops, ingress, payload, 0))
+
+    fun handshakes(stage: Int): List<ReceivedPacket> = sent.filter { isHandshake(stage, it.type, it.payload) }
+
+    fun transports(): List<ReceivedPacket> = sent.filter { it.type == PacketType.NoiseTransport }
 }
 
-internal class SessionPair(val a: SessionManager, val b: SessionManager, val ma: FakeMesh, val mb: FakeMesh)
+internal fun isHandshake(stage: Int, type: PacketType, payload: ByteArray) =
+    type == PacketType.NoiseHandshake && payload[0].toInt() == stage
+
+/** Message 1 is an ephemeral key and proves nothing: anyone can make one in any name. */
+internal fun madeUpMessage1(): ByteArray = byteArrayOf(1) + X25519.generate().publicKey
+
+/** A correct payload of message 2 or 3 for the identity [signing]. */
+internal fun provenPayload(signing: KeyPair, handshakeHash: ByteArray): ByteArray =
+    HandshakePayload(SessionManager.PROTOCOL_VERSION, signing.publicKey, IdentityProof.sign(signing.privateKey, handshakeHash)).encode()
+
+internal fun ByteArray.flip(at: Int): ByteArray = copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
+
+internal class SessionPair(val a: SessionManager, val b: SessionManager, val ma: FakeMesh, val mb: FakeMesh) {
+    private val aFirst = ma.self < mb.self
+
+    /** The lower PeerId starts the first handshake. */
+    val initiator = if (aFirst) a else b
+    val responder = if (aFirst) b else a
+    val initiatorMesh = if (aFirst) ma else mb
+    val responderMesh = if (aFirst) mb else ma
+}
+
+/** A message each way opens. */
+internal suspend fun TestScope.assertWorks(p: SessionPair, text: String) {
+    val atB = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { p.b.received.first() }
+    val atA = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { p.a.received.first() }
+    assertIs<SessionSendResult.Sent>(p.a.send(p.mb.self, "$text a".encodeToByteArray()), text)
+    assertIs<SessionSendResult.Sent>(p.b.send(p.ma.self, "$text b".encodeToByteArray()), text)
+    runCurrent()
+    assertTrue(atB.isCompleted && atA.isCompleted, "$text: both messages open")
+    assertEquals("$text a", atB.await().inner.decodeToString())
+    assertEquals("$text b", atA.await().inner.decodeToString())
+}
 
 /** Two session managers whose link becomes Ready on both at the same moment. */
 internal fun TestScope.sessionPair(fallbackMs: Long = SessionManager.FALLBACK_MS, before: (FakeMesh, FakeMesh) -> Unit = { _, _ -> }): SessionPair {
@@ -92,9 +182,18 @@ internal fun TestScope.sessionPair(fallbackMs: Long = SessionManager.FALLBACK_MS
     val mb = FakeMesh(PeerId.of(b.peerId), backgroundScope)
     ma.other = mb
     mb.other = ma
+    for (mesh in listOf(ma, mb)) mesh.onNonceReuse = { launch { fail("a key and nonce sealed twice") } }
     before(ma, mb)
     val sa = SessionManager(a, ma, backgroundScope, clock, fallbackMs = fallbackMs)
     val sb = SessionManager(b, mb, backgroundScope, clock, fallbackMs = fallbackMs)
+    // BouncyCastle refuses to seal with the key and nonce that its shared cipher tried to open last. Here both sides
+    // share one; a phone never opens with its own send key. So each failed open (a counter) is followed by another one.
+    // That also hides real reuse from BouncyCastle; FakeMesh.checkNonce finds it.
+    for (session in listOf(sa, sb)) {
+        backgroundScope.launch(Dispatchers.Unconfined) {
+            session.counters.collect { ChaChaPoly.open(ByteArray(32), ByteArray(12), ByteArray(0), ByteArray(32)) }
+        }
+    }
     runCurrent()
     ma.links.value = mapOf(mb.self to LinkId(1))
     mb.links.value = mapOf(ma.self to LinkId(1))

@@ -1,5 +1,6 @@
 package com.yet1other.bit.messaging.sim
 
+import com.yet1other.bit.mesh.wire.PacketType
 import com.yet1other.bit.testing.Impairment
 import com.yet1other.bit.testing.SimAir
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -114,6 +115,35 @@ class TwoNodeSimTest {
         assertTrue(sessions.identityBindFailures + sessions.handshakeFailures > 0, "$sessions")
         assertEquals(1, air.openConnections(), "the link itself is fine; only the session is refused")
         impostor.kill()
+    }
+
+    @Test
+    fun hopAcksAndADeliveryAckThatDoesNotOpenNeverSetDelivered() = runTest(timeout = 5.minutes) {
+        val p = pair(seed = 13)
+        linked(p)
+        advanceTimeBy(5_000)
+        runCurrent()
+        // Every sealed packet for A is changed on the way, so B's delivery acks do not open. Hop acks still arrive.
+        p.a.tamper = { packet ->
+            if (packet.type != PacketType.NoiseTransport) packet
+            else packet.copy(payload = packet.payload.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+        }
+        val text = burst(p.a, p.b, 1, "A→B").single()
+
+        val seen = mutableSetOf<String?>()
+        repeat(120) { // four end-to-end ack timeouts
+            advanceTimeBy(1_000)
+            runCurrent()
+            seen += p.a.sentStatus()[text]
+        }
+        assertEquals(listOf(text), p.b.received(), "stored and acked")
+        assertTrue("SENT" in seen, "the hop ack arrived")
+        assertTrue("DELIVERED" !in seen, "$seen")
+        assertTrue(p.b.runtime.diagnostics().inbox.acksSent > 0)
+        assertEquals(0, p.a.runtime.diagnostics().inbox.acksReceived)
+
+        p.a.tamper = { it }
+        assertExactlyOnce(p.a, p.b, listOf(text))
     }
 
     @Test
