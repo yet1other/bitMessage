@@ -132,7 +132,7 @@ class DefaultLinkManager(
             is RadioEvent.PeripheralReady -> offer(LinkEvent.PeripheralReady(event.ref, event.maxSegment, event.atMs))
             is RadioEvent.GattFailed -> {
                 readers.remove(event.ref)?.close()
-                offer(LinkEvent.GattFailed(event.ref))
+                offer(LinkEvent.GattFailed(event.ref, serviceMissing = event.reason == RadioEvent.GattFailed.SERVICE_MISSING))
             }
             is RadioEvent.Disconnected -> {
                 readers.remove(event.ref)?.close()

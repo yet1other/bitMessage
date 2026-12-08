@@ -1,0 +1,337 @@
+package com.yet1other.bit.transport.ble
+
+import dev.bluefalcon.core.BlueFalconEngine
+import dev.bluefalcon.core.BluetoothCharacteristic
+import dev.bluefalcon.core.BluetoothCharacteristicDescriptor
+import dev.bluefalcon.core.BluetoothManagerState
+import dev.bluefalcon.core.BluetoothPeripheral
+import dev.bluefalcon.core.BluetoothPeripheralState
+import dev.bluefalcon.core.BluetoothService
+import dev.bluefalcon.core.BluetoothSocket
+import dev.bluefalcon.core.CharacteristicNotification
+import dev.bluefalcon.core.CharacteristicWriteCapability
+import dev.bluefalcon.core.CharacteristicWriteKey
+import dev.bluefalcon.core.CharacteristicWriteResult
+import dev.bluefalcon.core.CharacteristicWriteType
+import dev.bluefalcon.core.ConnectionPriority
+import dev.bluefalcon.core.ConnectionStateUpdate
+import dev.bluefalcon.core.NotificationSubscriptionResult
+import dev.bluefalcon.core.ServiceDiscoveryPhase
+import dev.bluefalcon.core.ServiceDiscoveryUpdate
+import dev.bluefalcon.core.ServiceFilter
+import dev.bluefalcon.core.Uuid
+import dev.bluefalcon.peripheral.BlueFalconPeripheral
+import dev.bluefalcon.peripheral.DisconnectResult
+import dev.bluefalcon.peripheral.GattCharacteristicId
+import dev.bluefalcon.peripheral.GattServerRequest
+import dev.bluefalcon.peripheral.NotificationMode
+import dev.bluefalcon.peripheral.NotificationReadiness
+import dev.bluefalcon.peripheral.NotificationReadinessState
+import dev.bluefalcon.peripheral.NotificationResult
+import dev.bluefalcon.peripheral.PeripheralCapabilities
+import dev.bluefalcon.peripheral.PeripheralConfig
+import dev.bluefalcon.peripheral.PeripheralEvent
+import dev.bluefalcon.peripheral.PeripheralManagerState
+import dev.bluefalcon.peripheral.PeripheralPluginConfig
+import dev.bluefalcon.peripheral.PeripheralPluginFactory
+import dev.bluefalcon.peripheral.PeripheralPluginRegistry
+import dev.bluefalcon.peripheral.PeripheralSession
+import dev.bluefalcon.peripheral.PeripheralSessionId
+import dev.bluefalcon.peripheral.SessionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+
+/*
+ * Blue Falcon 3.8.1 as far as BlueFalconRadio sees it, with the behaviors of the V1 device runs:
+ * - FakeServer: the Android GATT server keeps a notification completion per central address across connections
+ *   (AndroidPeripheralBackend.pendingNotifications); only stop() retires it. stop() ends the Blue Falcon
+ *   sessions but not the connections (closeCurrentGattServer has no cancelConnection).
+ * - FakeEngine: a central connection to a phone whose app is not running reaches the phone's OS, whose GATT
+ *   database lacks our service. Only a running app advertises our service.
+ *
+ * Known departures from 3.8.1 (review R2, findings 5 and 9); do not take this fake as ground truth:
+ * - session.disconnect() ends the session and the central's connection at once. The real one only asks Android
+ *   (cancelConnection) and the session ends on Android's callback; and the link may stay up while another GATT
+ *   server on the phone (GMS) holds it, so the central may see our hang-up late or only at its hello timeout.
+ * - A stranded lane is modeled only for a new session of the address. A live session whose own notification
+ *   never completes (Busy until the 10 s deadline, then the same exception) is not.
+ * - notify checks are ordered like the real backend (connected, subscription, then the stranded lane), but
+ *   there is no length check and no Busy.
+ * - Writes from a connection that outlived stop() are not delivered to the new server (as in Blue Falcon, which
+ *   ignores sessions it does not know); the fake simply has no session to deliver them on.
+ */
+
+/** Blue Falcon's own exception (internal in Kotlin, public on the JVM): a rename breaks the tests, not only the app. */
+internal fun strandedLaneFailure(): Throwable =
+    Class.forName("dev.bluefalcon.peripheral.android.AndroidNotificationCompletionAmbiguousException")
+        .getDeclaredConstructor().apply { isAccessible = true }.newInstance() as Throwable
+
+internal class FakeServer : BlueFalconPeripheral {
+    override val state = MutableStateFlow<PeripheralManagerState>(PeripheralManagerState.Stopped)
+    override val capabilities = PeripheralCapabilities.Unsupported
+    override val plugins = object : PeripheralPluginRegistry {
+        override fun <C : PeripheralPluginConfig, T> install(factory: PeripheralPluginFactory<C, T>, configure: C.() -> Unit): T =
+            error("no plugins")
+    }
+    override val sessions = MutableStateFlow<Set<PeripheralSession>>(emptySet())
+    override val requests = MutableSharedFlow<GattServerRequest>(extraBufferCapacity = 256)
+    override val events: Flow<PeripheralEvent> = emptyFlow()
+    override val notificationReadiness: Flow<NotificationReadiness> = emptyFlow()
+    override val notificationReadinessState = MutableStateFlow(NotificationReadinessState())
+
+    var starts = 0
+        private set
+    var stops = 0
+        private set
+
+    /** The next stop() throws and leaves the manager Failed, as Blue Falcon does when its backend stop fails. */
+    var failNextStop = false
+
+    /** The next notify of any session fails with this cause. */
+    var failNextNotify: Throwable? = null
+
+    /** The session whose notification never completed, per address: later sessions from it cannot notify. */
+    private val strandedBy = HashMap<String, Session>()
+
+    override suspend fun start(config: PeripheralConfig) {
+        check(state.value == PeripheralManagerState.Stopped) { "start from ${state.value}" }
+        starts++
+        state.value = PeripheralManagerState.Running
+    }
+
+    override suspend fun stop() {
+        stops++
+        sessions.value.forEach { (it as Session).closed() }
+        sessions.value = emptySet()
+        strandedBy.clear()
+        if (failNextStop) {
+            failNextStop = false
+            val cause = IllegalStateException("backend stop failed")
+            state.value = PeripheralManagerState.Failed(cause)
+            throw cause
+        }
+        state.value = PeripheralManagerState.Stopped
+    }
+
+    override suspend fun close() = stop()
+
+    /** A central connects from [address]: Android names the session by the address. */
+    fun accept(address: String): Session = Session(address).also { sessions.value += it }
+
+    /** A session that exists but is not in [sessions] yet (its write may come before the list update). */
+    fun pending(address: String): Session = Session(address)
+
+    /** One `sessions` update that swaps [old] for [new] (a conflated emission); [old] keeps its state. */
+    fun replace(old: Session, new: Session) {
+        sessions.value = sessions.value - old + new
+    }
+
+    /** The connection of [session] drops with one of our notifications accepted but never reported sent. */
+    fun strand(session: Session) {
+        strandedBy[session.id.value] = session
+        drop(session)
+    }
+
+    /** The connection of [session] ends: either side hung up, or the link was lost. */
+    fun drop(session: Session) {
+        session.connected = false
+        session.closed()
+        sessions.value -= session
+    }
+
+    inner class Session(address: String) : PeripheralSession {
+        override val id = PeripheralSessionId(address)
+        override val state = MutableStateFlow<SessionState>(SessionState.Active)
+        override val subscriptions = MutableStateFlow<Set<GattCharacteristicId>>(emptySet())
+        override val maximumUpdateValueLength = MutableStateFlow<Int?>(182)
+        override val notificationReady: Flow<Unit> = emptyFlow()
+
+        /** Notifications that reached the central, in order. */
+        val received = ArrayList<ByteArray>()
+
+        /** The connection as the central sees it: it outlives the Blue Falcon session when the server stops. */
+        var connected = true
+
+        val open get() = state.value == SessionState.Active
+
+        override suspend fun notify(characteristic: GattCharacteristicId, value: ByteArray, mode: NotificationMode): NotificationResult {
+            if (!open) return NotificationResult.Disconnected
+            if (characteristic !in subscriptions.value) return NotificationResult.Unsupported
+            strandedBy[id.value]?.let { if (it !== this) return NotificationResult.Failed(strandedLaneFailure()) }
+            failNextNotify?.let { failNextNotify = null; return NotificationResult.Failed(it) }
+            received += value.copyOf()
+            return NotificationResult.Sent
+        }
+
+        override suspend fun disconnect(): DisconnectResult {
+            if (!open) return DisconnectResult.AlreadyDisconnected
+            drop(this)
+            return DisconnectResult.Disconnected
+        }
+
+        fun closed() {
+            state.value = SessionState.Closed
+        }
+    }
+}
+
+internal class FakeCharacteristic(override val uuid: Uuid, private val owner: () -> BluetoothService?) : BluetoothCharacteristic {
+    override val name: String? = null
+    override val value: ByteArray? = null
+    override val notifications = MutableSharedFlow<ByteArray>()
+    override val descriptors: List<BluetoothCharacteristicDescriptor> = emptyList()
+    override val isNotifying = false
+    override val service: BluetoothService? get() = owner()
+}
+
+internal class FakeService(override val uuid: Uuid, characteristicUuids: List<Uuid>) : BluetoothService {
+    override val name: String? = null
+    override val characteristics: List<BluetoothCharacteristic> = characteristicUuids.map { FakeCharacteristic(it) { this } }
+}
+
+internal class FakeDevice(override val uuid: String, override val services: List<BluetoothService> = emptyList()) : BluetoothPeripheral {
+    override val name: String? = null
+    override val rssi: Float? = null
+    override val mtuSize: Int? = null
+    override val characteristics: List<BluetoothCharacteristic> get() = services.flatMap { it.characteristics }
+}
+
+/**
+ * The Android engine (it discovers all services by itself after connect) and one remote phone, [REMOTE].
+ * While [appRunning] is false the remote's GATT database has only an OS service. [now] stamps the connections.
+ */
+internal class FakeEngine(override val scope: CoroutineScope, private val now: () -> Long) : BlueFalconEngine {
+    var appRunning = false
+
+    /** The remote app's LINK_HELLO segments: sent as notifications after our first write on a connection. */
+    var remoteHello: List<ByteArray> = emptyList()
+    private var answered = false
+
+    /** Advertisements of our service, every [ADVERTISE_MS] while the app runs (a scan with our filter). */
+    fun advertise() {
+        scope.launch {
+            while (true) {
+                if (appRunning) rssiUpdates.emit(REMOTE to -50f)
+                delay(ADVERTISE_MS)
+            }
+        }
+    }
+
+    /** The app dies: its phone drops our connection and stops advertising our service. */
+    suspend fun killApp() {
+        appRunning = false
+        val device = peripherals.value.first()
+        disconnect(device)
+    }
+
+    /** (opened, closed) of each connection to the remote; closed is null while it is open. */
+    val connections = ArrayList<Pair<Long, Long?>>()
+
+    override val peripherals = MutableStateFlow<Set<BluetoothPeripheral>>(setOf(FakeDevice(REMOTE)))
+    override val managerState = MutableStateFlow(BluetoothManagerState.Ready)
+    override val characteristicNotifications = MutableSharedFlow<CharacteristicNotification>(extraBufferCapacity = 256)
+    override val rssiUpdates = MutableSharedFlow<Pair<String, Float>>(extraBufferCapacity = 256)
+    override val connectionStateUpdates = MutableSharedFlow<ConnectionStateUpdate>(extraBufferCapacity = 256)
+    override val serviceDiscoveryUpdates = MutableSharedFlow<ServiceDiscoveryUpdate>(extraBufferCapacity = 256)
+    override val characteristicWriteCapabilities = MutableStateFlow(
+        mapOf(CharacteristicWriteKey(REMOTE, CharacteristicWriteType.WithoutResponse) to CharacteristicWriteCapability(182, ready = true, supported = true)),
+    )
+    override val isScanning = false
+
+    private fun database(): FakeDevice = FakeDevice(
+        REMOTE,
+        buildList {
+            add(FakeService(OS_SERVICE, emptyList()))
+            if (appRunning) add(FakeService(GattProfile.SERVICE, listOf(GattProfile.RX, GattProfile.TX)))
+        },
+    )
+
+    private val connected get() = connections.lastOrNull()?.second == null && connections.isNotEmpty()
+
+    override suspend fun scan(filters: List<ServiceFilter>) = Unit
+    override suspend fun stopScanning() = Unit
+    override fun clearPeripherals() = Unit
+
+    override suspend fun connect(peripheral: BluetoothPeripheral, autoConnect: Boolean) {
+        scope.launch {
+            delay(CONNECT_MS)
+            connections += now() to null
+            answered = false
+            connectionStateUpdates.emit(ConnectionStateUpdate(peripheral, BluetoothPeripheralState.Connected))
+            delay(DISCOVERY_MS) // the engine's own discovery (autoDiscoverAllServicesAndCharacteristics)
+            if (connected) serviceDiscoveryUpdates.emit(ServiceDiscoveryUpdate(database(), ServiceDiscoveryPhase.ServicesDiscovered))
+        }
+    }
+
+    override suspend fun disconnect(peripheral: BluetoothPeripheral) {
+        if (!connected) return
+        connections[connections.lastIndex] = connections.last().first to now()
+        connectionStateUpdates.emit(ConnectionStateUpdate(peripheral, BluetoothPeripheralState.Disconnected))
+    }
+
+    override fun connectionState(peripheral: BluetoothPeripheral) =
+        if (connected) BluetoothPeripheralState.Connected else BluetoothPeripheralState.Disconnected
+
+    override fun retrievePeripheral(identifier: String): BluetoothPeripheral? = null
+    override fun requestConnectionPriority(peripheral: BluetoothPeripheral, priority: ConnectionPriority) = Unit
+
+    override suspend fun discoverServices(peripheral: BluetoothPeripheral, serviceUUIDs: List<Uuid>) {
+        scope.launch {
+            delay(DISCOVERY_MS)
+            if (connected) serviceDiscoveryUpdates.emit(ServiceDiscoveryUpdate(database(), ServiceDiscoveryPhase.ServicesDiscovered))
+        }
+    }
+
+    override suspend fun discoverCharacteristics(peripheral: BluetoothPeripheral, service: BluetoothService, characteristicUUIDs: List<Uuid>) = Unit
+    override suspend fun readCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic): ByteArray? = null
+    override suspend fun writeCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, value: String, writeType: Int?) = Unit
+    override suspend fun writeCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, value: ByteArray, writeType: Int?) = Unit
+
+    override suspend fun writeCharacteristic(
+        peripheral: BluetoothPeripheral,
+        characteristic: BluetoothCharacteristic,
+        value: ByteArray,
+        writeType: CharacteristicWriteType,
+    ): CharacteristicWriteResult {
+        if (!connected) return CharacteristicWriteResult.Disconnected
+        if (appRunning && !answered && characteristic.uuid == GattProfile.RX) {
+            answered = true
+            val tx = database().services.first { it.uuid == GattProfile.SERVICE }.characteristics.first { it.uuid == GattProfile.TX }
+            scope.launch {
+                delay(DISCOVERY_MS / 10)
+                remoteHello.forEach { characteristicNotifications.emit(CharacteristicNotification(peripheral, tx, it)) }
+            }
+        }
+        return CharacteristicWriteResult.Sent
+    }
+
+    override suspend fun setNotificationSubscription(
+        peripheral: BluetoothPeripheral,
+        characteristic: BluetoothCharacteristic,
+        enabled: Boolean,
+    ): NotificationSubscriptionResult =
+        if (connected) NotificationSubscriptionResult.Updated(enabled) else NotificationSubscriptionResult.Disconnected
+
+    override suspend fun notifyCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, notify: Boolean) = Unit
+    override suspend fun indicateCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, indicate: Boolean) = Unit
+    override suspend fun readDescriptor(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, descriptor: BluetoothCharacteristicDescriptor) = Unit
+    override suspend fun writeDescriptor(peripheral: BluetoothPeripheral, descriptor: BluetoothCharacteristicDescriptor, value: ByteArray) = Unit
+    override suspend fun changeMTU(peripheral: BluetoothPeripheral, mtuSize: Int) = Unit
+    override fun refreshGattCache(peripheral: BluetoothPeripheral) = false
+    override suspend fun openL2capChannel(peripheral: BluetoothPeripheral, psm: Int, secure: Boolean): BluetoothSocket = error("no L2CAP")
+    override suspend fun createBond(peripheral: BluetoothPeripheral) = Unit
+    override suspend fun removeBond(peripheral: BluetoothPeripheral) = Unit
+
+    companion object {
+        const val REMOTE = "remote"
+        const val CONNECT_MS = 50L
+        const val DISCOVERY_MS = 300L
+        const val ADVERTISE_MS = 500L
+        val OS_SERVICE: Uuid = Uuid.parse("00001800-0000-1000-8000-00805f9b34fb")
+    }
+}

@@ -37,7 +37,12 @@ sealed interface RadioEvent {
     /** Peripheral role: a central subscribed to `tx`; [maxSegment] is the notification size. [atMs] as above. */
     data class PeripheralReady(val ref: RadioDeviceRef.Session, val maxSegment: Int, val atMs: Long? = null) : RadioEvent
 
-    data class GattFailed(val ref: RadioDeviceRef, val reason: String) : RadioEvent
+    data class GattFailed(val ref: RadioDeviceRef, val reason: String) : RadioEvent {
+        companion object {
+            /** The device answered but lacks our service: its app is not running (killed, not yet relaunched). */
+            const val SERVICE_MISSING = "service missing"
+        }
+    }
 
     data class Disconnected(val ref: RadioDeviceRef) : RadioEvent
 

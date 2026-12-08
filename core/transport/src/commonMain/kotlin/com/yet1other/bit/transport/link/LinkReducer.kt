@@ -90,7 +90,13 @@ sealed interface LinkEvent {
     data class CentralConnected(val ref: RadioDeviceRef.Remote) : LinkEvent
     data class CentralReady(val ref: RadioDeviceRef.Remote, val maxSegment: Int, val atMs: Long? = null) : LinkEvent
     data class PeripheralReady(val ref: RadioDeviceRef.Session, val maxSegment: Int, val atMs: Long? = null) : LinkEvent
-    data class GattFailed(val ref: RadioDeviceRef) : LinkEvent
+    /**
+     * [serviceMissing]: the device answered without our service, so its app is not running. Its sightings are
+     * forgotten: the backoff then ends without a reconnect (the "not seen" exit), and the next connect waits for a
+     * fresh advertisement of our service, which only a running app sends. Retrying on the old sighting escalated
+     * the backoff to 8 s just when the app came back (review R2, finding 3).
+     */
+    data class GattFailed(val ref: RadioDeviceRef, val serviceMissing: Boolean = false) : LinkEvent
     data class Disconnected(val ref: RadioDeviceRef) : LinkEvent
     data class Control(val ref: RadioDeviceRef, val frame: ControlFrame) : LinkEvent
 
@@ -153,7 +159,7 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
             is LinkEvent.CentralConnected -> centralConnected(state, event.ref)
             is LinkEvent.CentralReady -> centralReady(state, event)
             is LinkEvent.PeripheralReady -> peripheralReady(state, event)
-            is LinkEvent.GattFailed -> lost(state, event.ref)
+            is LinkEvent.GattFailed -> lost(forgetSighting(state, event), event.ref)
             is LinkEvent.Disconnected -> lost(state, event.ref)
             is LinkEvent.Silent -> silent(state, event.ref)
             is LinkEvent.Control -> control(state, event)
@@ -346,6 +352,11 @@ class LinkReducer : Reducer<LinkManagerState, LinkEvent, LinkEffect> {
         val next = state.copy(links = state.links - stale.id + (id to fresh), nextLinkId = state.nextLinkId + 1)
         val answered = hello(next, fresh, hello)
         return Next(answered.state, effects + answered.effects)
+    }
+
+    private fun forgetSighting(state: LinkManagerState, event: LinkEvent.GattFailed): LinkManagerState {
+        val ref = event.ref as? RadioDeviceRef.Remote ?: return state
+        return if (event.serviceMissing) state.copy(lastSeen = state.lastSeen - ref) else state
     }
 
     private fun silent(state: LinkManagerState, ref: RadioDeviceRef): Next<LinkManagerState, LinkEffect> {

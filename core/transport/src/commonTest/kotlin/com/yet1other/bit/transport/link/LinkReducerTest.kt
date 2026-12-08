@@ -213,6 +213,33 @@ class LinkReducerTest {
     }
 
     @Test
+    fun aDeviceWithoutOurServiceIsConnectedAgainOnlyAfterAFreshAdvertisement() {
+        val r = run().on(LinkEvent.Start, LinkEvent.AdapterChanged(true), LinkEvent.Discovered(remote, 0))
+        r.on(LinkEvent.CentralConnected(remote), LinkEvent.GattFailed(remote, serviceMissing = true))
+        val key = BackoffKey.Ref(remote)
+        assertEquals(BackoffEntry(remote, attempt = 1, waiting = true), r.state.backoff[key])
+        assertNull(r.state.lastSeen[remote], "the old sighting is forgotten")
+        r.take()
+
+        r.on(LinkEvent.Timer(LinkTimer.BackoffDone(key), 1_000))
+        assertTrue(r.state.links.isEmpty(), "no retry on the old sighting")
+        assertTrue(r.state.backoff.isEmpty(), "and no escalation: the backoff ended")
+
+        r.on(LinkEvent.Discovered(remote, 9_000))
+        assertTrue(LinkEffect.Connect(remote) in r.take(), "a fresh advertisement connects at once")
+    }
+
+    @Test
+    fun anOtherSetupFailureKeepsTheSightingAndRetries() {
+        val r = run().on(LinkEvent.Start, LinkEvent.AdapterChanged(true), LinkEvent.Discovered(remote, 0))
+        r.on(LinkEvent.CentralConnected(remote), LinkEvent.GattFailed(remote))
+        r.take()
+
+        r.on(LinkEvent.Timer(LinkTimer.BackoffDone(BackoffKey.Ref(remote)), 1_000))
+        assertTrue(LinkEffect.Connect(remote) in r.take())
+    }
+
+    @Test
     fun backoffEndsWhenTheDeviceWasNotSeenFor60Seconds() {
         val r = run().on(LinkEvent.Start, LinkEvent.AdapterChanged(true)).readyCentral()
         r.on(LinkEvent.Disconnected(remote))

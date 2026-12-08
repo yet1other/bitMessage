@@ -101,6 +101,8 @@ class BlueFalconRadio(
     )
 
     @Volatile private var wantAdvertising = false
+    private val restartGuard = Mutex()
+    private var lastServerRestartMs: Long? = null // guarded by restartGuard
 
     private class CentralConnection(var peripheral: BluetoothPeripheral) {
         var ready = false
@@ -228,11 +230,12 @@ class BlueFalconRadio(
                 } catch (e: Throwable) {
                     // A timeout is a failure; any other cancellation (the link went away) is not reported again.
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                    Log.w(TAG, "central setup failed: ${e::class.simpleName}")
+                    val reason = if (e is ServiceMissing) RadioEvent.GattFailed.SERVICE_MISSING else e::class.simpleName ?: "setup"
+                    Log.w(TAG, "central setup failed: $reason")
                     Log.d(TAG, "central setup failed: ${e.message}")
                     stateLock.withLock { centrals.remove(ref.id) }
                     runCatching { engine.disconnect(target) }
-                    emit(RadioEvent.GattFailed(ref, e::class.simpleName ?: "setup"))
+                    emit(RadioEvent.GattFailed(ref, reason))
                 }
             }
         }
@@ -250,17 +253,21 @@ class BlueFalconRadio(
         return withTimeout(SETUP_TIMEOUT_MS.milliseconds) {
             // Read services from the peripheral object the discovery event carries: the engine updates that one.
             var discovered: BluetoothPeripheral = p
-            val ours: (ServiceDiscoveryUpdate) -> Boolean = {
-                it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered &&
-                    it.peripheral.services.any { s -> s.uuid == GattProfile.SERVICE }
+            val finished: (ServiceDiscoveryUpdate) -> Boolean = {
+                it.peripheral.uuid == p.uuid && it.phase == ServiceDiscoveryPhase.ServicesDiscovered
             }
+            var searched = false
             if (engineDiscoversOnConnect && discovered.services.none { it.uuid == GattProfile.SERVICE }) {
-                withTimeoutOrNull(AUTO_DISCOVERY_WAIT_MS.milliseconds) { engine.serviceDiscoveryUpdates.first(ours) }
-                    ?.let { discovered = it.peripheral }
+                withTimeoutOrNull(AUTO_DISCOVERY_WAIT_MS.milliseconds) { engine.serviceDiscoveryUpdates.first(finished) }
+                    ?.let { discovered = it.peripheral; searched = true }
             }
-            if (discovered.services.none { it.uuid == GattProfile.SERVICE }) {
-                discovered = awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }, predicate = ours).peripheral
+            if (!searched && discovered.services.none { it.uuid == GattProfile.SERVICE }) {
+                discovered = awaitAfter(engine.serviceDiscoveryUpdates, trigger = { engine.discoverServices(p, listOf(GattProfile.SERVICE)) }, predicate = finished).peripheral
             }
+            // A finished discovery without our service: the app on that device is not running (killed, not yet
+            // relaunched), only its OS answers. Hang up at once; waiting for the setup timeout held the
+            // connection 15 s and kept the relaunched app from connecting to us (device run V1 K2b, K7, K8).
+            if (discovered.services.none { it.uuid == GattProfile.SERVICE }) throw ServiceMissing()
             var service = discovered.services.first { it.uuid == GattProfile.SERVICE }
             if (service.characteristics.none { it.uuid == GattProfile.TX } || service.characteristics.none { it.uuid == GattProfile.RX }) {
                 service = awaitAfter(engine.serviceDiscoveryUpdates, trigger = {
@@ -331,26 +338,41 @@ class BlueFalconRadio(
     // --- peripheral role ---------------------------------------------------------------------------
 
     private suspend fun onSessions(current: Set<PeripheralSession>) {
-        val ids = current.map { it.id.value }.toSet()
-        val added = current.filter { s -> stateLock.withLock { s.id.value !in sessions } }
-        val removed = stateLock.withLock { sessions.keys.filter { it !in ids } }
-        for (session in added) {
-            val entry = ServerSession(session)
-            stateLock.withLock { sessions[session.id.value] = entry }
-            entry.watch = scope.launch {
-                // iOS keeps the session of a central across its reconnects and has no disconnect callback for a
-                // peripheral: the unsubscribe is the only sign the central is gone, and a new subscribe on the
-                // same session is a new link (device run 2026-12-01: no LINK_HELLO after a reconnect).
-                launch {
-                    session.subscriptions.collect { subscribed ->
-                        if (TX_ID in subscribed) reportReady(entry) else linkEnded(entry)
-                    }
-                }
-                session.state.first { it == SessionState.Closed }
-                serverSessionGone(session.id.value)
-            }
+        val present = current.associateBy { it.id.value }
+        val gone = stateLock.withLock { sessions.values.filter { present[it.session.id.value] !== it.session } }
+        gone.forEach { serverSessionGone(it) }
+        current.forEach { if (it.state.value == SessionState.Active) track(it) }
+    }
+
+    /**
+     * The entry of [session], with its watch, created on first sight (a session list update or its first write).
+     * Android names a session by the central's address, so a central that reconnects from the same address has
+     * a new session with the old id: the entry of the old one is ended first, and only an entry's own watch may
+     * remove it.
+     */
+    private suspend fun track(session: PeripheralSession): ServerSession {
+        val id = session.id.value
+        val entry = ServerSession(session)
+        val stale = stateLock.withLock {
+            val known = sessions[id]
+            if (known?.session === session) return known
+            sessions[id] = entry
+            known
         }
-        removed.forEach { serverSessionGone(it) }
+        stale?.let { serverSessionGone(it) }
+        entry.watch = scope.launch {
+            // iOS keeps the session of a central across its reconnects and has no disconnect callback for a
+            // peripheral: the unsubscribe is the only sign the central is gone, and a new subscribe on the
+            // same session is a new link (device run 2026-12-01: no LINK_HELLO after a reconnect).
+            launch {
+                session.subscriptions.collect { subscribed ->
+                    if (TX_ID in subscribed) reportReady(entry) else linkEnded(entry)
+                }
+            }
+            session.state.first { it == SessionState.Closed }
+            serverSessionGone(entry)
+        }
+        return entry
     }
 
     private suspend fun reportReady(entry: ServerSession) {
@@ -369,9 +391,14 @@ class BlueFalconRadio(
     }
 
     private suspend fun serverSessionGone(id: String) {
-        val entry = stateLock.withLock { sessions.remove(id) } ?: return
-        entry.watch?.cancel()
+        stateLock.withLock { sessions[id] }?.let { serverSessionGone(it) }
+    }
+
+    private suspend fun serverSessionGone(entry: ServerSession) {
+        val id = entry.session.id.value
+        stateLock.withLock { if (sessions[id] === entry) sessions.remove(id) }
         linkEnded(entry)
+        entry.watch?.cancel() // last: this may be the watch itself
     }
 
     private suspend fun onRequest(request: GattServerRequest) {
@@ -401,8 +428,9 @@ class BlueFalconRadio(
 
     /** A write may arrive before the subscription update is observed: report Ready first, keep the order. */
     private suspend fun deliver(session: PeripheralSession, bytes: ByteArray) {
-        val entry = stateLock.withLock { sessions[session.id.value] }
-            ?: ServerSession(session).also { stateLock.withLock { sessions[session.id.value] = it } }
+        // A write that raced the end of its session (we hung up) must not open a link on a dead session.
+        if (session.state.value != SessionState.Active) return
+        val entry = track(session)
         // A write from the central proves it is connected now. After a quick reconnect iOS may still show the
         // old subscription state (device run 2026-12-01: the HELLO arrived on a session with no link and got no
         // answer), so the write opens the link even when the subscription flag lags; if the central is not
@@ -437,9 +465,21 @@ class BlueFalconRadio(
         is RadioDeviceRef.Session -> notifySession(ref, segment)
     }
 
+    /** A failed write ends the link (the link manager drops it), so the connection is hung up too. */
     private suspend fun writeCentral(ref: RadioDeviceRef.Remote, segment: ByteArray): WriteResult {
         val connection = stateLock.withLock { centrals[ref.id] } ?: return WriteResult.Disconnected
         if (!stateLock.withLock { connection.ready }) return WriteResult.Disconnected
+        val result = tryWriteCentral(ref, connection, segment)
+        if (result is WriteResult.Failed) {
+            Log.w(TAG, "write failed, hanging up: ${result.reason}")
+            val target = stateLock.withLock { connection.peripheral }
+            runCatching { engine.disconnect(target) }
+            if (stateLock.withLock { centrals[ref.id] === connection }) centralGone(ref.id)
+        }
+        return result
+    }
+
+    private suspend fun tryWriteCentral(ref: RadioDeviceRef.Remote, connection: CentralConnection, segment: ByteArray): WriteResult {
         val key = CharacteristicWriteKey(ref.id, CharacteristicWriteType.WithoutResponse)
         repeat(MAX_WRITE_ATTEMPTS) {
             // Looked up per write for the same reason as in subscribe().
@@ -475,10 +515,78 @@ class BlueFalconRadio(
                 }
                 NotificationResult.Disconnected -> return WriteResult.Disconnected
                 NotificationResult.Unsupported -> return WriteResult.Failed("unsupported")
-                is NotificationResult.Failed -> return WriteResult.Failed("notify failed: ${result.cause::class.simpleName}")
+                is NotificationResult.Failed -> {
+                    // Any failure ends the link: hang up, so the central reconnects instead of waiting for silence.
+                    hangUp(session)
+                    if (strandedNotification(result.cause)) {
+                        Log.w(TAG, "notification lane stuck")
+                        restartServerSoon()
+                    } else {
+                        Log.w(TAG, "notify failed, hung up: ${result.cause::class.simpleName}")
+                    }
+                    return WriteResult.Disconnected
+                }
             }
         }
         return WriteResult.Failed("busy")
+    }
+
+    /**
+     * Blue Falcon 3.8.1 on Android tracks one notification completion per central address and keeps it when the
+     * connection drops before Android reports it sent. Every later notification to that address fails with
+     * `AndroidNotificationCompletionAmbiguousException`, on every new connection from it, until the GATT server
+     * stops (docs/drafts/blue-falcon-issue-stranded-notification.md). A central killed in the middle of our
+     * notifications and relaunched keeps its address, so it got no LINK_HELLO from us on any reconnect
+     * (device run V1 K3: 25 s, until its address rotated).
+     */
+    private fun strandedNotification(cause: Throwable): Boolean =
+        cause::class.simpleName == "AndroidNotificationCompletionAmbiguousException" ||
+            cause.message?.contains("retire the ambiguous native callback lane") == true
+
+    /** Ends our side of [session] at once and asks Android to drop the connection, so the central reconnects. */
+    private suspend fun hangUp(session: PeripheralSession) {
+        runCatching { session.disconnect() }
+        stateLock.withLock { sessions[session.id.value]?.takeIf { it.session === session } }?.let { serverSessionGone(it) }
+    }
+
+    /**
+     * Restarts the GATT server, the only way Blue Falcon retires a stuck lane: at most one restart at a time and
+     * one per [MIN_RESTART_INTERVAL_MS]. Inside that window a stuck lane is only hung up: Blue Falcon also reports
+     * it on a live, congested session after 10 s, and every restart ends every link.
+     */
+    private suspend fun restartServerSoon() {
+        val now = clock.nowMs()
+        val go = restartGuard.withLock {
+            val last = lastServerRestartMs
+            (last == null || now - last >= MIN_RESTART_INTERVAL_MS).also { if (it) lastServerRestartMs = now }
+        }
+        if (!go) {
+            Log.w(TAG, "GATT server restarted less than ${MIN_RESTART_INTERVAL_MS / 1_000} s ago, hung up only")
+            return
+        }
+        scope.launch { restartServer() }
+    }
+
+    /**
+     * Hangs up every central first: closing the server does not end their connections, and a central left on a
+     * closed server keeps a dead Ready link until its silence timeout (45 s). Then stops and starts the server,
+     * retrying: a failed stop leaves Blue Falcon Failed, and only a stop gets it back to Stopped.
+     */
+    private suspend fun restartServer() = peripheralLock.withLock {
+        if (!wantAdvertising) return@withLock
+        Log.w(TAG, "restarting the GATT server")
+        peripheral.sessions.value.filter { it.state.value == SessionState.Active }.forEach { hangUp(it) }
+        repeat(RESTART_ATTEMPTS) {
+            if (!wantAdvertising) return@withLock
+            runCatching { peripheral.stop() }.onFailure { Log.w(TAG, "GATT server stop failed: ${it::class.simpleName}") }
+            if (peripheral.state.value == PeripheralManagerState.Stopped) {
+                runCatching { peripheral.start(PeripheralConfig(advertiseConfig = advertiseConfig())) }
+                    .onSuccess { return@withLock }
+                    .onFailure { Log.w(TAG, "GATT server start failed: ${it::class.simpleName}") }
+            }
+            delay(RESTART_RETRY_MS.milliseconds)
+        }
+        Log.e(TAG, "GATT server restart failed $RESTART_ATTEMPTS times; advertising is off")
     }
 
     private suspend fun emit(event: RadioEvent) {
@@ -500,6 +608,9 @@ class BlueFalconRadio(
             waiter.await()
         }
 
+    /** The connected device's GATT database lacks our service: its app is not running. */
+    private class ServiceMissing : IllegalStateException("service missing")
+
     private companion object {
         const val TAG = "BleRadio"
         const val EVENT_BUFFER = 1_024
@@ -514,6 +625,9 @@ class BlueFalconRadio(
         const val REQUESTED_MTU = 517
         const val DEFAULT_ATT_PAYLOAD = 20
         const val MAX_SEGMENT = 512
+        const val MIN_RESTART_INTERVAL_MS = 10_000L
+        const val RESTART_ATTEMPTS = 3
+        const val RESTART_RETRY_MS = 1_000L
         val TX_ID = GattCharacteristicId(GattProfile.TX)
     }
 }

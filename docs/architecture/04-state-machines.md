@@ -14,7 +14,7 @@ stateDiagram-v2
   Connecting --> GattSetup: connected
   Connecting --> Backoff: timeout 10 s / error
   GattSetup --> Hello: services + CCCD subscribed + MTU set (all GATT work done here)
-  GattSetup --> Backoff: ATT error / timeout 15 s
+  GattSetup --> Backoff: ATT error / timeout 15 s / service missing (sighting forgotten)
   Hello --> Ready: LINK_HELLO exchanged, not a duplicate
   Hello --> Closing: duplicate of an existing link (tie-break lost)
   Hello --> Backoff: no hello in 5 s / bad version
@@ -38,6 +38,9 @@ stateDiagram-v2
   symmetric, so both phones pick the same link without a round trip.
 - **Reconnect**: backoff state is kept per neighbor `PeerId` (falls back to device ref before the first hello),
   so address rotation does not reset it.
+- **Service missing**: a connect that finds no service of ours (the phone is there, its app is not running) forgets
+  that device's sighting, so Backoff ends at its timer with no reconnect on the old sighting; the next connect waits
+  for a fresh advertisement of our service. Any other setup failure keeps the sighting and retries (R2, 2026-12-08).
 - **iOS L2CAP**: after `close()`, the same PSM is not reopened for 1 s (the iOS channel closes 0.5-0.8 s later; the stale-channel bug itself is fixed in Blue Falcon #338).
 
 | Link state | UI (C2 chip, C3 header, C6 rows, C7) |
