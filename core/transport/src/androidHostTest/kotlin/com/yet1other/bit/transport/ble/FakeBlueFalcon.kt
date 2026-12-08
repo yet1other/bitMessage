@@ -61,9 +61,14 @@ import kotlinx.coroutines.launch
  * - A stranded lane is modeled only for a new session of the address. A live session whose own notification
  *   never completes (Busy until the 10 s deadline, then the same exception) is not.
  * - notify checks are ordered like the real backend (connected, subscription, then the stranded lane), but
- *   there is no length check and no Busy.
+ *   there is no length check, and Busy only when a test sets [FakeServer.Session.busy] (readiness never changes).
  * - Writes from a connection that outlived stop() are not delivered to the new server (as in Blue Falcon, which
  *   ignores sessions it does not know); the fake simply has no session to deliver them on.
+ */
+
+/*
+ * The Apple peripheral backend cannot hang up a central: with [FakeServer.canDisconnect] false, disconnect() answers
+ * Unsupported and the connection stays (ApplePeripheralBackend in 3.8.1).
  */
 
 /** Blue Falcon's own exception (internal in Kotlin, public on the JVM): a rename breaks the tests, not only the app. */
@@ -94,6 +99,9 @@ internal class FakeServer : BlueFalconPeripheral {
 
     /** The next notify of any session fails with this cause. */
     var failNextNotify: Throwable? = null
+
+    /** False: the iOS model, disconnect() is Unsupported and the central stays connected. */
+    var canDisconnect = true
 
     /** The session whose notification never completed, per address: later sessions from it cannot notify. */
     private val strandedBy = HashMap<String, Session>()
@@ -157,6 +165,9 @@ internal class FakeServer : BlueFalconPeripheral {
         /** The connection as the central sees it: it outlives the Blue Falcon session when the server stops. */
         var connected = true
 
+        /** Every notify answers Busy (a congested link whose readiness never comes back). */
+        var busy = false
+
         val open get() = state.value == SessionState.Active
 
         override suspend fun notify(characteristic: GattCharacteristicId, value: ByteArray, mode: NotificationMode): NotificationResult {
@@ -164,11 +175,13 @@ internal class FakeServer : BlueFalconPeripheral {
             if (characteristic !in subscriptions.value) return NotificationResult.Unsupported
             strandedBy[id.value]?.let { if (it !== this) return NotificationResult.Failed(strandedLaneFailure()) }
             failNextNotify?.let { failNextNotify = null; return NotificationResult.Failed(it) }
+            if (busy) return NotificationResult.Busy
             received += value.copyOf()
             return NotificationResult.Sent
         }
 
         override suspend fun disconnect(): DisconnectResult {
+            if (!canDisconnect) return DisconnectResult.Unsupported
             if (!open) return DisconnectResult.AlreadyDisconnected
             drop(this)
             return DisconnectResult.Disconnected
@@ -211,6 +224,13 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
     /** The remote app's LINK_HELLO segments: sent as notifications after our first write on a connection. */
     var remoteHello: List<ByteArray> = emptyList()
     private var answered = false
+
+    /**
+     * The remote app sends its LINK_HELLO as soon as our subscription reaches it, and our subscription call returns
+     * [subscribeResultMs] later (device run V1 B4: the peer's hello came before our setup ended).
+     */
+    var helloOnSubscribe = false
+    var subscribeResultMs = SUBSCRIBE_RESULT_MS
 
     /** Advertisements of our service, every [ADVERTISE_MS] while the app runs (a scan with our filter). */
     fun advertise() {
@@ -314,8 +334,15 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         peripheral: BluetoothPeripheral,
         characteristic: BluetoothCharacteristic,
         enabled: Boolean,
-    ): NotificationSubscriptionResult =
-        if (connected) NotificationSubscriptionResult.Updated(enabled) else NotificationSubscriptionResult.Disconnected
+    ): NotificationSubscriptionResult {
+        if (!connected) return NotificationSubscriptionResult.Disconnected
+        if (enabled && helloOnSubscribe && appRunning && characteristic.uuid == GattProfile.TX && !answered) {
+            answered = true
+            remoteHello.forEach { characteristicNotifications.emit(CharacteristicNotification(peripheral, characteristic, it)) }
+            delay(subscribeResultMs)
+        }
+        return NotificationSubscriptionResult.Updated(enabled)
+    }
 
     override suspend fun notifyCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, notify: Boolean) = Unit
     override suspend fun indicateCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, indicate: Boolean) = Unit
@@ -332,6 +359,7 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         const val CONNECT_MS = 50L
         const val DISCOVERY_MS = 300L
         const val ADVERTISE_MS = 500L
+        const val SUBSCRIBE_RESULT_MS = 20L
         val OS_SERVICE: Uuid = Uuid.parse("00001800-0000-1000-8000-00805f9b34fb")
     }
 }

@@ -14,6 +14,9 @@ import com.yet1other.bit.transport.link.DefaultLinkManager
 import com.yet1other.bit.transport.radio.BleRadio
 import com.yet1other.bit.transport.radio.RadioDeviceRef
 import com.yet1other.bit.transport.radio.RadioEvent
+import com.yet1other.bit.transport.radio.WriteResult
+import dev.bluefalcon.core.BluetoothManagerState
+import dev.bluefalcon.core.CharacteristicNotification
 import dev.bluefalcon.peripheral.GattCharacteristicId
 import dev.bluefalcon.peripheral.GattCharacteristicWriteRequest
 import dev.bluefalcon.peripheral.GattServiceId
@@ -266,6 +269,245 @@ class RelaunchRecoveryTest {
         assertNotNull(helloAt(), "the relaunched central never got our LINK_HELLO")
     }
 
+    @Test
+    fun aStuckLaneInsideTheWindowGetsOneRestartAtItsEnd() = runTest {
+        val pixel = ServerPhone(this)
+        val old = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, old)
+        advanceTimeBy(500)
+        pixel.server.strand(old)
+        advanceTimeBy(10_000)
+        val relaunchedAt = currentTime
+        relaunchedCentral(pixel.server)
+        advanceTimeBy(1_000)
+        assertEquals(1, pixel.server.stops)
+
+        // 2 s after the restart a central's lane is stuck; that central backs off 8 s before it tries again.
+        advanceTimeBy(relaunchedAt + 2_000 - currentTime)
+        pixel.server.failNextNotify = strandedLaneFailure()
+        val stuck = pixel.server.accept(ADDRESS_3)
+        connectAsCentral(pixel.server, stuck, peer = PeerId(0x1000_0000_0000_0003))
+        advanceTimeBy(relaunchedAt + 9_500 - currentTime)
+        assertFalse(stuck.connected)
+        assertEquals(1, pixel.server.stops, "restarted inside the window")
+
+        // Before: no restart until that central's next attempt hit the stuck lane again (after its backoff).
+        advanceTimeBy(relaunchedAt + 11_000 - currentTime)
+        assertEquals(2, pixel.server.stops, "no restart at the end of the window")
+        assertEquals(PeripheralManagerState.Running, pixel.server.state.value)
+    }
+
+    // --- R3: a notify that cannot go out ends the connection, not only the link -------------------------------
+
+    @Test
+    fun aCentralThatWritesBeforeItSubscribesIsHungUp() = runTest {
+        val pixel = ServerPhone(this)
+        val session = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, session, subscribe = false)
+        advanceTimeBy(2_000) // the HELLO write, then 1 s for a subscription that never comes
+
+        // Before: our LINK_HELLO got Unsupported, the link was dropped and the session stayed up; a later
+        // subscribe on it would not open a link again.
+        assertFalse(session.connected, "the unsubscribed central is still connected")
+        assertTrue(pixel.links.links.value.isEmpty())
+    }
+
+    @Test
+    fun aNotifyBusyUntilTheRetriesRunOutHangsUp() = runTest {
+        val clock = MonotonicClock { currentTime }
+        val server = FakeServer()
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        val events = ArrayList<RadioEvent>()
+        backgroundScope.launch { radio.events.collect { events += it } }
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val session = server.accept(ADDRESS)
+        session.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+        assertTrue(events.any { it is RadioEvent.PeripheralReady }, "$events")
+
+        // Busy with a readiness that never changes: 20 attempts of 5 s each, in virtual time.
+        session.busy = true
+        val result = radio.write(RadioDeviceRef.Session(ADDRESS), ByteArray(10))
+
+        // Before: Failed("busy") with the session still up.
+        assertEquals(WriteResult.Failed("busy"), result)
+        advanceTimeBy(100)
+        assertFalse(session.connected, "the congested central is still connected")
+    }
+
+    // --- R3 (V1 B4): the peer's LINK_HELLO comes before our central setup ends -------------------------------
+
+    @Test
+    fun aPeerHelloBeforeOurSetupEndsOpensTheLink() = runTest {
+        val pixel = CentralLinkPhone(this)
+        pixel.engine.appRunning = true
+        pixel.engine.helloOnSubscribe = true
+        pixel.engine.advertise()
+        var readyAt: Long? = null
+        while (currentTime < 10_000 && readyAt == null) {
+            advanceTimeBy(50)
+            if (pixel.links.links.value.isNotEmpty()) readyAt = currentTime
+        }
+
+        // Before: the reducer, still in GattSetup, dropped the hello as unexpected; the link waited out its 5 s
+        // hello timeout and every reconnect did the same.
+        val at = assertNotNull(readyAt, "no link: ${pixel.links.state.value.unexpectedEvents} unexpected events")
+        assertTrue(at < 1_500, "Ready after $at ms")
+        assertEquals(0L, pixel.links.state.value.unexpectedEvents)
+    }
+
+    @Test
+    fun aSubscriptionThatLagsTheHelloWriteKeepsTheLink() = runTest {
+        val pixel = ServerPhone(this)
+        val session = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, session, subscribe = false)
+        advanceTimeBy(200) // the subscription shows up 200 ms after the HELLO write (iOS after a quick reconnect)
+        session.subscriptions.value = setOf(txId)
+        advanceTimeBy(1_000)
+
+        // Before: our LINK_HELLO got Unsupported once, and the link was dropped.
+        assertTrue(gotHello(session), "no LINK_HELLO")
+        assertTrue(session.connected)
+        assertEquals(1, pixel.links.links.value.size)
+    }
+
+    @Test
+    fun onIosASubscriptionAfterTheHangUpOpensANewLink() = runTest {
+        val pixel = ServerPhone(this)
+        pixel.server.canDisconnect = false
+        val session = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, session, subscribe = false)
+        advanceTimeBy(2_000) // no subscription within the wait: we hang up, which iOS cannot do
+        assertTrue(session.connected)
+        session.subscriptions.value = setOf(txId)
+        advanceTimeBy(500)
+
+        // Before: the hang-up dropped our entry and its watch, so the late subscription went unseen and the central
+        // waited out its hello timeout.
+        val ref = RadioDeviceRef.Session(ADDRESS)
+        assertEquals(2, pixel.radioEvents.count { it is RadioEvent.PeripheralReady && it.ref == ref }, "${pixel.radioEvents}")
+        assertTrue(gotHello(session), "no LINK_HELLO after the subscription")
+    }
+
+    @Test
+    fun onIosOurHelloTimeoutKeepsWatchingTheSession() = runTest {
+        val pixel = ServerPhone(this)
+        pixel.server.canDisconnect = false
+        val session = pixel.server.accept(ADDRESS)
+        session.subscriptions.value = setOf(txId) // subscribed, but its LINK_HELLO never comes
+        advanceTimeBy(7_000) // our 5 s hello timeout: we disconnect, which iOS cannot do
+        assertTrue(session.connected)
+        assertTrue(pixel.links.links.value.isEmpty())
+        val before = session.received.size
+
+        // The central subscribes again on the same session.
+        session.subscriptions.value = emptySet()
+        advanceTimeBy(100)
+        session.subscriptions.value = setOf(txId)
+        advanceTimeBy(500)
+
+        // Before: disconnect(Session) dropped our entry and its watch, so the new subscription went unseen.
+        val ref = RadioDeviceRef.Session(ADDRESS)
+        assertEquals(2, pixel.radioEvents.count { it is RadioEvent.PeripheralReady && it.ref == ref }, "${pixel.radioEvents}")
+        val reassembler = SegmentReassembler()
+        val frame = session.received.drop(before).firstNotNullOfOrNull { reassembler.add(it) }
+        assertTrue(frame != null && ControlFrame.decode(frame.bytes).let { it is Decoded.Ok && it.value is ControlFrame.Hello }, "no new LINK_HELLO")
+    }
+
+    @Test
+    fun aDeferredRestartIsSkippedWhileBluetoothIsOff() = runTest {
+        val pixel = ServerPhone(this)
+        val old = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, old)
+        advanceTimeBy(500)
+        pixel.server.strand(old)
+        advanceTimeBy(10_000)
+        val relaunchedAt = currentTime
+        relaunchedCentral(pixel.server)
+        advanceTimeBy(1_000)
+        advanceTimeBy(relaunchedAt + 2_000 - currentTime)
+        pixel.server.failNextNotify = strandedLaneFailure()
+        val stuck = pixel.server.accept(ADDRESS_3)
+        connectAsCentral(pixel.server, stuck, peer = PeerId(0x1000_0000_0000_0003))
+        advanceTimeBy(1_000)
+        pixel.engine.managerState.value = BluetoothManagerState.NotReady
+        advanceTimeBy(relaunchedAt + 11_000 - currentTime)
+
+        assertEquals(1, pixel.server.stops, "restarted with Bluetooth off")
+    }
+
+    // --- R3 review: a central's notifications and its CentralReady ------------------------------------------
+
+    @Test
+    fun aNotificationOfNoCentralConnectionIsNotEmitted() = runTest {
+        val phone = CentralPhone(this)
+        val tx = FakeCharacteristic(GattProfile.TX) { null }
+        phone.engine.characteristicNotifications.emit(CharacteristicNotification(FakeDevice(FakeEngine.REMOTE), tx, byteArrayOf(1)))
+        phone.engine.appRunning = true
+        phone.radio.connect(RadioDeviceRef.Remote(FakeEngine.REMOTE))
+        advanceTimeBy(2_000)
+        phone.engine.killApp()
+        advanceTimeBy(100)
+        phone.engine.characteristicNotifications.emit(CharacteristicNotification(FakeDevice(FakeEngine.REMOTE), tx, byteArrayOf(2)))
+        advanceTimeBy(100)
+
+        // The link manager would open a reader for it that nothing closes (a Silent every 45 s).
+        assertTrue(phone.events.none { it.second is RadioEvent.SegmentReceived }, "${phone.events}")
+    }
+
+    @Test
+    fun aSetupThatEndsAfterItsConnectionWasReplacedReportsNothing() = runTest {
+        val phone = CentralPhone(this)
+        phone.engine.appRunning = true
+        phone.engine.helloOnSubscribe = true
+        phone.engine.subscribeResultMs = 1_000
+        phone.engine.remoteHello = listOf(byteArrayOf(1))
+        val ref = RadioDeviceRef.Remote(FakeEngine.REMOTE)
+        phone.radio.connect(ref)
+        advanceTimeBy(600) // the first setup is inside its subscribe until about 1350 ms
+        phone.radio.connect(ref)
+        advanceTimeBy(5_000)
+
+        // Without the identity check the first setup's CentralReady would open the link of the second connection
+        // before its own setup ended.
+        val ready = phone.events.filter { it.second is RadioEvent.CentralReady }
+        assertEquals(1, ready.size, "${phone.events}")
+        assertTrue(ready.single().first > 1_500, "CentralReady at ${ready.single().first} ms, from the first setup")
+    }
+
+    @Test
+    fun notificationsBeforeOurSetupEndsFollowCentralReadyInOrder() = runTest {
+        val phone = CentralPhone(this)
+        phone.engine.appRunning = true
+        phone.engine.helloOnSubscribe = true
+        phone.engine.remoteHello = listOf(byteArrayOf(1), byteArrayOf(2), byteArrayOf(3))
+        phone.radio.connect(RadioDeviceRef.Remote(FakeEngine.REMOTE))
+        advanceTimeBy(5_000)
+
+        // The link manager's reader is asynchronous, so only the radio's own order shows this.
+        val order = phone.events.map { it.second }.filter { it is RadioEvent.CentralReady || it is RadioEvent.SegmentReceived }
+        assertEquals(listOf("ready", "1", "2", "3"), order.map { if (it is RadioEvent.SegmentReceived) it.bytes.single().toString() else "ready" })
+    }
+
+    @Test
+    fun notificationsHeldDuringSetupAreDroppedWhenTheConnectionEnds() = runTest {
+        val phone = CentralPhone(this)
+        phone.engine.appRunning = true
+        phone.engine.helloOnSubscribe = true
+        phone.engine.subscribeResultMs = 1_000
+        phone.engine.remoteHello = listOf(byteArrayOf(1, 2, 3))
+        phone.radio.connect(RadioDeviceRef.Remote(FakeEngine.REMOTE))
+        advanceTimeBy(800) // the hello is in, our subscription call has not returned
+        phone.engine.killApp()
+        advanceTimeBy(5_000)
+
+        // Before: the notification went straight out as a SegmentReceived of a link that never got Ready.
+        assertTrue(phone.events.none { it.second is RadioEvent.SegmentReceived }, "${phone.events}")
+        assertTrue(phone.events.none { it.second is RadioEvent.CentralReady }, "${phone.events}")
+    }
+
     // --- review R2 finding 3: our central link to a phone whose app is killed and relaunched ---------------
 
     @Test
@@ -301,7 +543,7 @@ class RelaunchRecoveryTest {
     private class ServerPhone(test: TestScope) {
         val server = FakeServer()
         private val clock = MonotonicClock { test.currentTime }
-        private val engine = FakeEngine(test.backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val engine = FakeEngine(test.backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
         private val radio = BlueFalconRadio(engine, server, test.backgroundScope, engineDiscoversOnConnect = true, clock = clock)
         private val random = RandomBytes { size -> ByteArray(size) { 0x40 } }
         val radioEvents = ArrayList<RadioEvent>()
@@ -354,9 +596,9 @@ class RelaunchRecoveryTest {
     }
 
     /** The other phone's central on [session]: it subscribes to `tx`, then writes its LINK_HELLO to `rx`. */
-    private suspend fun connectAsCentral(server: FakeServer, session: FakeServer.Session, nonce: Byte = 1, peer: PeerId = IPHONE) {
+    private suspend fun connectAsCentral(server: FakeServer, session: FakeServer.Session, nonce: Byte = 1, peer: PeerId = IPHONE, subscribe: Boolean = true) {
         delay(100)
-        session.subscriptions.value = setOf(txId)
+        if (subscribe) session.subscriptions.value = setOf(txId)
         delay(30)
         val hello = ControlFrame.Hello(1, 1, peer, ByteArray(ControlFrame.NONCE_SIZE) { nonce }, 0, Segments.MAX_FRAME)
         for (segment in Segments.split(Channel.Control, ControlFrame.encode(hello), 182, 0)) {
