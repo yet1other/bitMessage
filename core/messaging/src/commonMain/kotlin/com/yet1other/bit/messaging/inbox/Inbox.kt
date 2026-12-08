@@ -12,9 +12,11 @@ import com.yet1other.bit.messaging.inner.InnerPayload
 import com.yet1other.bit.protocol.InboundPayload
 import com.yet1other.bit.protocol.SessionLayer
 import com.yet1other.bit.protocol.SessionSendResult
+import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.PeerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,10 @@ data class InboxCounters(
     val acksSent: Long = 0,
     val acksReceived: Long = 0,
     val malformedPayloads: Long = 0,
+    /** Times the owed acks went out again because a link that carried one without a hop ack was gone. */
+    val acksResentOnLinkDrop: Long = 0,
+    /** DELIVERY_ACK packets the session layer refused (Backpressure, NoRoute, NoSession); not retried before M3. */
+    val acksNotSent: Long = 0,
 )
 
 /**
@@ -36,7 +42,8 @@ data class InboxCounters(
  * transaction, and only then acked. Duplicates (same message id) are acked again and shown once. Acks are
  * batched (≤ 32 ids, flushed after 200 ms). A `pending_ack` row is deleted only when the DELIVERY_ACK carrying
  * it was hop-acked, i.e. the sender opened it (ADR-028); until then it goes out again whenever the peer is
- * reachable, so an ack lost with a link is not lost. DELIVERY_ACKs go to the delivery engine.
+ * reachable (a new session) and whenever the link it was written to is gone, so an ack lost with a link is not
+ * lost, also when the session stays. DELIVERY_ACKs go to the delivery engine.
  */
 class Inbox(
     private val scope: CoroutineScope,
@@ -44,12 +51,22 @@ class Inbox(
     private val chats: ChatDao,
     private val messages: MessageDao,
     private val wall: WallClock,
+    /**
+     * The Ready links now: the same value the mesh picks a link from (`LinkManager.links`). A link id is a local
+     * counter: once it left this set it never comes back.
+     */
+    private val readyLinks: () -> Set<LinkId>,
     private val onAck: (DeliveryEvent.Acked) -> Unit,
 ) {
     private val owed = Channel<Pair<PeerId, MessageId>>(Channel.UNLIMITED)
 
-    /** DELIVERY_ACK packets on the way: packet id → (peer, the message ids it acks). Confined to [scope]. */
-    private val acksInFlight = HashMap<Long, Pair<PeerId, List<MessageId>>>()
+    private class AckInFlight(val peer: PeerId, val ids: List<MessageId>, val link: LinkId)
+
+    /**
+     * DELIVERY_ACK packets on the way, by packet id, each on a link that was Ready when it was recorded. Confined
+     * to [scope]. Bounded by the links: an entry whose link is gone is removed at the next [linksChanged].
+     */
+    private val acksInFlight = HashMap<Long, AckInFlight>()
     private val mutableCounters = MutableStateFlow(InboxCounters())
     val counters: StateFlow<InboxCounters> = mutableCounters.asStateFlow()
 
@@ -62,18 +79,40 @@ class Inbox(
     fun onHopAck(packetIds: List<Long>) {
         scope.launch {
             for (id in packetIds) {
-                val (peer, acked) = acksInFlight.remove(id) ?: continue
-                messages.deletePendingAcks(peer.toBytes(), acked.map { it.toBytes() })
+                val ack = acksInFlight.remove(id) ?: continue
+                messages.deletePendingAcks(ack.peer.toBytes(), ack.ids.map { it.toBytes() })
             }
         }
     }
 
     /** The peer has a path again: send every ack it is still owed (they survive restarts in the database). */
     fun peerReachable(peer: PeerId) {
-        scope.launch {
-            val ids = messages.pendingAcks(peer.toBytes()).map(MessageId::of)
-            ids.chunked(InnerPayload.MAX_ACK_IDS).forEach { sendAck(peer, it) }
-        }
+        scope.launch { sendOwed(peer) }
+    }
+
+    /**
+     * The Ready set changed. A DELIVERY_ACK written to a link that is gone and not hop-acked may be lost, and when
+     * the session stays (a duplicate link closed) no new session sends it again: every peer that had one on a gone
+     * link is sent all its owed acks now. A peer without a session gets NoSession here and its acks at the next
+     * session. The whole set is compared, not the difference of two samples: a link that came and went between
+     * two samples of the conflated `links` flow is caught too.
+     */
+    fun linksChanged() {
+        scope.launch { resendFromGoneLinks() }
+    }
+
+    private suspend fun resendFromGoneLinks() {
+        val ready = readyLinks()
+        val lost = acksInFlight.filterValues { it.link !in ready }
+        if (lost.isEmpty()) return
+        lost.keys.forEach(acksInFlight::remove)
+        mutableCounters.update { it.copy(acksResentOnLinkDrop = it.acksResentOnLinkDrop + 1) }
+        lost.values.map { it.peer }.distinct().forEach { sendOwed(it) }
+    }
+
+    private suspend fun sendOwed(peer: PeerId) {
+        val ids = messages.pendingAcks(peer.toBytes()).map(MessageId::of)
+        ids.chunked(InnerPayload.MAX_ACK_IDS).forEach { sendAck(peer, it) }
     }
 
     private suspend fun receive(payload: InboundPayload) {
@@ -135,13 +174,37 @@ class Inbox(
         val result = session.send(peer, InnerPayload.encode(InnerPayload.DeliveryAck(ids)))
         if (result is SessionSendResult.Sent) {
             mutableCounters.update { it.copy(acksSent = it.acksSent + 1) }
-            result.packetIds.forEach { acksInFlight[it] = peer to ids }
+            if (result.link !in readyLinks()) {
+                // The link went while we waited for the session owner (or before the links collector saw it):
+                // send again. The mesh picks only from the Ready set, and a gone link id never comes back, so
+                // this ends.
+                mutableCounters.update { it.copy(acksResentOnLinkDrop = it.acksResentOnLinkDrop + 1) }
+                scope.launch { sendOwed(peer) }
+            } else {
+                // No suspension between the check and the record: if the link goes after this, the Ready set
+                // changes after it. `links` is conflated, though: a set equal to the one the collector saw last
+                // (the link came and went) emits nothing. So the entry is checked again after
+                // [GONE_LINK_CHECK_MS] in any case; that also bounds acksInFlight.
+                result.packetIds.forEach { acksInFlight[it] = AckInFlight(peer, ids, result.link) }
+                scope.launch {
+                    delay(GONE_LINK_CHECK_MS)
+                    if (result.packetIds.any { it in acksInFlight }) resendFromGoneLinks()
+                }
+            }
+        } else {
+            // Backpressure, NoRoute, NoSession: no retry before M3. The sender's ack timeout brings the message
+            // again and its duplicate is acked again; a new session or a gone link with acks on it also resends.
+            mutableCounters.update { it.copy(acksNotSent = it.acksNotSent + 1) }
         }
-        // The rows stay in pending_ack until the hop ack (onHopAck); peerReachable sends them again meanwhile.
+        // The rows stay in pending_ack until the hop ack (onHopAck); peerReachable and linksChanged send them
+        // again meanwhile.
     }
 
     private companion object {
         const val TAG = "Inbox"
         const val ACK_FLUSH_MS = 200L
+
+        /** The hop-ack timeout of a message (ADR-028): a missed link loss delays an ack by at most this. */
+        const val GONE_LINK_CHECK_MS = 5_000L
     }
 }

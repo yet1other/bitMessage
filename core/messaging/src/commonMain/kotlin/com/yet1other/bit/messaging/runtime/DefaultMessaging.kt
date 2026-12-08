@@ -165,7 +165,15 @@ class DefaultMessaging(
         val session = sessions.create(keys, mesh, CoroutineScope(scope.coroutineContext + ownerDispatcher()))
         val deliveryScope = CoroutineScope(scope.coroutineContext + ownerDispatcher())
         val delivery = DeliveryEngine(deliveryScope, session, messages, clock, wall) { timeline.record(Timeline.Phase.Resend) }
-        val inbox = Inbox(CoroutineScope(scope.coroutineContext + ownerDispatcher()), session, chats, messages, wall, delivery::offer)
+        val inbox = Inbox(
+            CoroutineScope(scope.coroutineContext + ownerDispatcher()),
+            session,
+            chats,
+            messages,
+            wall,
+            readyLinks = { links.links.value.keys },
+            onAck = delivery::offer,
+        )
         // Visible before the Outbox is read: a message sent from now on is offered to the engine directly;
         // one that is also in the snapshot is skipped by the reducer.
         stack = Stack(self, links, mesh, session, delivery, inbox)
@@ -219,10 +227,16 @@ class DefaultMessaging(
                     timeline.record(Timeline.Phase.LinkDown)
                     delivery.offer(DeliveryEvent.LinkDropped(gone))
                 }
+                // A DELIVERY_ACK written to a gone link may be lost with it while the session stays (a closed
+                // duplicate link): the acks it carried go out again now, not after the sender's 30 s timeout. On
+                // every emission, so a link that came and went between two samples is caught too.
+                inbox.linksChanged()
                 repeat((now - before).size) { timeline.record(Timeline.Phase.LinkUp) }
                 before = now
             }
         }
+        // Replayed (last 64), so the steps of a link that comes up before this collector runs are kept.
+        scope.launch { links.linkUps.collect(timeline::record) }
         links.start()
     }
 

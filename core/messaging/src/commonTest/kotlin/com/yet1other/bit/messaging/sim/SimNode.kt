@@ -2,6 +2,8 @@ package com.yet1other.bit.messaging.sim
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import com.yet1other.bit.common.AppDispatchers
+import com.yet1other.bit.common.bytes.toHex
+import com.yet1other.bit.crypto.KeyPair
 import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.common.state.WallClock
@@ -25,6 +27,7 @@ import com.yet1other.bit.transport.LinkManagerFactory
 import com.yet1other.bit.transport.PeerId
 import com.yet1other.bit.transport.link.DefaultLinkManager
 import com.yet1other.bit.vault.DefaultKeyVault
+import com.yet1other.bit.vault.KeyVaultResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -77,7 +80,10 @@ class SimNode(
         if (!identityMade) {
             identityMade = true
             test.backgroundScope.launch(dispatcher) {
-                vault.createIdentity()
+                // Keys from the seed, not vault.createIdentity() (the CSPRNG): the PeerIds decide which duplicate
+                // link wins and who initiates, so a seed reproduces a run only with fixed keys. Test code only.
+                store.put(IDENTITY_ENTRY, random.nextBytes(2 * KeyPair.KEY_SIZE).toHex())
+                check(vault.identity() is KeyVaultResult.Present)
                 daos.identities.create(name, 0)
             }
             test.runCurrent()
@@ -127,9 +133,17 @@ class SimNode(
     suspend fun received(): List<String> =
         database.messageQueries.allMessages().awaitAsList().filter { it.status == "RECEIVED" }.map { it.body }
 
+    /** `pending_ack` rows for [other]: acks owed and not yet hop-acked (ADR-028). */
+    suspend fun owedAcks(other: SimNode): Int = daos.messages.pendingAcks(other.self.toBytes()).size
+
     /** Own messages by body → status. */
     suspend fun sentStatus(): Map<String, String> =
         database.messageQueries.allMessages().awaitAsList().filter { it.status != "RECEIVED" }.associate { it.body to it.status }
+
+    private companion object {
+        /** The vault entry of `DefaultKeyVault` (private there): Noise private key ‖ Ed25519 seed, hex. */
+        const val IDENTITY_ENTRY = "identity.keys.v2"
+    }
 }
 
 /** Advances virtual time in steps until [done] holds; fails with [what] after [maxMs]. */

@@ -76,3 +76,5 @@ it and acknowledged end to end.
   attempt sealed in another session than the new one is sealed again at once.
 - **Owed delivery acks.** A `pending_ack` row is deleted only when the DELIVERY_ACK carrying it was hop-acked;
   until then it goes out again whenever the peer is reachable (before, a DELIVERY_ACK lost with a link was gone).
+  It also goes out again when the Ready link it was written to is gone while the session stays (a duplicate link
+  closed at first contact); otherwise it would wait for the sender's 30 s timeout. Amended 2026-12-08 (P2).
