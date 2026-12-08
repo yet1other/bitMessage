@@ -17,8 +17,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   "<tag> <i>/<count>", each committed like a typed one.
  * - `bitmessage://debug/mark` marks the start of a disruption in the recovery timeline (in the stats).
  * - `bitmessage://debug/drop` hangs up every link at the radio: a lost connection for the other phone.
- * - `bitmessage://debug/stats` logs the counters (no identifiers) and hands them to [report]
- *   (iOS writes them to a file in the app container, where `devicectl` can copy it).
+ * - `bitmessage://debug/stats?id=<id>` logs the counters (no identifiers) and hands them to [report]
+ *   (iOS writes them to a file in the app container, where `devicectl` can copy it). The log carries them in
+ *   chunks, `stats[<id>:<k>/<n>] <part>` (see [statsLogLines]): Android cuts one log line at about 4 KB and the
+ *   Timeline alone can be 10 KB. `scripts/device-test/dt.sh stats a` joins the chunks of its own id again.
  */
 class DebugTools(
     private val messaging: Messaging,
@@ -27,6 +29,7 @@ class DebugTools(
     private val mark: () -> Unit = {},
     private val dropLinks: () -> Unit = {},
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val log: (String) -> Unit = { Log.i(TAG, it) },
 ) {
     fun handle(uri: String) {
         if (!uri.startsWith(PREFIX)) return
@@ -41,7 +44,7 @@ class DebugTools(
             )
             "stats" -> {
                 val text = diagnostics()
-                Log.i(TAG, "stats $text")
+                statsLogLines(query["id"] ?: "-", text).forEach(log)
                 report(text)
             }
             "mark" -> mark()
@@ -72,4 +75,18 @@ class DebugTools(
         const val TAG = "DebugTools"
         const val PREFIX = "bitmessage://debug/"
     }
+}
+
+/** Characters per stats chunk: under Android's ~4 KB log entry even at 3 UTF-8 bytes per character. */
+internal const val STATS_CHUNK_CHARS = 1000
+
+/**
+ * The stats [text] as log lines `stats[<id>:<k>/<n>] <part>`, k = 1..n, parts in order; joined they give [text]
+ * back. [id] is the caller's (dt.sh sends one per request) so a reader never mixes two requests; it is cut to
+ * letters, digits, `-` and `_`.
+ */
+internal fun statsLogLines(id: String, text: String, chunk: Int = STATS_CHUNK_CHARS): List<String> {
+    val safeId = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(32).ifEmpty { "-" }
+    val parts = if (text.isEmpty()) listOf("") else text.chunked(chunk)
+    return parts.mapIndexed { i, part -> "stats[$safeId:${i + 1}/${parts.size}] $part" }
 }
