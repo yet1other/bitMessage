@@ -2,7 +2,6 @@ package com.yet1other.bit.ui.screens.chat.menu.message
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
@@ -33,17 +32,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -75,7 +76,6 @@ import com.yet1other.bit.ui.common.AppMotion
 import com.yet1other.bit.ui.common.FloatingBarDefaults
 import com.yet1other.bit.ui.common.rememberAppMotion
 import com.yet1other.bit.ui.screens.chat.component.BubbleDefaults
-import com.yet1other.bit.ui.screens.chat.component.MessageBubble
 import com.yet1other.bit.ui.screens.chat.component.emojiName
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -84,16 +84,23 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 /**
- * The message menu (MsgMenu.dc.html, Msgact boards): a 32 % scrim, the pressed bubble lifted in place (103 %,
- * level 3), the quick reaction row above it ("+" opens the emoji picker) and the action list under it, both
- * on the bubble's side and kept inside the safe area. [anchor] is the bubble's bounds in this composable's
- * coordinates (the chat screen passes them); null centres the group. The reaction row and the list scale in
- * from the bubble's side (0.85 to 1); under reduce motion everything fades.
+ * The message menu, opened by a tap on a bubble as in Telegram for Android. The bubble itself stays in the
+ * list (no copy of it is drawn): a 32 % scrim covers the screen except the bubble's own shape, the quick
+ * reaction row sits just above the bubble ("+" opens the emoji picker) and the action list just under it, both
+ * on the bubble's side. Near the bottom the list goes above the bubble; next to a bubble taller than the
+ * screen both overlap it. Everything stays inside the safe area (keyboard included). [anchor] is the bubble's
+ * bounds in this composable's coordinates (the chat screen passes them); null centres the menu. The reaction
+ * row and the list scale in from the bubble's side (0.85 to 1); under reduce motion everything fades.
  *
  * Copy puts the text on the clipboard before it tells the component. The scrim, back and Escape dismiss.
  */
 @Composable
-internal fun MessageMenu(component: MessageMenuComponent, modifier: Modifier = Modifier, anchor: Rect? = null) {
+internal fun MessageMenu(
+    component: MessageMenuComponent,
+    modifier: Modifier = Modifier,
+    anchor: Rect? = null,
+    anchorJoined: Boolean = false,
+) {
     val model by component.model.subscribeAsState()
     val motion = rememberAppMotion()
     val colors = MaterialTheme.colorScheme
@@ -104,6 +111,8 @@ internal fun MessageMenu(component: MessageMenuComponent, modifier: Modifier = M
     val paneTitle = stringResource(Res.string.chat_message_actions)
     val closeLabel = stringResource(Res.string.chat_menu_close)
     val insets = WindowInsets.safeDrawing
+    val bubbleShape = BubbleDefaults.shape(mine, joined = anchorJoined)
+    val scrimColor = colors.scrim.copy(alpha = AppTokens.Opacity.scrim)
 
     Box(
         modifier = modifier
@@ -118,12 +127,23 @@ internal fun MessageMenu(component: MessageMenuComponent, modifier: Modifier = M
                 }
             },
     ) {
-        // Scrim (default effects in): dismisses on tap; screen readers get a "Close message actions" button.
+        // Scrim (default effects in) with a hole in the bubble's shape, so the real bubble shows undimmed.
+        // A tap dismisses; screen readers get a "Close message actions" button.
         AnimatedVisibility(visibleState = visible, enter = fadeIn(motion.defaultEffects())) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(colors.scrim.copy(alpha = AppTokens.Opacity.scrim))
+                    .drawWithCache {
+                        val scrim = Path().apply {
+                            fillType = PathFillType.EvenOdd
+                            addRect(Rect(Offset.Zero, size))
+                            if (anchor != null) {
+                                val hole = Path().apply { addOutline(bubbleShape.createOutline(anchor.size, layoutDirection, this@drawWithCache)) }
+                                addPath(hole, anchor.topLeft)
+                            }
+                        }
+                        onDrawBehind { drawPath(scrim, scrimColor) }
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -155,27 +175,6 @@ internal fun MessageMenu(component: MessageMenuComponent, modifier: Modifier = M
             } else {
                 null
             },
-            bubble = {
-                val lift = remember { Animatable(1f) }
-                LaunchedEffect(motion.reduceMotion) {
-                    if (motion.reduceMotion) lift.snapTo(1f) else lift.animateTo(1.03f, motion.fastSpatial())
-                }
-                val shape = BubbleDefaults.shape(mine, joined = false)
-                MessageBubble(
-                    body = model.bubble.body,
-                    mine = mine,
-                    time = model.bubble.time,
-                    status = null,
-                    modifier = Modifier
-                        .graphicsLayer {
-                            scaleX = lift.value
-                            scaleY = lift.value
-                            transformOrigin = TransformOrigin(if (mine) 1f else 0f, 0.5f)
-                        }
-                        .shadow(AppTokens.Elevation.level3, shape)
-                        .clearAndSetSemantics { },
-                )
-            },
             actions = {
                 AnimatedVisibility(visibleState = visible, enter = menuEnter(motion, mine, fromBelow = false)) {
                     ActionList(
@@ -206,9 +205,10 @@ private fun menuEnter(motion: AppMotion, mine: Boolean, fromBelow: Boolean) =
     }
 
 /**
- * Places the reaction row, the bubble and the action list in a column, 8 dp apart, on the bubble's side with
- * 16 dp margins. The bubble stays at [anchor] when the group fits between the insets; otherwise the group moves
- * just enough to fit.
+ * Places the reaction row just above the bubble at [anchor] and the action list just under it, 8 dp from the
+ * bubble, on the bubble's side with 16 dp margins. When the list does not fit under the bubble it goes above
+ * it (the row above the list); when it fits neither way (a bubble taller than the screen) the row keeps to the
+ * top and the list to the bottom of the safe area, over the bubble. Without [anchor] the menu is centred.
  */
 @Composable
 private fun MenuLayout(
@@ -217,14 +217,12 @@ private fun MenuLayout(
     topInset: (Density) -> Int,
     bottomInset: (Density) -> Int,
     reactions: (@Composable () -> Unit)?,
-    bubble: @Composable () -> Unit,
     actions: @Composable () -> Unit,
 ) {
     Layout(
         modifier = Modifier.fillMaxSize(),
         content = {
             Box { reactions?.invoke() }
-            Box { bubble() }
             Box { actions() }
         },
     ) { measurables, constraints ->
@@ -233,13 +231,39 @@ private fun MenuLayout(
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val child = Constraints(maxWidth = (width - margin * 2).coerceAtLeast(0), maxHeight = height)
-        val (reactionRow, lifted, list) = measurables.map { it.measure(child) }
-        val above = if (reactionRow.height > 0) reactionRow.height + gap else 0
-        val total = above + lifted.height + gap + list.height
+        val (reactionRow, list) = measurables.map { it.measure(child) }
+        val rowHeight = reactionRow.height
+        val rowGap = if (rowHeight > 0) gap else 0
         val minTop = topInset(this) + gap
-        val maxTop = (height - bottomInset(this) - gap - total).coerceAtLeast(minTop)
-        val desired = anchor?.let { (it.top - above).roundToInt() } ?: ((height - total) / 2)
-        val top = desired.coerceIn(minTop, maxTop)
+        val maxBottom = height - bottomInset(this) - gap
+
+        val rowTop: Int
+        val listTop: Int
+        if (anchor == null) {
+            val total = rowHeight + rowGap + list.height
+            rowTop = ((height - total) / 2).coerceAtLeast(minTop)
+            listTop = rowTop + rowHeight + rowGap
+        } else {
+            val bubbleTop = anchor.top.roundToInt()
+            val bubbleBottom = anchor.bottom.roundToInt()
+            val below = bubbleBottom + gap
+            val above = bubbleTop - gap - list.height
+            when {
+                below + list.height <= maxBottom -> {
+                    listTop = below
+                    rowTop = (bubbleTop - gap - rowHeight).coerceIn(minTop, (listTop - rowGap - rowHeight).coerceAtLeast(minTop))
+                }
+                above - rowGap - rowHeight >= minTop -> {
+                    listTop = above
+                    rowTop = above - rowGap - rowHeight
+                }
+                else -> {
+                    listTop = (maxBottom - list.height).coerceAtLeast(minTop)
+                    rowTop = minTop
+                }
+            }
+        }
+
         fun xOf(w: Int, bubbleX: Int?): Int {
             val fallback = if (mine) width - margin - w else margin
             return when {
@@ -250,9 +274,8 @@ private fun MenuLayout(
         }
         val edge = anchor?.let { (if (mine) it.right else it.left).roundToInt() }
         layout(width, height) {
-            reactionRow.place(xOf(reactionRow.width, edge), top)
-            lifted.place(xOf(lifted.width, edge), top + above)
-            list.place(xOf(list.width, edge), top + above + lifted.height + gap)
+            reactionRow.place(xOf(reactionRow.width, edge), rowTop)
+            list.place(xOf(list.width, edge), listTop)
         }
     }
 }

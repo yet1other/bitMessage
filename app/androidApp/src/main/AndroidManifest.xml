@@ -28,7 +28,11 @@
         <activity
             android:exported="true"
             android:launchMode="singleTop"
-            android:name=".MainActivity">
+            android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize">
+            <!-- adjustResize: the window never pans for the keyboard. The app draws edge to edge and the
+                 composer pads for the IME insets itself; without it the default (unspecified) resolves to
+                 adjustPan on a Compose window, which shifts the whole screen on top of that padding. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

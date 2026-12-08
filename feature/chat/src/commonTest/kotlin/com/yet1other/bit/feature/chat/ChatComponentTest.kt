@@ -90,10 +90,10 @@ class ChatComponentTest {
         assertIs<ChatComponent.Menu.Message>(menuSlot.value.child?.instance).component
 
     @Test
-    fun aLongPressOpensTheMessageMenuWithWhatWorksToday() {
+    fun aTapOpensTheMessageMenuWithWhatWorksToday() {
         val chat = chat()
 
-        chat.onMessageLongPressed(MessageKey("b"))
+        chat.onMessageClicked(MessageKey("b"))
 
         val menu = chat.messageMenu().model.value
         assertEquals(ChatComponent.Body.Text("On my way"), menu.bubble.body)
@@ -112,7 +112,7 @@ class ChatComponentTest {
     @Test
     fun infoClosesTheMenuAndOpensTheSheet() {
         val chat = chat()
-        chat.onMessageLongPressed(MessageKey("b"))
+        chat.onMessageClicked(MessageKey("b"))
 
         chat.messageMenu().onActionClicked(MessageMenuComponent.MessageAction.Info)
 
@@ -128,7 +128,7 @@ class ChatComponentTest {
     @Test
     fun selectStartsSelectionAndBackEndsIt() {
         val chat = chat()
-        chat.onMessageLongPressed(MessageKey("a"))
+        chat.onMessageClicked(MessageKey("a"))
 
         chat.messageMenu().onActionClicked(MessageMenuComponent.MessageAction.Select)
         assertNull(chat.menuSlot.value.child)
@@ -143,12 +143,26 @@ class ChatComponentTest {
     }
 
     @Test
-    fun aLongPressWhileSelectingTogglesInsteadOfOpeningTheMenu() {
+    fun aLongPressStartsSelectionWithoutTheMenu() {
         val chat = chat()
+
         chat.onMessageLongPressed(MessageKey("a"))
-        chat.messageMenu().onActionClicked(MessageMenuComponent.MessageAction.Select)
+
+        assertNull(chat.menuSlot.value.child, "Telegram for Android: long press selects, the tap opens the menu")
+        assertEquals(1, chat.model.value.selection?.count)
 
         chat.onMessageLongPressed(MessageKey("b"))
+        assertEquals(2, chat.model.value.selection?.count)
+        chat.onMessageLongPressed(MessageKey("b"))
+        assertEquals(1, chat.model.value.selection?.count, "a second long press toggles it off")
+    }
+
+    @Test
+    fun aTapWhileSelectingTogglesInsteadOfOpeningTheMenu() {
+        val chat = chat()
+        chat.onMessageLongPressed(MessageKey("a"))
+
+        chat.onMessageClicked(MessageKey("b"))
 
         assertNull(chat.menuSlot.value.child)
         assertEquals(2, chat.model.value.selection?.count)
@@ -158,7 +172,6 @@ class ChatComponentTest {
     fun copyEndsSelection() {
         val chat = chat()
         chat.onMessageLongPressed(MessageKey("a"))
-        chat.messageMenu().onActionClicked(MessageMenuComponent.MessageAction.Select)
 
         chat.onSelectionActionClicked(ChatComponent.SelectionAction.Copy)
 

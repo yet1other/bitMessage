@@ -43,6 +43,8 @@ kotlin {
             implementation(libs.decompose.compose.experimental)
             implementation(libs.compose.material3.adaptive.navigationSuite)
             implementation(libs.qrose)
+            implementation(libs.haze)
+            implementation(libs.haze.blur)
             implementation(libs.androidx.lifecycle.runtimeCompose)
         }
     }

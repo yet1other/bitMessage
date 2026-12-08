@@ -86,12 +86,13 @@ private val SwipeMax = 72.dp
  * One message in the list: the quote it answers, the bubble, reaction chips overlapping the bubble's lower
  * edge, the note ("Queued in the Outbox") and "Send again". Aligned to its side with 16 dp page margins; a
  * selected message gets a full-width primary 12 % band. Swipe toward the end replies when [canReply]
- * (threshold 56 dp, a tick, then the row springs back). Long press opens the menu: [onLongPress] gets the
- * bubble's coordinates so the menu can lift it in place.
+ * (threshold 56 dp, a tick, then the row springs back). As in Telegram for Android, a tap opens the message
+ * menu ([onClick] gets the bubble's coordinates so the menu can sit next to it) and a long press selects the
+ * message (a tick). While selecting, both toggle the message.
  *
- * Screen readers get the bubble as one element ("Sam: Are you still at the camp? 14:02.") with Reply as a
- * custom action and "Message actions" as the long-press action; the quote, chips and Send again are their
- * own buttons.
+ * Screen readers get the bubble as one element ("Sam: Are you still at the camp? 14:02.") with "Message
+ * actions" as the click action, Select as the long-press action and Reply as a custom action; the quote, chips
+ * and Send again are their own buttons.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -100,8 +101,8 @@ internal fun MessageRow(
     peerName: String,
     canReply: Boolean,
     selecting: Boolean,
-    onClick: () -> Unit,
-    onLongPress: (LayoutCoordinates?) -> Unit,
+    onClick: (LayoutCoordinates?) -> Unit,
+    onLongPress: () -> Unit,
     onReply: () -> Unit,
     onQuoteClick: () -> Unit,
     onReactionClick: (String) -> Unit,
@@ -121,6 +122,7 @@ internal fun MessageRow(
 
     val label = messageLabel(message, peerName)
     val actionsLabel = stringResource(Res.string.chat_message_actions)
+    val selectLabel = stringResource(Res.string.chat_action_select)
     val replyLabel = stringResource(Res.string.chat_action_reply)
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
@@ -209,9 +211,13 @@ internal fun MessageRow(
                     .combinedClickable(
                         interactionSource = interactions,
                         indication = ripple(),
-                        onLongClickLabel = actionsLabel,
-                        onLongClick = { onLongPress(coordinates.value) },
-                        onClick = onClick,
+                        onClickLabel = if (selecting) null else actionsLabel,
+                        onLongClickLabel = if (selecting) null else selectLabel,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPress()
+                        },
+                        onClick = { onClick(coordinates.value) },
                     )
                     .semantics {
                         contentDescription = label

@@ -108,3 +108,26 @@ internal fun SystemRow(event: SystemEvent, time: String?, peerName: String, modi
         }
     }
 }
+
+/**
+ * Telegram's floating date: the day of the topmost visible message on a surface-container-high pill, shown
+ * under the top bar while the list scrolls. Hidden from screen readers: the day separators in the list say it.
+ */
+@Composable
+internal fun FloatingDayPill(day: DayLabel, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shadowElevation = AppTokens.Elevation.level1,
+            modifier = Modifier.clearAndSetSemantics { },
+        ) {
+            Text(
+                text = dayLabelText(day),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
