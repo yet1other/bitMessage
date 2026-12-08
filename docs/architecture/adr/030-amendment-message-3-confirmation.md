@@ -1,8 +1,8 @@
-# ADR-030 amendment (draft): the initiator confirms the session and repeats message 3
+# ADR-030 amendment: the initiator confirms the session and repeats message 3
 
-Status: **Draft** (2026-12-04), for Ruslan's decision before the merge · changes "A message that does not open" and
-"Handshakes over several hops" of [ADR-030](../architecture/adr/030-transport-nonces-multi-hop.md), and the session
-reset and the result of a failed check in [ADR-029](../architecture/adr/029-identity-in-handshake.md)
+Status: **Decided** by the developer (2026-12-08; drafted 2026-12-04) · changes "A message that does not open" and
+"Handshakes over several hops" of [ADR-030](030-transport-nonces-multi-hop.md), and the session
+reset and the result of a failed check in [ADR-029](029-identity-in-handshake.md)
 
 ## Context
 ADR-030 says: "message 3 is not repeated: the responder restarts by the rule above". The initiator is Established

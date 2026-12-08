@@ -2,7 +2,7 @@
 
 ## Decisions
 - 2026-12-04: Message 3 is repeated until a transport packet of the responder opens; the restart rule of ADR-030 is
-  removed. Draft: `docs/drafts/adr-030-message-3-confirmation.md` (waits for Ruslan).
+  removed. Decided 2026-12-08: `docs/architecture/adr/030-amendment-message-3-confirmation.md`.
 - Delivered: the only path is `Inbox.receive` → `DeliveryEvent.Acked` → `DeliveryReducer.acked` → `markDelivered`.
 
 ## Pitfalls

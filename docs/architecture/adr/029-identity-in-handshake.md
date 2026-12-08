@@ -34,13 +34,15 @@ binds the signing key to this handshake and to the static key in it.
 
 **Check on the receiving side** (after the payload decrypts): verify `bindSignature` with h; compute the
 fingerprint from the remote static key and `signingKey`; its first 8 bytes must equal the `sender` of the
-handshake packet. Any failure: the handshake fails (`HandshakeFailure.Identity`), nothing is stored, counter
+handshake packet. Any failure: the message is dropped; for message 3 the pending answer ends too (amended 2026-12-08,
+[ADR-030 amendment](030-amendment-message-3-confirmation.md)); nothing is stored, counter
 `identity_bind_failures`.
 
 **When sessions start in M2** (one hop, no announces): a session starts when a link to the peer reaches Ready.
-A new Ready link resets that peer's session to None, so a peer that restarted always gets a new handshake.
-The lower `PeerId` initiates (ADR-004); the other side also initiates if it receives a NOISE_TRANSPORT it
-cannot open, or if no handshake started 5 s after the link became Ready. Concurrent initiation is solved by
+The loss of the last link resets that peer's session to None. If this phone never saw the loss, a handshake in
+progress starts again on the new link, and an Established session is replaced by the handshake of the peer that
+restarted (after at most 5 s).
+The lower `PeerId` initiates (ADR-004); the other side also initiates if no handshake started 5 s after the link became Ready. Concurrent initiation is solved by
 the yield rule of §4.2. M3 moves to the lazy `ensure()` of §2.4 for peers beyond one hop.
 
 **Peers and chats.** The `peer` row (with fingerprint, noise key and signing key) and its private chat are

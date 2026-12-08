@@ -70,7 +70,7 @@ are critical: unknown → reject the payload. Duplicate types → reject. This i
 | 0x02 | LEAVE | broadcast, TTL 3 | yes | — |
 | 0x03 | LIVE_MESSAGE | broadcast, TTL 7 | yes ([ADR-011](adr/011-signed-live-messages.md)) | TLV: 0x81 messageId(16), 0x82 text (≤ 500 B), 0x03 replyTo(16) |
 | 0x10 | NOISE_HANDSHAKE | directed | no | stage(1) + Noise message; payload of messages 2 and 3: protocolVersion, signingKey, bindSignature, capabilities ([ADR-029](adr/029-identity-in-handshake.md)) |
-| 0x11 | NOISE_TRANSPORT | directed | no | nonce(8) + ciphertext + tag(16); plaintext `length(2) ‖ inner ‖ zeros`, packet padded to 256/512/1 024 (ADR-029) |
+| 0x11 | NOISE_TRANSPORT | directed | no | nonce(8) + ciphertext + tag(16); plaintext `length(2) ‖ inner ‖ zeros`, packet padded to 256/512/1 024 (ADR-029); inner length 0 = session confirmation (ADR-030 amendment), handled by the session layer |
 | 0x20 | GROUP_MESSAGE | broadcast, TTL 7 | yes (sender) | groupTag(8) epoch(4) senderIndex(1) counter(4) ciphertext (padded 256/512) |
 | 0x21 | GROUP_ACK | directed to sender | yes | groupTag(8) epoch(4) messageId-ciphertext |
 | 0x30 | FRAGMENT | as the original | inherits | fragmentId(8) index(2) count(2) origType(1) bytes |

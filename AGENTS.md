@@ -47,6 +47,8 @@ Clean Architecture, SOLID, KISS, YAGNI. In practice:
 | `:feature:root` | `feature/root` | `RootComponent`: onboarding until the identity is Ready, then `:feature:tab:main` (nothing else) |
 | `:feature:onboarding` | `feature/onboarding` | C1 onboarding |
 | `:feature:chat` | `feature/chat` | C3 private chat |
+| `:feature:profile` | `feature/profile` | C7 profile; opened from a chat as the third Chats panel |
+| `:feature:groupchat`, `:feature:live`, `:feature:media`, `:feature:wipe`, `:feature:pairing` | `feature/<name>` | Design-port contracts and previews for M3-M10 (C4, C5, media, C11, C13); not reachable in the app yet (review 2026-12-08) |
 | `:feature:tab:main` | `feature/tab/main` | `TabComponent` (Chats, People, Outbox, Settings; `bringToFront`) and the `ChildPanels` hosts: Chats + Chat, Settings + subpage (About). The UI sets the panels mode from the window width |
 | `:feature:tab:chats` | `feature/tab/chats` | C2 Chats: the chat rows |
 | `:feature:tab:people` | `feature/tab/people` | C6 People (content with M3) |

@@ -56,8 +56,11 @@ stateDiagram-v2
   None --> Initiating: ensure() and I win the tie-break, send msg 1
   None --> Responding: msg 1 received
   Initiating --> Responding: msg 1 received from a peer with lower PeerId (I yield)
-  Initiating --> Established: msg 2 read, msg 3 sent
-  Responding --> Established: msg 3 read
+  Initiating --> Unconfirmed: msg 2 read, msg 3 sent
+  Unconfirmed --> Unconfirmed: no answer, same msg 3 again after 1, 3, 7, 15 s
+  Unconfirmed --> Established: first transport message of the responder opens
+  Unconfirmed --> Failed: timeout 20 s after msg 1
+  Responding --> Established: msg 3 read, confirmation sent
   Initiating --> Failed: timeout 20 s (hops ≤ 7) / bad message
   Responding --> Failed: timeout 20 s / bad message
   Established --> Established: transport message (explicit nonce, replay window 1024)
@@ -67,14 +70,17 @@ stateDiagram-v2
   Failed --> None: backoff 5, 15, 60 s
 ```
 
+During a rekey the old session stays in use until the new one is Established
+([ADR-030 amendment](adr/030-amendment-message-3-confirmation.md)).
+
 Sessions live in memory only. A restart starts at `None`. Nothing is lost: messages wait in the Outbox.
-M2 (one hop): a session starts when a link to the peer reaches Ready, and a new Ready link resets the
-peer's session to None ([ADR-029](adr/029-identity-in-handshake.md)). Messages 2 and 3 prove the `PeerId`
-(signing key + bind signature); a mismatch is `Failed`.
+M2 (one hop): a session starts when a link to the peer reaches Ready, and the loss of the last link
+resets it to None; a change to another link keeps an Established session and restarts a handshake in progress ([ADR-029](adr/029-identity-in-handshake.md)). Messages 2 and 3 prove the `PeerId`
+(signing key + bind signature); a mismatch is dropped and counted.
 
 | Session state | UI |
 |---|---|
-| None, Initiating, Responding | message stays "Sending" (path exists) or "Queued" (no path) |
+| None, Initiating, Unconfirmed, Responding | message stays "Sending" (path exists) or "Queued" (no path) |
 | Established | the peer is reachable ("Nearby" in M2); the lock icon is not a session state, it shows the chat kind (13-ui-coverage) |
 | Failed (3 times in a row) | message stays "Queued"; counter `handshake_failures`; no new UI state |
 
