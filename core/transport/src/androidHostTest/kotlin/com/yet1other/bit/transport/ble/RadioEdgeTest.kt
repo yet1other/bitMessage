@@ -41,7 +41,6 @@ class RadioEdgeTest {
     @Test
     fun aBackpressuredCentralWriteGivesUpWithinTheBudget() = runTest {
         val phone = readyCentral()
-        phone.engine.backpressured = true
         phone.engine.characteristicWriteCapabilities.value = mapOf(writeKey to CharacteristicWriteCapability(182, ready = false, supported = true))
 
         val startedAt = currentTime
@@ -58,11 +57,9 @@ class RadioEdgeTest {
     @Test
     fun aCentralWriteThatGetsReadyInsideTheBudgetIsSent() = runTest {
         val phone = readyCentral()
-        phone.engine.backpressured = true
         phone.engine.characteristicWriteCapabilities.value = mapOf(writeKey to CharacteristicWriteCapability(182, ready = false, supported = true))
         backgroundScope.launch {
             delay(3_000)
-            phone.engine.backpressured = false
             phone.engine.characteristicWriteCapabilities.value = mapOf(writeKey to CharacteristicWriteCapability(182, ready = true, supported = true))
         }
 

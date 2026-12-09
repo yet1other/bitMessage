@@ -239,9 +239,6 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
     var helloOnSubscribe = false
     var subscribeResultMs = SUBSCRIBE_RESULT_MS
 
-    /** Every write without response answers Backpressured (set the capability's `ready` to false for a stuck link). */
-    var backpressured = false
-
     /** Advertisements of our service, every [ADVERTISE_MS] while the app runs (a scan with our filter). */
     fun advertise() {
         scope.launch {
@@ -334,7 +331,11 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         writeType: CharacteristicWriteType,
     ): CharacteristicWriteResult {
         if (!connected) return CharacteristicWriteResult.Disconnected
-        if (backpressured) return CharacteristicWriteResult.Backpressured
+        // As in 3.8.1: a write without response answers Backpressured exactly while its capability is not ready, so
+        // a test makes a link congested by setting `ready` to false and nothing else.
+        if (characteristicWriteCapabilities.value[CharacteristicWriteKey(peripheral.uuid, writeType)]?.ready == false) {
+            return CharacteristicWriteResult.Backpressured
+        }
         if (appRunning && !answered && characteristic.uuid == GattProfile.RX) {
             answered = true
             val tx = database().services.first { it.uuid == GattProfile.SERVICE }.characteristics.first { it.uuid == GattProfile.TX }
