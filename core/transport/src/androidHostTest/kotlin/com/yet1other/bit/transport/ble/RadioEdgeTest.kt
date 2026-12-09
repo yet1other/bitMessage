@@ -11,6 +11,7 @@ import dev.bluefalcon.core.CharacteristicWriteType
 import dev.bluefalcon.core.ConnectionPriority
 import dev.bluefalcon.peripheral.GattCharacteristicId
 import dev.bluefalcon.peripheral.NotificationReadinessState
+import dev.bluefalcon.peripheral.PeripheralSessionId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,18 +74,7 @@ class RadioEdgeTest {
 
     @Test
     fun aBusyNotifyGivesUpWithinTheBudget() = runTest {
-        val clock = MonotonicClock { currentTime }
-        val server = FakeServer()
-        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
-        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
-        val events = ArrayList<RadioEvent>()
-        backgroundScope.launch { radio.events.collect { events += it } }
-        radio.startAdvertising()
-        advanceTimeBy(100)
-        val session = server.accept(ADDRESS)
-        session.subscriptions.value = setOf(GattCharacteristicId(GattProfile.TX))
-        advanceTimeBy(100)
-        assertTrue(events.any { it is RadioEvent.PeripheralReady }, "$events")
+        val (_, radio, session) = readyPeripheral()
         session.busy = true // readiness never changes
 
         val startedAt = currentTime
@@ -100,19 +90,30 @@ class RadioEdgeTest {
     }
 
     @Test
+    fun otherCentralsDoNotUseUpTheAttemptsOfABusyNotify() = runTest {
+        val (server, radio, session) = readyPeripheral()
+        session.busy = true
+        backgroundScope.launch {
+            // Other connected centrals: their notifications complete every 100 ms and change the readiness state.
+            var epoch = 0L
+            while (true) {
+                delay(100)
+                server.notificationReadinessState.value = NotificationReadinessState(sessionEpochs = mapOf(OTHER to ++epoch))
+            }
+        }
+
+        val startedAt = currentTime
+        val result = radio.write(RadioDeviceRef.Session(ADDRESS), ByteArray(10))
+        val waited = currentTime - startedAt
+
+        // Before: every wake-up counted as one of the 20 attempts, so the link ended after about 2 s.
+        assertEquals(WriteResult.Failed("busy"), result)
+        assertTrue(waited in NOTIFY_BUDGET_RANGE, "gave up after $waited ms")
+    }
+
+    @Test
     fun aNotificationStuckPastBlueFalconsDeadlineEndsInItsOwnFailure() = runTest {
-        val clock = MonotonicClock { currentTime }
-        val server = FakeServer()
-        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
-        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
-        val events = ArrayList<RadioEvent>()
-        backgroundScope.launch { radio.events.collect { events += it } }
-        radio.startAdvertising()
-        advanceTimeBy(100)
-        val session = server.accept(ADDRESS)
-        session.subscriptions.value = setOf(GattCharacteristicId(GattProfile.TX))
-        advanceTimeBy(100)
-        assertTrue(events.any { it is RadioEvent.PeripheralReady }, "$events")
+        val (server, radio, session) = readyPeripheral()
         session.busy = true
         backgroundScope.launch {
             // Blue Falcon gives the stuck notification up after its 10 s deadline: the lane stays stranded.
@@ -203,8 +204,28 @@ class RadioEdgeTest {
         return phone
     }
 
+    private data class Peripheral(val server: FakeServer, val radio: BlueFalconRadio, val session: FakeServer.Session)
+
+    /** Our phone as a peripheral, advertising, with one subscribed central at [ADDRESS] (PeripheralReady out). */
+    private fun TestScope.readyPeripheral(): Peripheral {
+        val clock = MonotonicClock { currentTime }
+        val server = FakeServer()
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        val events = ArrayList<RadioEvent>()
+        backgroundScope.launch { radio.events.collect { events += it } }
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val session = server.accept(ADDRESS)
+        session.subscriptions.value = setOf(GattCharacteristicId(GattProfile.TX))
+        advanceTimeBy(100)
+        check(events.any { it is RadioEvent.PeripheralReady }) { "$events" }
+        return Peripheral(server, radio, session)
+    }
+
     private companion object {
         const val ADDRESS = "42:2C:2E:34:23:6A"
+        val OTHER = PeripheralSessionId("5D:11:0A:7E:42:01")
 
         /** The review's 5-10 s; BlueFalconRadio.WRITE_WAIT_BUDGET_MS is 8 s. */
         val BUDGET_RANGE = 5_000L..10_000L

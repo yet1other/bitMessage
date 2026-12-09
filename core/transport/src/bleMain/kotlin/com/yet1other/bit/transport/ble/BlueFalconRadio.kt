@@ -569,7 +569,8 @@ class BlueFalconRadio(
     /**
      * Waits for write readiness at most [WRITE_WAIT_BUDGET_MS] in all for one segment, then gives up: the link layer
      * treats any result but Sent as the end of the link (review 2026-12-09, finding 4: 20 waits of 5 s held one
-     * segment up to 100 s, long after the hop-ack and silence timers above had fired).
+     * segment up to 100 s, long after the hop-ack and silence timers above had fired). The budget bounds the waits
+     * between calls, not one engine call, which Blue Falcon may itself hold for up to 10 s.
      */
     private suspend fun tryWriteCentral(ref: RadioDeviceRef.Remote, connection: CentralConnection, segment: ByteArray): WriteResult {
         val key = CharacteristicWriteKey(ref.id, CharacteristicWriteType.WithoutResponse)
@@ -586,6 +587,8 @@ class BlueFalconRadio(
                 CharacteristicWriteResult.Backpressured -> {
                     val leftMs = deadline - clock.nowMs()
                     if (leftMs <= 0) return backpressured(WRITE_WAIT_BUDGET_MS)
+                    // Wakes only when this link's own capability turns ready, so every attempt counts here: a
+                    // write refused while the capability already reads ready would otherwise retry at once, hot.
                     withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
                         engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
                     }
@@ -614,7 +617,8 @@ class BlueFalconRadio(
         val session = stateLock.withLock { sessions[ref.id]?.session } ?: return WriteResult.Disconnected
         var waitedForSubscription = false
         val deadline = clock.nowMs() + NOTIFY_WAIT_BUDGET_MS
-        repeat(MAX_WRITE_ATTEMPTS) {
+        var timeouts = 0
+        while (timeouts < MAX_WRITE_ATTEMPTS) {
             val epoch = peripheral.notificationReadinessState.value
             when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
                 return WriteResult.Failed(it::class.simpleName ?: "notify")
@@ -627,9 +631,12 @@ class BlueFalconRadio(
                         hangUp(session)
                         return WriteResult.Failed("busy")
                     }
-                    withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
+                    // Any connection's readiness change wakes this wait; only a real timeout counts toward the cap,
+                    // so several connected centrals cannot use up the attempts of a busy one within a second or two.
+                    val woke = withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
                         peripheral.notificationReadinessState.first { it != epoch }
-                    }
+                    } != null
+                    if (!woke) timeouts++
                 }
                 NotificationResult.Disconnected -> return WriteResult.Disconnected
                 NotificationResult.Unsupported -> {
@@ -659,7 +666,7 @@ class BlueFalconRadio(
                 }
             }
         }
-        Log.w(TAG, "notify busy $MAX_WRITE_ATTEMPTS times, hung up")
+        Log.w(TAG, "notify timed out $MAX_WRITE_ATTEMPTS times, hung up")
         hangUp(session)
         return WriteResult.Failed("busy")
     }
@@ -778,6 +785,10 @@ class BlueFalconRadio(
         const val SUBSCRIBE_ATTEMPTS = 4
         const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L
+        /**
+         * Attempts per segment: every attempt on a central write, only timed-out waits on a notification (whose wait
+         * wakes on any connection's readiness). A backstop; the budgets below normally end the wait first.
+         */
         const val MAX_WRITE_ATTEMPTS = 20
 
         /**

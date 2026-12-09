@@ -73,7 +73,7 @@ Not persisted on purpose: Noise sessions (no nonce reuse after a crash), dedup s
 | Per-link Mesh, own directed | 64 frames | `QueueFull` → message stays in Outbox (retried later) |
 | Per-link Mesh, relay/broadcast | 128 frames / 64 KiB | drop oldest relay frame + `queue_drops{relay}` |
 | Per-link Bulk | credit window (ADR-022, 16 KiB) | sender waits for `LINK_CREDIT` |
-| GATT writes | 1 outstanding write-with-response, or wait for `WriteReady` on write-without-response | wait (per link only), at most 8 s in all per segment (tune); then the write fails and the link ends through the writer's usual `Disconnected` path (review 2026-12-09, finding 4) |
+| GATT writes | 1 outstanding write-with-response, or wait for `WriteReady` on write-without-response | wait (per link only): a segment's waits for readiness add up to at most 8 s on a central write and 10.5 s on a notification (past Blue Falcon's own 10 s notification deadline, so a stuck lane ends in its own failure); then the write fails and the link ends through the writer's usual `Disconnected` path (review 2026-12-09, finding 4). These budgets bound the waits, not one Blue Falcon call, which can itself hold up to 10 s. On a notification only waits that time out count toward the 20-attempt backstop, so other links' readiness changes do not end a link early |
 | L2CAP | paced at 30 kB/s (tune; worked in #330); Android `write()` returning is not delivery | wait |
 
 The router never waits on a link. It calls `LinkManager.send` (non-suspending) for each target link; a full
