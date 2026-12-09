@@ -17,6 +17,30 @@
 - 2026-12-08 (P2): the Timeline is kept in time order (insert after every entry of the same or an earlier time).
   Link steps come from `LinkManager.linkUps` with their own `atMs`: `<atMs>:<Phase>/<role>/L<link id>`;
   LinkUpPhase.Ready is `LinkReady` (the old `LinkUp` is the link entering the Ready set and stays).
+- 2026-12-09 (P3, ADR-031 item 3): `DeliveryState.linkAcks` counts, per link, hop-ack timeouts of packets written
+  to a link from which no hop ack at all has arrived (any hop ack on the link, any packet or epoch, stops the
+  count). The last 32 links are kept; the maximum and the count of links that ended with such timeouts and no hop
+  ack cover the whole run. Stats: `noHopAckTimeoutsOpen`, `noHopAckTimeoutsMax`, `noHopAckLinksEnded`. Counting
+  only; `DeliveryEvent.HopAcked` now carries the link.
+- 2026-12-09 (P3): two more counters for N of check C. Timeouts in a row since the link's last hop ack
+  (`hopAckTimeoutsInARowOpen`, `hopAckTimeoutsInARowMax`): the link that worked and then stopped. Write-to-hop-ack
+  latency of every hop-acked packet, also one whose attempt the timeout requeued (`hopAckLatencyMaxMs`,
+  `hopAckLatencyUnder1s`, `hopAckLatency1to5s`, `hopAckLatency5to10s`, `hopAckLatencyOver10s`). Write times of the
+  last 512 packets without a hop ack are kept. The times are read with the monotonic clock when `DefaultMessaging`
+  collects `mesh.written` and `mesh.hopAcks`, so they include a few ms of collection delay.
+- 2026-12-09 (P3 review): `LinkAckStats.recent` is ordered by last update. When full it evicts, least recently
+  updated first: an ended link, then a live link with no timeout run open, then any link. A long-lived link in a run
+  of timeouts survives newer healthy links. `hopAckLatencyUnmeasured` counts the samples the buckets miss: write
+  times evicted before their hop ack (the slowest acks under sustained load) and hop acks collected before their
+  Written.
+- Race: `mesh.written` and `mesh.hopAcks` are collected by two coroutines, so a HopAcked can reach the delivery
+  engine before its Written. Delivery is correct in either order. The latency keeps the last 64 such hop acks
+  (`HopAckLatency.ackedEarly`); their Written then counts as unmeasured and leaves no write time. The fix at the
+  source (stamping the time in the mesh's `onWritten`) is in the radio area; not requested.
+- Limit: the "Open" values (`noHopAckTimeoutsOpen`, `hopAckTimeoutsInARowOpen`) look at kept links not yet ended.
+  A link whose loss was never reported to the delivery engine (the conflated `links` flow: {} → {L1} → {} can
+  reach the collector as nothing) stays open until it is evicted (it must be the least recently updated, and no
+  ended link left to evict first). Its value can overstate "Open" for that long; the "Max" values are not affected.
 
 ## Pitfalls
 - A failed Noise read ends the handshake object. Read a message that may be forged on `NoiseXxHandshake.copy()`.
@@ -46,6 +70,10 @@
 - A fake session layer in a test must refuse a link that is not Ready (as the mesh does), or the Inbox's resend on a
   gone link loops (seen as an OutOfMemoryError).
 - `linkUps` replays its last 64: collect it with the `atMs` of the event, never the time of collection.
+- A working link nearly always has a hop ack within the first second: the session confirmation (ADR-030) is a
+  transport packet the peer opens and hop-acks. So the ADR-031 counter stays 0 on a link that worked once and
+  then stopped taking frames; it sees only links that never took one (the D6 pattern). In a sim test, make the
+  peer refuse to open before the link comes up, not after.
 
 ## Open items
 - `SessionManager.sessions` gets an entry for every sender that a handshake packet names. Bound it in M3.

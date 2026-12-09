@@ -179,6 +179,107 @@ class TwoNodeSimTest {
     }
 
     @Test
+    fun theStatsCountTimeoutsInARowOnALinkThatStopsHopAckingAfterWorking() = runTest(timeout = 5.minutes) {
+        // ADR-031 item 3, the M3 case of check C: the link worked (hop acks came), then B stops opening A's packets.
+        val p = pair(seed = 13)
+        linked(p)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertExactlyOnce(p.a, p.b, burst(p.a, p.b, 5, "ok"))
+        val before = p.a.runtime.diagnostics()
+        assertEquals(listOf(0L, 0L), listOf(before.hopAckTimeoutsInARowOpen, before.hopAckTimeoutsInARowMax))
+
+        p.b.tamper = { packet ->
+            if (packet.type != PacketType.NoiseTransport) packet
+            else packet.copy(payload = packet.payload.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+        }
+        burst(p.a, p.b, 1, "stuck")
+        advanceTimeBy(60_000) // timeouts at 5, 10 and 20 s after each write
+        runCurrent()
+
+        val d = p.a.runtime.diagnostics()
+        assertEquals(0, d.noHopAckTimeoutsOpen, "the link had hop acks: not the never-acked case")
+        assertTrue(d.hopAckTimeoutsInARowOpen >= 2, "$d")
+        assertTrue(d.hopAckTimeoutsInARowMax >= d.hopAckTimeoutsInARowOpen, "$d")
+        val text = d.toString() // what debug/stats prints
+        assertTrue("hopAckTimeoutsInARowOpen=${d.hopAckTimeoutsInARowOpen}," in text, text)
+        assertTrue("hopAckTimeoutsInARowMax=${d.hopAckTimeoutsInARowMax}," in text, text)
+
+        // B opens again: the next hop ack ends the run, the maximum stays.
+        p.b.tamper = { it }
+        awaitUntil("delivered after B opens again", maxMs = 60_000) { p.a.sentStatus()["stuck #1"] == "DELIVERED" }
+        val after = p.a.runtime.diagnostics()
+        assertEquals(0, after.hopAckTimeoutsInARowOpen)
+        assertTrue(after.hopAckTimeoutsInARowMax >= d.hopAckTimeoutsInARowMax, "the maximum stays (one more timeout may come before the hop ack)")
+    }
+
+    @Test
+    fun theStatsShowTheHopAckLatencyOfABurstOnASlowLink() = runTest(timeout = 5.minutes) {
+        // Every write takes 1.2 s to arrive, each way: a hop ack comes about 2.4 s after the write (plus the 50 ms
+        // hop-ack batching), well under the 5 s hop-ack timeout.
+        val p = pair(seed = 13, Impairment(delayMs = 1_200..1_200))
+        linked(p)
+        advanceTimeBy(5_000)
+        runCurrent()
+        val ab = burst(p.a, p.b, 100, "lag")
+        assertExactlyOnce(p.a, p.b, ab)
+
+        val d = p.a.runtime.diagnostics()
+        println("hop-ack latency, 1.2 s each way: max ${d.hopAckLatencyMaxMs} ms, <1 s ${d.hopAckLatencyUnder1s}, " +
+            "1-5 s ${d.hopAckLatency1to5s}, 5-10 s ${d.hopAckLatency5to10s}, >10 s ${d.hopAckLatencyOver10s}")
+        assertEquals(0, d.hopAckTimeouts, "no timeout at this lag")
+        assertEquals(0, d.hopAckLatencyUnder1s)
+        assertTrue(d.hopAckLatency1to5s >= 100, "every message packet hop-acked in 1-5 s: $d")
+        assertEquals(0, d.hopAckLatency5to10s + d.hopAckLatencyOver10s)
+        assertTrue(d.hopAckLatencyMaxMs in 2_400 until 5_000, "${d.hopAckLatencyMaxMs}")
+        val text = d.toString()
+        listOf("hopAckLatencyMaxMs=", "hopAckLatencyUnder1s=", "hopAckLatency1to5s=", "hopAckLatency5to10s=", "hopAckLatencyOver10s=", "hopAckLatencyUnmeasured=")
+            .forEach { assertTrue(it in text, "$it in the stats") }
+    }
+
+    @Test
+    fun theStatsCountHopAckTimeoutsOnALinkThatNeverHopAcks() = runTest(timeout = 5.minutes) {
+        // ADR-031 item 3. First a working link: messages are hop-acked, nothing is counted.
+        val p = pair(seed = 13)
+        linked(p)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertExactlyOnce(p.a, p.b, burst(p.a, p.b, 5, "ok"))
+        val healthy = p.a.runtime.diagnostics()
+        assertEquals(listOf(0L, 0L, 0L), listOf(healthy.noHopAckTimeoutsOpen, healthy.noHopAckTimeoutsMax, healthy.noHopAckLinksEnded))
+
+        // Then B stops opening A's sealed packets, and the link drops: on the fresh link B never opens anything of A
+        // (a hop ack needs an opened packet, ADR-028), so that link never hop-acks and its timeouts count.
+        p.b.tamper = { packet ->
+            if (packet.type != PacketType.NoiseTransport) packet
+            else packet.copy(payload = packet.payload.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+        }
+        p.air.dropLinks("A", "B")
+        awaitUntil("a new link and session on A", maxMs = 60_000) { p.a.runtime.nearby.value.isNotEmpty() }
+        burst(p.a, p.b, 1, "lost")
+        advanceTimeBy(60_000) // timeouts at 5, 10 and 20 s after each write
+        runCurrent()
+
+        val d = p.a.runtime.diagnostics()
+        assertTrue(d.hopAckTimeouts >= 2, "$d")
+        assertEquals(d.noHopAckTimeoutsOpen, d.noHopAckTimeoutsMax, "the open link holds the maximum")
+        assertTrue(d.noHopAckTimeoutsOpen >= 2, "${d.noHopAckTimeoutsOpen}")
+        assertEquals(0, d.noHopAckLinksEnded)
+        val text = d.toString() // what debug/stats prints
+        assertTrue("noHopAckTimeoutsOpen=${d.noHopAckTimeoutsOpen}," in text, text)
+        assertTrue("noHopAckTimeoutsMax=${d.noHopAckTimeoutsMax}," in text, text)
+        assertTrue("noHopAckLinksEnded=0," in text, text)
+
+        // The link ends with no hop ack: it is counted once as ended.
+        p.air.dropLinks("A", "B")
+        awaitUntil("link gone on A", maxMs = 10_000) { p.a.runtime.nearby.value.isEmpty() }
+        val ended = p.a.runtime.diagnostics()
+        assertEquals(1, ended.noHopAckLinksEnded)
+        assertEquals(0, ended.noHopAckTimeoutsOpen)
+        assertEquals(d.noHopAckTimeoutsMax, ended.noHopAckTimeoutsMax)
+    }
+
+    @Test
     fun hopAcksAndADeliveryAckThatDoesNotOpenNeverSetDelivered() = runTest(timeout = 5.minutes) {
         val p = pair(seed = 13)
         linked(p)

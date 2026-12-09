@@ -52,6 +52,28 @@ data class Diagnostics(
     val deliveryUnexpectedEvents: Long = 0,
     val requeuedOnLinkDrop: Long = 0,
     val hopAckTimeouts: Long = 0,
+    /**
+     * ADR-031 item 3 (data for N of check C, M3): hop-ack timeouts on a link from which no hop ack has arrived.
+     * [noHopAckTimeoutsOpen]: the highest count among the links not yet ended; [noHopAckTimeoutsMax]: the highest
+     * of any link since the start; [noHopAckLinksEnded]: links that ended with at least one and no hop ack.
+     */
+    val noHopAckTimeoutsOpen: Long = 0,
+    val noHopAckTimeoutsMax: Long = 0,
+    val noHopAckLinksEnded: Long = 0,
+    /**
+     * Hop-ack timeouts in a row since a link's last hop ack (a link that worked and then stopped): the highest among
+     * the links not yet ended, and the highest since the start.
+     */
+    val hopAckTimeoutsInARowOpen: Long = 0,
+    val hopAckTimeoutsInARowMax: Long = 0,
+    /** Write to hop ack, every hop-acked packet: the maximum (ms) and counts under 1 s, 1-5 s, 5-10 s, 10 s and over. */
+    val hopAckLatencyMaxMs: Long = 0,
+    val hopAckLatencyUnder1s: Long = 0,
+    val hopAckLatency1to5s: Long = 0,
+    val hopAckLatency5to10s: Long = 0,
+    val hopAckLatencyOver10s: Long = 0,
+    /** Hop-acked or waiting packets the buckets miss (an evicted write time, or a hop ack collected before its write). */
+    val hopAckLatencyUnmeasured: Long = 0,
     val openDeliveries: Int = 0,
     val timeline: List<Timeline.Entry> = emptyList(),
 )
@@ -116,6 +138,17 @@ class DefaultMessaging(
             deliveryUnexpectedEvents = delivery.unexpectedEvents,
             requeuedOnLinkDrop = delivery.requeuedOnLinkDrop,
             hopAckTimeouts = delivery.hopAckTimeouts,
+            noHopAckTimeoutsOpen = delivery.linkAcks.openMaxTimeoutsWithoutHopAck,
+            noHopAckTimeoutsMax = delivery.linkAcks.maxTimeoutsWithoutHopAck,
+            noHopAckLinksEnded = delivery.linkAcks.linksEndedWithoutHopAck,
+            hopAckTimeoutsInARowOpen = delivery.linkAcks.openMaxTimeoutsInARow,
+            hopAckTimeoutsInARowMax = delivery.linkAcks.maxTimeoutsInARow,
+            hopAckLatencyMaxMs = delivery.hopAckLatency.maxMs,
+            hopAckLatencyUnder1s = delivery.hopAckLatency.under1s,
+            hopAckLatency1to5s = delivery.hopAckLatency.from1to5s,
+            hopAckLatency5to10s = delivery.hopAckLatency.from5to10s,
+            hopAckLatencyOver10s = delivery.hopAckLatency.over10s,
+            hopAckLatencyUnmeasured = delivery.hopAckLatency.unmeasured,
             openDeliveries = delivery.entries.size,
             timeline = timeline.snapshot(),
         )
@@ -214,11 +247,14 @@ class DefaultMessaging(
         }
         scope.launch {
             mesh.hopAcks.collect {
-                delivery.offer(DeliveryEvent.HopAcked(it.packetIds, it.epoch))
+                delivery.offer(DeliveryEvent.HopAcked(it.packetIds, it.epoch, it.link, clock.nowMs()))
                 inbox.onHopAck(it.packetIds)
             }
         }
-        scope.launch { mesh.written.collect { delivery.offer(DeliveryEvent.Written(it)) } }
+        // The write and hop-ack times are read here, when each flow is collected: a few ms after the event. The two
+        // flows are collected by separate coroutines, so a HopAcked can reach the delivery engine before its Written.
+        // Delivery handles that order; the latency counts such a packet as unmeasured (HopAckLatency.ackedEarly).
+        scope.launch { mesh.written.collect { delivery.offer(DeliveryEvent.Written(it, clock.nowMs())) } }
         scope.launch {
             var before = emptySet<LinkId>()
             links.links.collect { ready ->

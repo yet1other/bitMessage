@@ -370,4 +370,236 @@ class DeliveryReducerTest {
         assertEquals(a.state, b.state)
         assertEquals(a.take(), b.take())
     }
+
+    // --- ADR-031 item 3: hop-ack timeouts on a link with no hop ack -----------------------------------------
+
+    private fun Run.timeOut(n: Int) = on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(n))))
+
+    /** After a timeout the entry is requeued and transmitted again: write it again on [link] as [packet]. */
+    private fun Run.rewrite(n: Int, packet: Long, link: LinkId = linkA) =
+        on(DeliveryEvent.Transmitted(id(n), sent(packet, link = link)), DeliveryEvent.Written(packet))
+
+    @Test
+    fun aLinkWithHopAcksCountsNoTimeouts() {
+        val r = written(1, packet = 101).on(DeliveryEvent.HopAcked(listOf(101), link = linkA))
+        r.on(DeliveryEvent.Enqueued(id(2), sam), DeliveryEvent.Transmitted(id(2), sent(102)), DeliveryEvent.Written(102))
+
+        r.timeOut(2).rewrite(2, 103).timeOut(2)
+
+        assertEquals(2, r.state.hopAckTimeouts, "the timeouts happened")
+        val acks = r.state.linkAcks
+        assertEquals(LinkAcks(hopAcks = 1, timeoutsWithoutHopAck = 0, timeoutsInARow = 2), acks.recent[linkA])
+        assertEquals(0, acks.maxTimeoutsWithoutHopAck)
+        assertEquals(0, acks.openMaxTimeoutsWithoutHopAck)
+
+        r.on(DeliveryEvent.LinkDropped(linkA))
+        assertEquals(0, r.state.linkAcks.linksEndedWithoutHopAck)
+    }
+
+    @Test
+    fun aLinkWithTimeoutsAndNoHopAckCountsThem() {
+        val r = written(1, packet = 101)
+        r.timeOut(1).rewrite(1, 102).timeOut(1).rewrite(1, 103).timeOut(1)
+
+        val acks = r.state.linkAcks
+        assertEquals(LinkAcks(hopAcks = 0, timeoutsWithoutHopAck = 3, timeoutsInARow = 3), acks.recent[linkA])
+        assertEquals(3, acks.openMaxTimeoutsWithoutHopAck)
+        assertEquals(3, acks.maxTimeoutsWithoutHopAck)
+        assertEquals(0, acks.linksEndedWithoutHopAck, "not ended yet")
+
+        // The link ends; the next one hop-acks at once.
+        r.on(DeliveryEvent.LinkDropped(linkA))
+        r.on(DeliveryEvent.Reachable(setOf(sam))).rewrite(1, 104, link = linkB)
+        r.on(DeliveryEvent.HopAcked(listOf(104), link = linkB))
+
+        val after = r.state.linkAcks
+        assertEquals(1, after.linksEndedWithoutHopAck)
+        assertEquals(0, after.openMaxTimeoutsWithoutHopAck, "linkB has its hop ack; linkA has ended")
+        assertEquals(3, after.maxTimeoutsWithoutHopAck, "the maximum stays")
+        assertEquals(DeliveryStatus.Sent, r.status(id(1)), "counting changes no delivery behavior")
+    }
+
+    @Test
+    fun aTimeoutAfterTheFirstHopAckOfTheLinkIsNotCounted() {
+        val r = written(1, packet = 101).timeOut(1) // 1 counted: no hop ack yet
+        r.on(DeliveryEvent.HopAcked(listOf(999), link = linkA)) // any hop ack on the link, even for another packet
+        r.rewrite(1, 102).timeOut(1)
+
+        assertEquals(LinkAcks(hopAcks = 1, timeoutsWithoutHopAck = 1, timeoutsInARow = 1), r.state.linkAcks.recent[linkA])
+        r.on(DeliveryEvent.LinkDropped(linkA))
+        assertEquals(0, r.state.linkAcks.linksEndedWithoutHopAck, "it had a hop ack")
+    }
+
+    @Test
+    fun onlyRecentLinksAreKept() {
+        var stats = LinkAckStats()
+        repeat(LinkAckStats.RECENT + 10) { stats = stats.timedOut(LinkId(it.toLong() + 1)) }
+
+        assertEquals(LinkAckStats.RECENT, stats.recent.size)
+        assertEquals(LinkId(11), stats.recent.keys.first(), "the least recently updated went")
+        assertEquals(LinkId(LinkAckStats.RECENT + 10L), stats.recent.keys.last())
+        assertEquals(1, stats.maxTimeoutsWithoutHopAck)
+    }
+
+    @Test
+    fun aLinkThatStopsHopAckingAfterWorkingCountsTimeoutsInARow() {
+        // The M3 case of check C: hop acks came, then they stop. "Without any hop ack" stays 0; "in a row" counts.
+        val r = written(1, packet = 101).on(DeliveryEvent.HopAcked(listOf(101), link = linkA))
+        r.on(DeliveryEvent.Enqueued(id(2), sam), DeliveryEvent.Transmitted(id(2), sent(102)), DeliveryEvent.Written(102))
+        r.timeOut(2).rewrite(2, 103).timeOut(2).rewrite(2, 104).timeOut(2)
+
+        var acks = r.state.linkAcks
+        assertEquals(0, acks.openMaxTimeoutsWithoutHopAck)
+        assertEquals(3, acks.openMaxTimeoutsInARow)
+        assertEquals(3, acks.maxTimeoutsInARow)
+
+        // A hop ack on the link ends the run; the maximum stays.
+        r.rewrite(2, 105).on(DeliveryEvent.HopAcked(listOf(105), link = linkA))
+        acks = r.state.linkAcks
+        assertEquals(0, acks.openMaxTimeoutsInARow)
+        assertEquals(3, acks.maxTimeoutsInARow)
+        assertEquals(DeliveryStatus.Sent, r.status(id(2)), "counting changes no delivery behavior")
+    }
+
+    @Test
+    fun aHealthyLinkHasNoTimeoutsInARow() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)))
+        for (n in 1..5) {
+            val packet = 200L + n
+            r.on(
+                DeliveryEvent.Enqueued(id(n), sam),
+                DeliveryEvent.Transmitted(id(n), sent(packet)),
+                DeliveryEvent.Written(packet, atMs = n * 1_000L),
+                DeliveryEvent.HopAcked(listOf(packet), link = linkA, atMs = n * 1_000L + 150),
+            )
+        }
+        val acks = r.state.linkAcks
+        assertEquals(LinkAcks(hopAcks = 5), acks.recent[linkA])
+        assertEquals(listOf(0L, 0L, 0L, 0L), listOf(acks.openMaxTimeoutsInARow, acks.maxTimeoutsInARow, acks.openMaxTimeoutsWithoutHopAck, acks.maxTimeoutsWithoutHopAck))
+        val latency = r.state.hopAckLatency
+        assertEquals(150, latency.maxMs)
+        assertEquals(5, latency.under1s)
+        assertEquals(emptyMap(), latency.pending)
+    }
+
+    @Test
+    fun hopAckLatencyGoesFromTheWriteToTheHopAckIntoItsBucket() {
+        var l = HopAckLatency()
+        l = l.written(1, atMs = 0).written(2, atMs = 0).written(3, atMs = 0).written(4, atMs = 0).written(5, atMs = 0)
+        l = l.written(1, atMs = 500) // a second Written of the same packet keeps the first time
+        l = l.hopAcked(listOf(1), atMs = 999)
+            .hopAcked(listOf(2), atMs = 1_000)
+            .hopAcked(listOf(3, 99), atMs = 7_000) // 99: never written here (another packet), ignored
+            .hopAcked(listOf(4), atMs = 12_500)
+            .hopAcked(listOf(4), atMs = 13_000) // a repeated hop ack counts once
+
+        assertEquals(listOf(1L, 1L, 1L, 1L), listOf(l.under1s, l.from1to5s, l.from5to10s, l.over10s))
+        assertEquals(12_500, l.maxMs)
+        assertEquals(mapOf(5L to 0L), l.pending, "5 is still waiting")
+    }
+
+    @Test
+    fun aLateHopAckOfARequeuedAttemptIsStillMeasured() {
+        // The hop-ack timeout requeued the attempt at 5 s; its hop ack comes at 6 s: 6 s, not lost from the data.
+        val r = run().on(
+            DeliveryEvent.Reachable(setOf(sam)),
+            DeliveryEvent.Enqueued(id(1), sam),
+            DeliveryEvent.Transmitted(id(1), sent(301)),
+            DeliveryEvent.Written(301, atMs = 0),
+        )
+        r.timeOut(1)
+        r.on(DeliveryEvent.HopAcked(listOf(301), link = linkA, atMs = 6_000))
+
+        assertEquals(6_000, r.state.hopAckLatency.maxMs)
+        assertEquals(1, r.state.hopAckLatency.from5to10s)
+    }
+
+    @Test
+    fun theLatencyKeepsOnlyRecentPacketsWithoutAHopAck() {
+        var l = HopAckLatency()
+        repeat(HopAckLatency.PENDING + 20) { l = l.written(it.toLong(), atMs = 0) }
+
+        assertEquals(HopAckLatency.PENDING, l.pending.size)
+        assertEquals(20L, l.pending.keys.first())
+        assertEquals(20, l.unmeasured, "every evicted write time is counted")
+        val acked = l.hopAcked(listOf(0), atMs = 100)
+        assertEquals(l.copy(ackedEarly = acked.ackedEarly), acked, "an evicted packet is not measured")
+    }
+
+    @Test
+    fun aLongLivedActiveLinkIsNotEvictedByNewerLinks() {
+        // P3 review finding 1: L1 stays Ready while 32 other links come and get hop acks.
+        var stats = LinkAckStats().timedOut(LinkId(1))
+        (2L..33L).forEach { stats = stats.hopAcked(LinkId(it)) }
+        repeat(3) { stats = stats.timedOut(LinkId(1)) }
+
+        assertEquals(4, stats.recent[LinkId(1)]?.timeoutsInARow)
+        assertEquals(4, stats.maxTimeoutsInARow)
+        assertEquals(LinkAckStats.RECENT, stats.recent.size)
+        assertTrue(LinkId(2) !in stats.recent, "the least recently updated link went instead")
+    }
+
+    @Test
+    fun endedLinksAreEvictedFirst() {
+        var stats = LinkAckStats()
+        (1L..LinkAckStats.RECENT.toLong()).forEach { stats = stats.hopAcked(LinkId(it)) }
+        stats = stats.ended(LinkId(20))
+        stats = stats.hopAcked(LinkId(100))
+
+        assertTrue(LinkId(20) !in stats.recent, "the ended link went")
+        assertTrue(LinkId(1) in stats.recent, "the oldest live link stays")
+    }
+
+    @Test
+    fun aPendingWriteEvictedBeforeItsHopAckIsCountedAsUnmeasured() {
+        var l = HopAckLatency()
+        repeat(HopAckLatency.PENDING + 1) { l = l.written(it.toLong(), atMs = 0) }
+        l = l.hopAcked(listOf(0), atMs = 30_000) // packet 0 was evicted by the 513th write
+
+        assertEquals(1, l.unmeasured)
+        assertEquals(0, l.over10s, "not measured")
+    }
+
+    @Test
+    fun aHopAckCollectedBeforeItsWrittenIsUnmeasuredAndLeavesNothingPending() {
+        // P3 review finding 3: mesh.written and mesh.hopAcks are collected by two coroutines.
+        val l = HopAckLatency().hopAcked(listOf(7), atMs = 100).written(7, atMs = 0)
+
+        assertEquals(1, l.unmeasured)
+        assertEquals(emptyMap(), l.pending, "no stale write time")
+        assertEquals(0, l.under1s)
+    }
+
+    @Test
+    fun theStatisticsInputsChangeNoDeliveryEffect() {
+        // Replay equivalence: the same events with and without link and atMs give the same entries and effects.
+        fun events(stats: Boolean): List<DeliveryEvent> {
+            fun t(ms: Long) = if (stats) ms else null
+            val l = if (stats) linkA else null
+            return listOf(
+                DeliveryEvent.Reachable(setOf(sam)),
+                DeliveryEvent.Enqueued(id(1), sam),
+                DeliveryEvent.Enqueued(id(2), sam),
+                DeliveryEvent.Transmitted(id(1), sent(101)),
+                DeliveryEvent.Transmitted(id(2), sent(102)),
+                DeliveryEvent.Written(101, atMs = t(0)),
+                DeliveryEvent.Written(102, atMs = t(5)),
+                DeliveryEvent.HopAcked(listOf(101), link = l, atMs = t(300)),
+                DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(2))),
+                DeliveryEvent.Transmitted(id(2), sent(103)),
+                DeliveryEvent.HopAcked(listOf(102), link = l, atMs = t(6_000)),
+                DeliveryEvent.Written(103, atMs = t(6_100)),
+                DeliveryEvent.HopAcked(listOf(103), link = l, atMs = t(6_400)),
+                DeliveryEvent.LinkDropped(linkA),
+                DeliveryEvent.Acked(listOf(id(1)), sam),
+            )
+        }
+        val with = run().on(*events(true).toTypedArray())
+        val without = run().on(*events(false).toTypedArray())
+
+        assertEquals(without.take(), with.take())
+        assertEquals(without.state.entries, with.state.entries)
+        assertEquals(without.state.copy(linkAcks = LinkAckStats(), hopAckLatency = HopAckLatency()), with.state.copy(linkAcks = LinkAckStats(), hopAckLatency = HopAckLatency()))
+        assertTrue(with.state.hopAckLatency.maxMs > 0, "the stats did see the events")
+    }
 }

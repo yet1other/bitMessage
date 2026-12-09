@@ -49,7 +49,157 @@ data class DeliveryState(
     val unexpectedEvents: Long = 0,
     val requeuedOnLinkDrop: Long = 0,
     val hopAckTimeouts: Long = 0,
+    val linkAcks: LinkAckStats = LinkAckStats(),
+    val hopAckLatency: HopAckLatency = HopAckLatency(),
 )
+
+/**
+ * ADR-031 item 3, data for the owed-traffic check C (M3). Counting only; nothing closes a link. Per link:
+ *  - timeouts without any hop ack: hop-ack timeouts of packets written to a link from which no hop ack at all has
+ *    arrived so far (a link that never took our frames, the V2 D6 pattern);
+ *  - timeouts in a row: hop-ack timeouts since the link's last hop ack (a link that worked and then stopped).
+ * Link ids only grow, so only [LinkAckStats.RECENT] links are kept (eviction order in [update]). The maxima and the count of ended links cover every link since the start. "Open" values look at kept links
+ * not yet ended: a link whose loss was never reported (the conflated `links` flow) stays open until it is the least
+ * recently updated and no ended link is left to evict, so they can overstate for a while.
+ */
+data class LinkAckStats(
+    /** The recent links, oldest first. */
+    val recent: Map<LinkId, LinkAcks> = emptyMap(),
+    /** The highest [LinkAcks.timeoutsWithoutHopAck] of any link since the start. */
+    val maxTimeoutsWithoutHopAck: Long = 0,
+    /** The highest [LinkAcks.timeoutsInARow] of any link since the start. */
+    val maxTimeoutsInARow: Long = 0,
+    /** Links that ended (LinkDropped) with at least one timeout and no hop ack. */
+    val linksEndedWithoutHopAck: Long = 0,
+) {
+    private val open get() = recent.values.filter { !it.ended }
+
+    /** The highest [LinkAcks.timeoutsWithoutHopAck] among the recent links that have not ended. */
+    val openMaxTimeoutsWithoutHopAck: Long get() = open.maxOfOrNull { it.timeoutsWithoutHopAck } ?: 0
+
+    /** The highest [LinkAcks.timeoutsInARow] among the recent links that have not ended. */
+    val openMaxTimeoutsInARow: Long get() = open.maxOfOrNull { it.timeoutsInARow } ?: 0
+
+    /** Any hop ack on [link], whatever its packets or epoch. */
+    fun hopAcked(link: LinkId) = update(link) { it.copy(hopAcks = it.hopAcks + 1, timeoutsInARow = 0) }
+
+    /** A hop-ack timeout of a packet written to [link]. */
+    fun timedOut(link: LinkId): LinkAckStats {
+        val current = recent[link] ?: LinkAcks()
+        if (current.ended) return this
+        val never = current.hopAcks == 0L
+        val next = update(link) {
+            it.copy(
+                timeoutsWithoutHopAck = it.timeoutsWithoutHopAck + if (never) 1 else 0,
+                timeoutsInARow = it.timeoutsInARow + 1,
+            )
+        }
+        val now = next.recent[link] ?: return this // older than every link kept
+        return next.copy(
+            maxTimeoutsWithoutHopAck = maxOf(next.maxTimeoutsWithoutHopAck, now.timeoutsWithoutHopAck),
+            maxTimeoutsInARow = maxOf(next.maxTimeoutsInARow, now.timeoutsInARow),
+        )
+    }
+
+    fun ended(link: LinkId): LinkAckStats {
+        val current = recent[link] ?: return this
+        if (current.ended) return this
+        val silent = current.hopAcks == 0L && current.timeoutsWithoutHopAck > 0
+        return copy(
+            recent = recent + (link to current.copy(ended = true)),
+            linksEndedWithoutHopAck = linksEndedWithoutHopAck + if (silent) 1 else 0,
+        )
+    }
+
+    /**
+     * [recent] is kept in order of the last update. When full, the least recently updated of these goes, in this
+     * order: an ended link; a live link with no timeout run open (nothing to lose); any link. So a long-lived link in a
+     * run of timeouts (the case check C is for) stays while newer healthy links come and go.
+     */
+    private fun update(link: LinkId, change: (LinkAcks) -> LinkAcks): LinkAckStats {
+        val known = recent[link]
+        val updated = (recent - link) + (link to change(known ?: LinkAcks()))
+        if (updated.size <= RECENT) return copy(recent = updated)
+        val candidates = updated.entries.filter { it.key != link }
+        val victim = candidates.firstOrNull { it.value.ended }?.key
+            ?: candidates.firstOrNull { it.value.timeoutsInARow == 0L }?.key
+            ?: candidates.first().key
+        return copy(recent = updated - victim)
+    }
+
+    companion object {
+        const val RECENT = 32
+    }
+}
+
+data class LinkAcks(
+    val hopAcks: Long = 0,
+    val timeoutsWithoutHopAck: Long = 0,
+    val timeoutsInARow: Long = 0,
+    val ended: Boolean = false,
+)
+
+/**
+ * ADR-031 item 3: time from a packet's write (its frame left our link queue) to its hop ack, for every packet that
+ * is hop-acked, also one whose attempt the hop-ack timeout already requeued. Bounded: the write times of the last
+ * [PENDING] packets without a hop ack, the maximum, four buckets, and [unmeasured].
+ */
+data class HopAckLatency(
+    /** Packet id → write time (monotonic ms), oldest first. */
+    val pending: Map<Long, Long> = emptyMap(),
+    /**
+     * Hop acks seen before the packet's Written (the two are collected by separate coroutines), newest last, at most
+     * [EARLY]: their Written is then counted as [unmeasured] and leaves no write time behind.
+     */
+    val ackedEarly: Set<Long> = emptySet(),
+    val maxMs: Long = 0,
+    val under1s: Long = 0,
+    val from1to5s: Long = 0,
+    val from5to10s: Long = 0,
+    val over10s: Long = 0,
+    /**
+     * Samples the buckets miss: a write time evicted before its hop ack (the slowest acks, or packets never acked,
+     * under sustained load), and a hop ack collected before its Written.
+     */
+    val unmeasured: Long = 0,
+) {
+    fun written(packetId: Long, atMs: Long): HopAckLatency {
+        if (packetId in ackedEarly) return copy(ackedEarly = ackedEarly - packetId, unmeasured = unmeasured + 1)
+        if (packetId in pending) return this
+        val updated = pending + (packetId to atMs)
+        if (updated.size <= PENDING) return copy(pending = updated)
+        val evicted = updated.size - PENDING
+        return copy(pending = updated.entries.drop(evicted).associate { it.toPair() }, unmeasured = unmeasured + evicted)
+    }
+
+    fun hopAcked(packetIds: List<Long>, atMs: Long): HopAckLatency {
+        var next = this
+        for (id in packetIds) {
+            val at = next.pending[id]
+            if (at == null) {
+                // Its Written may still come (counted as unmeasured then); or a repeated or unknown hop ack (ignored).
+                val early = next.ackedEarly + id
+                next = next.copy(ackedEarly = if (early.size > EARLY) early.drop(early.size - EARLY).toSet() else early)
+                continue
+            }
+            val ms = (atMs - at).coerceAtLeast(0)
+            next = next.copy(
+                pending = next.pending - id,
+                maxMs = maxOf(next.maxMs, ms),
+                under1s = next.under1s + if (ms < 1_000) 1 else 0,
+                from1to5s = next.from1to5s + if (ms in 1_000 until 5_000) 1 else 0,
+                from5to10s = next.from5to10s + if (ms in 5_000 until 10_000) 1 else 0,
+                over10s = next.over10s + if (ms >= 10_000) 1 else 0,
+            )
+        }
+        return next
+    }
+
+    companion object {
+        const val PENDING = 512
+        const val EARLY = 64
+    }
+}
 
 /** An open Outbox entry at start: [sent] = the message had its hop ack (status SENT) before the restart. */
 class RestoredEntry(val id: MessageId, val to: PeerId, val sent: Boolean)
@@ -69,11 +219,17 @@ sealed interface DeliveryEvent {
     data class Reachable(val peers: Set<PeerId>) : DeliveryEvent
     data class Transmitted(val id: MessageId, val result: SessionSendResult) : DeliveryEvent
 
-    /** LINK_ACK: the next hop opened these packets in the session [epoch] (ADR-028). */
-    data class HopAcked(val packetIds: List<Long>, val epoch: Int = 0) : DeliveryEvent
+    /**
+     * LINK_ACK: the next hop opened these packets in the session [epoch] (ADR-028). [link] and [atMs] (monotonic)
+     * feed the counters of ADR-031 item 3 only, whatever the packets.
+     */
+    data class HopAcked(val packetIds: List<Long>, val epoch: Int = 0, val link: LinkId? = null, val atMs: Long? = null) : DeliveryEvent
 
-    /** A packet's frame left our link queue: time spent queued never counts toward the hop-ack timeout. */
-    data class Written(val packetId: Long) : DeliveryEvent
+    /**
+     * A packet's frame left our link queue: time spent queued never counts toward the hop-ack timeout. [atMs]
+     * (monotonic) feeds the hop-ack latency of ADR-031 item 3 only.
+     */
+    data class Written(val packetId: Long, val atMs: Long? = null) : DeliveryEvent
 
     /** A Ready link is gone: its written, unacked attempts go back to Queued at once (ADR-028). */
     data class LinkDropped(val link: LinkId) : DeliveryEvent
@@ -205,7 +361,8 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
 
     private fun hopAcked(state: DeliveryState, event: DeliveryEvent.HopAcked, effects: MutableList<DeliveryEffect>): DeliveryState {
         val acked = event.packetIds.toSet()
-        var next = state
+        var next = event.link?.let { state.copy(linkAcks = state.linkAcks.hopAcked(it)) } ?: state
+        if (event.atMs != null) next = next.copy(hopAckLatency = next.hopAckLatency.hopAcked(event.packetIds, event.atMs))
         for (entry in state.entries.values) {
             if (!entry.written || entry.epoch != event.epoch || entry.unacked.none { it in acked }) continue
             val left = entry.unacked - acked
@@ -222,6 +379,11 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
     }
 
     private fun written(state: DeliveryState, event: DeliveryEvent.Written, effects: MutableList<DeliveryEffect>): DeliveryState {
+        val timed = event.atMs?.let { state.copy(hopAckLatency = state.hopAckLatency.written(event.packetId, it)) } ?: state
+        return writtenEntry(timed, event, effects)
+    }
+
+    private fun writtenEntry(state: DeliveryState, event: DeliveryEvent.Written, effects: MutableList<DeliveryEffect>): DeliveryState {
         val entry = state.entries.values.firstOrNull { it.written && event.packetId in it.unwritten } ?: return state
         val left = entry.unwritten - event.packetId
         if (left.isEmpty()) {
@@ -231,9 +393,10 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
     }
 
     private fun linkDropped(state: DeliveryState, event: DeliveryEvent.LinkDropped, effects: MutableList<DeliveryEffect>): DeliveryState {
+        val ended = state.copy(linkAcks = state.linkAcks.ended(event.link))
         val dropped = state.entries.values.filter { it.written && it.link == event.link }
-        if (dropped.isEmpty()) return state
-        var next = state.copy(requeuedOnLinkDrop = state.requeuedOnLinkDrop + dropped.size)
+        if (dropped.isEmpty()) return ended
+        var next = ended.copy(requeuedOnLinkDrop = state.requeuedOnLinkDrop + dropped.size)
         // Queued only: the next transmit waits for the reachability that follows the drop (a session on
         // another link, or the peer back), so it never goes into a session that is about to close.
         for (entry in dropped) {
@@ -271,7 +434,11 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         return when (timer) {
             is DeliveryTimer.HopAckTimeout -> {
                 val entry = state.entries[timer.id]?.takeIf { it.written } ?: return state
-                var next = requeue(state.copy(hopAckTimeouts = state.hopAckTimeouts + 1), entry, effects)
+                val counted = state.copy(
+                    hopAckTimeouts = state.hopAckTimeouts + 1,
+                    linkAcks = entry.link?.let(state.linkAcks::timedOut) ?: state.linkAcks,
+                )
+                var next = requeue(counted, entry, effects)
                 next = next.put(next.entries.getValue(entry.id).copy(hopTimeouts = entry.hopTimeouts + 1))
                 settle(next, entry.to, effects)
             }
