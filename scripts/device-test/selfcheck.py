@@ -124,6 +124,12 @@ def main():
     check("rotated: link L76 and its steps", p["link"] == "L76" and p["ConnectStarted"] == 2600
           and p["GattReady"] == 3100 and p["LinkReady"] == 3300 and p["connect"] == 500 and p["hello"] == 200, str(p))
     check("rotated: Link, Session, Resend", (p["Link"], p["Session"], p["Resend"]) == (3300, 3600, 3650), str(p))
+    check("rotated: one handshake, no SessionDown after LinkReady",
+          p["handshakes"] == 1 and p["sessionDownAfterReady"] == 0, str(p))
+    twice = text.replace("])", ", 403400:SessionDown, 408000:SessionUp])")
+    t2 = report.phases(report.timeline(twice))
+    check("second handshake after a SessionDown is counted", t2["handshakes"] == 2 and t2["sessionDownAfterReady"] == 1
+          and t2["Session"] == 3600, str(t2))
 
     q = report.phases(report.timeline(stats_text(rotated=False)))
     check("not rotated: discovery from LinkDown", q["discovery"] == 900 and not q["seenBeforeDown"], str(q))

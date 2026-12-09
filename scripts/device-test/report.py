@@ -18,7 +18,8 @@ lost       = burst texts with no receiver row
 Times use the sender's clock only (sent_at and delivered_at are both written by the sender).
 
 Phases: offsets in ms from the start (the last Mark, or the first LinkDown after it with --from linkdown).
-Link = first LinkUp, Session = first SessionUp, Resend = first Resend. The recovery link is the first link
+Link = first LinkUp, Session = first SessionUp, Resend = first Resend; handshakes = SessionUps after the start
+(more than 1, with a SessionDown after the recovery LinkReady, is the duplicate-link close fixed in M3). The recovery link is the first link
 whose LinkReady step comes after the start; its steps (`<atMs>:<Phase>/<Central|Peripheral>/L<id>`) give
 discovery (LinkDown -> AdvertisementSeen), connect (ConnectStarted -> GattReady) and hello (GattReady ->
 LinkReady). An AdvertisementSeen EARLIER than the LinkDown (the peer was already seen, e.g. at a new private
@@ -121,7 +122,8 @@ def phases(entries, start="auto"):
     at = lambda e: None if e is None else e[0] - t0
     since = lambda name: first(lambda e: e[1] == name and e[0] >= t0)
     r = {"from": origin, "t0": t0, "LinkDown": at(down), "Link": at(since("LinkUp")),
-         "Session": at(since("SessionUp")), "Resend": at(since("Resend"))}
+         "Session": at(since("SessionUp")), "Resend": at(since("Resend")),
+         "handshakes": sum(1 for e in entries if e[1] == "SessionUp" and e[0] >= t0)}
 
     # The recovery link: the first LinkReady after the drop (or the start), and its steps wherever they sit.
     ref = down[0] if down else t0
@@ -138,6 +140,9 @@ def phases(entries, start="auto"):
         r["seenBeforeDown"] = adv is not None and down is not None and adv[0] < down[0]
         r["connect"] = None if conn is None or gatt is None else gatt[0] - conn[0]
         r["hello"] = None if gatt is None else ready[0] - gatt[0]
+        # Known M2 issue (fixed in M3): the losing duplicate link closed while the winner is only GattReady
+        # ends the new session right after LinkReady and costs a second handshake.
+        r["sessionDownAfterReady"] = sum(1 for e in entries if e[1] == "SessionDown" and e[0] >= ready[0])
     return r
 
 
@@ -151,6 +156,7 @@ def fmt(r):
         note = " (seen before LinkDown: 0)" if r["seenBeforeDown"] else ""
         out.append(f"  link {r['link']} ({r['role']}): {steps}")
         out.append(f"  discovery {dur(r['discovery'])}{note}, connect {dur(r['connect'])}, hello {dur(r['hello'])}")
+        out.append(f"  handshakes {r['handshakes']}, SessionDown after LinkReady {r['sessionDownAfterReady']}")
     else:
         out.append("  no link steps after the start (build without link steps, or the timeline was cut)")
     return "\n".join(out)
