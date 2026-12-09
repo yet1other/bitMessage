@@ -161,3 +161,232 @@ iPhone's radio. Use the debug build of the milestone under test on both phones, 
 9. Add a section here: delivered / duplicated / lost for each direction, the off and on times, the time to
    the first message after Bluetooth came back, the time of the last message, and the distance.
 10. Clean up: `scripts/device-test/dt.sh uninstall`, and check that Bluetooth is on on both phones.
+
+## M2 final matrix: 2026-12-08 (V1, superseded)
+
+**Superseded by V2 at `9fc76c1` (below).** Kept for history: the fixes R2, A1 and R3 came out of these runs.
+
+| | |
+|---|---|
+| Android | Pixel 6a, Android 17 (SDK 37) |
+| iOS | iPhone 16 Pro, iOS 27.2.1 |
+| Pairing | none |
+| Placement | same room, both apps in the foreground, **distance about 3 m** (given by Ruslan), nothing between the phones |
+| Build | debug at **`6c6fee7`** for every row (design port, Blue Falcon 3.8.1, P1 message 3 confirmation, P2 owed acks resent on link loss + link steps in the Timeline, per-reason ack counters). Installed once with `dt.sh install` |
+| Burst | 100 texts, 100 ms apart (K2b, K7, K8: 250 ms, so the slow iPhone kill lands inside the burst); disruption about 3 s after the first text |
+| Driver | `scripts/device-test/run.sh <tag> <D\|K\|B> <a\|i> "3 m"`; output in `build/device-test/runs/<tag>/` |
+
+**Clocks.** No row mixes the phones' clocks. *Phases* come from one phone's Timeline: the Pixel's for every D and
+B row and for K rows where the Pixel sends (from the `Mark` set right before the disruption), the iPhone's for K rows
+where the iPhone sends (from its `LinkDown`; the Pixel's Timeline restarts with the killed app). *Max latency* is
+the sender's send → `DELIVERED` time on its own clock. Mac times (from `events.txt`) are used only to say when a
+kill or relaunch happened. Discovery follows the AdvertisementSeen rule (a sighting before the LinkDown counts as 0;
+`n/a` = the recovery link has no AdvertisementSeen step, the peer was not newly sighted). *Hs* = handshakes after
+the start; *dup-close* = the known M2 issue (SessionDown right after LinkReady and a second handshake).
+
+### D: the Pixel drops its links (debug drop, a polite disconnect)
+
+| Run | Sender | Dist. | Clock | LinkDown | Discovery | Connect | Hello | Link | Session | Hs | dup-close | Max latency | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| D1 | Pixel | 3 m | Pixel | +0.3 s | 0.0 s | 1.9 s | 0.0 s | +3.1 s | +8.5 s | 1 | no | 8.7 s | 100 / 0 / 0 |
+| D2 | Pixel | 3 m | Pixel | +0.3 s | n/a | 2.3 s | 0.1 s | +3.6 s | +9.2 s | 1 | no | 9.3 s | 100 / 0 / 0 |
+| D3 | Pixel | 3 m | Pixel | +0.4 s | 0 (seen before) | 3.8 s | 0.0 s | +5.2 s | +5.5 s | 1 | no | 5.4 s | 100 / 0 / 0 |
+| D4 | iPhone | 3 m | Pixel | +0.4 s | 0.0 s | 2.1 s | 0.1 s | +3.7 s | +9.0 s | 1 | no | 8.9 s | 100 / 0 / 0 |
+| D5 | iPhone | 3 m | Pixel | +0.2 s | n/a | 2.1 s | 0.1 s | +3.3 s | +8.8 s | 1 | no | 8.8 s | 100 / 0 / 0 |
+| D6 | iPhone | 3 m | Pixel | +0.2 s | n/a (Pixel peripheral) | n/a | 0.1 s | +10.1 s | +10.5 s | 1 | no | 10.7 s | 100 / 0 / 0 |
+
+D6 on the iPhone's clock (it noticed the drop here): discovery 2.1 s, connect 3.6 s, hello 0.0 s, Link +5.7 s,
+Session +6.2 s from its LinkDown.
+
+**5 s handshake wait in D1, D2, D4, D5** (every D run where the Pixel came back as central): the Pixel's link is
+Ready 3-4 s after the drop, but its session comes 5.3-5.6 s later. The iPhone (peripheral) never sees the drop
+(no LinkDown, no SessionDown in its Timeline) and records the new link only at that moment
+(`LinkReady/Peripheral` with no `GattReady` step, at the same time as the Pixel's first handshake message).
+The Pixel, the higher PeerId, starts the handshake only after `FALLBACK_MS` = 5 s. Recovery stays under 11 s.
+
+### K: the receiving app is killed and relaunched
+
+| Run | Sender (killed) | Dist. | Clock | LinkDown | Discovery | Connect | Hello | Link | Session | Hs | dup-close | Max latency | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| K1 | Pixel (iPhone) | 3 m | Pixel, from Mark | +6.5 s | n/a (Pixel peripheral) | n/a | 0.1 s | +21.1 s | +21.5 s | 1 | no | 15.5 s | 100 / 0 / 0 |
+| K2 | Pixel (iPhone) | 3 m | Pixel | +9.2 s | — | — | — | — | — | — | — | 0.5 s | 100 / 0 / 0 |
+| K2b | Pixel (iPhone) | 3 m | Pixel, from Mark | +10.6 s | 16.3 s | 2.3 s | 0.0 s | +30.2 s | +30.6 s | 1 | no | 25.2 s | 100 / 0 / 0 |
+| **K3** | Pixel (iPhone) | 3 m | Pixel, from Mark | +4.4 s | n/a (Pixel peripheral) | n/a | 0.1 s | **+40.1 s** | **+40.5 s** | 1 | no | **36.6 s** | 100 / 0 / 0 |
+| K7 | Pixel (iPhone) | 3 m | Pixel, from Mark | +4.6 s | 16.8 s | 2.2 s | 0.0 s | +24.6 s | +24.9 s | 1 | no | 21.5 s | 100 / 0 / 0 |
+| K8 | Pixel (iPhone) | 3 m | Pixel, from Mark | +6.3 s | 16.5 s | 2.2 s | 0.0 s | +26.0 s | +26.2 s | 1 | no | 22.4 s | 100 / 0 / 0 |
+| K4 | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | n/a (iPhone peripheral) | n/a | 0.1 s | +8.6 s | +9.0 s | 1 | no | 9.5 s | 100 / 0 / 0 |
+| K5 | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | n/a | n/a | 0.1 s | +4.6 s | +5.2 s | 1 | no | 9.6 s | 100 / 0 / 0 |
+| K6 | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | n/a | n/a | 0.1 s | +4.8 s | +5.3 s | 1 | no | 9.8 s | 100 / 0 / 0 |
+
+- The iPhone kill and relaunch go through `devicectl`: on the Mac the kill came 4.3-6.3 s after the Mark and the
+  relaunch returned 10.4-12.7 s after the kill. The Pixel's LinkDown is the kill seen by the Pixel (0-4 s after it).
+  From the Pixel's LinkDown to its session: K1 15.0 s, K2b 20.0 s, **K3 36.1 s**, K7 20.3 s, K8 19.9 s.
+- **K2 is not a kill test**: the kill landed after all 100 were acked (max latency 0.5 s). K2b repeats it with
+  250 ms between texts. K7 and K8 are extra runs of the same scenario, made after K3 failed.
+- **K3 fails the 30 s limit.** After the relaunch the iPhone (central) connected to the Pixel twice and reached
+  GattReady (4.4 s and 13.9 s after app start) but neither link became Ready; the Pixel's GATT server saw both
+  connections from the iPhone's old address and dropped them about 8 s later without a LINK_HELLO. The third link
+  (25.3 s after app start, from a new address) worked. Pixel log: `build/device-test/runs/V1K3/logcat-a.txt`.
+- In K2b, K7 and K8 the relaunched iPhone's own connect (ConnectStarted 0.1 s after start) never reached GattReady;
+  the link came only when the Pixel connected to it 9-11 s after the app start. In K1 the iPhone's connect worked
+  (Ready 3.8 s after start). So the relaunched iPhone got its own link in 1 of 5 runs.
+- The relaunched Pixel (K4-K6) always connected at once: Ready 2.9-3.2 s after app start.
+
+### B: the Pixel's Bluetooth off for 10 s
+
+| Run | Sender | Dist. | Clock | LinkDown | Discovery | Connect | Hello | Link | Session | Hs | dup-close | Max latency | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| B1 | Pixel | 3 m | Pixel | +0.4 s | 10.5 s | 2.0 s | 0.0 s | +12.9 s | +13.2 s | 1 | no | 13.2 s | 100 / 0 / 0 |
+| B2 | Pixel | 3 m | Pixel | +0.3 s | 10.8 s | 2.0 s | 0.0 s | +13.2 s | +13.4 s | 1 | no | 13.6 s | 100 / 0 / 0 |
+| B3 | Pixel | 3 m | Pixel | +0.7 s | 10.4 s | 2.1 s | 0.0 s | +14.1 s | +14.4 s | 1 | no | 14.0 s | 100 / 0 / 0 |
+| B4 | iPhone | 3 m | Pixel | +0.4 s | 17.6 s | 2.0 s | 0.1 s | +21.1 s | +21.3 s | 1 | no | 21.2 s | 100 / 0 / 0 |
+| B5 | iPhone | 3 m | Pixel | +0.7 s | 10.3 s | 2.0 s | 0.0 s | +13.0 s | +13.3 s | 1 | no | 13.0 s | 100 / 0 / 0 |
+| B6 | iPhone | 3 m | iPhone, from LinkDown | 0 | n/a | n/a | 0.1 s | +13.5 s | +13.9 s | 2 | crash | 15.7 s | 100 / 0 / 0 |
+| B6b | iPhone | 3 m | Pixel | +0.3 s | 10.4 s | 2.0 s | 0.0 s | +12.8 s | +13.1 s | 1 | no | 13.2 s | 100 / 0 / 0 |
+
+- Bluetooth came on at about +10.4 s; the Pixel sees the iPhone at once after that and has a session 2.5-4 s later.
+- **B4**: the Pixel's first link after Bluetooth on (central, GattReady at +12.9 s) never became Ready on the Pixel,
+  while the iPhone recorded it as Ready; the Pixel connected again 5 s later. 8 s lost, still under 30 s.
+- **B6: the Pixel app crashed** 10 s after Bluetooth on, at 15:17:05, from a back gesture on the Pixel while a
+  pop-up was closing: `IllegalStateException: This input is not added to any dispatcher` in
+  `androidx.navigationevent.NavigationEventInput.dispatchOnBackProgressed` (trace:
+  `build/device-test/runs/V1B6/crash-a.txt`). The app was opened again from the launcher. The iPhone kept all 100,
+  every one once, but the run had a second disruption; B6b repeats it cleanly.
+
+### Counters (all runs)
+
+- `acksNotSentBackpressure` = 0 and `acksNotSentNoRoute` = 0 on both phones in every run. `acksNotSentNoSession`
+  rose by 0-2 per run on the receiver, after link losses, as expected.
+- `inbox.acksResentOnLinkDrop` rose by 1 on the receiver in most D runs and in B1, B3, B4, B6b (0 in K runs: the receiver's
+  process was restarted, so its counters start again at 0).
+- `duplicateMessagesReceived` was 1-2 per process on the receivers; no text was stored twice (duplicated = 0
+  everywhere) and none was lost.
+- The known duplicate-link close (SessionDown right after LinkReady, second handshake) did not happen on any
+  recovery link of the matrix. B6's second handshake is the crash. At the first contact after the install (before
+  D1) the Pixel had two links (L1 central, L2 peripheral); 4.7 s after the first session the link and the session
+  went down and a third link and a second handshake followed (session again 8.0 s after the first one).
+
+### Tools checked on the real phones
+
+- `dt.sh stats a` joined the chunked logcat stats of its own request id (3 chunks, 2.3 KB) and the newest Timeline
+  entries after the Mark were present in every run.
+- `report.py phases` read the P2 Timeline (link steps with role and link id) in every run; it now also prints the
+  number of handshakes and SessionDowns after the recovery LinkReady.
+
+### Manual runs (need Ruslan)
+
+| Run | Scenario | Status |
+|---|---|---|
+| R1-R5 | iPhone Bluetooth (both senders), metal box, no-grant install, Pixel restart | not run on `6c6fee7`: the build was replaced (V2) before Ruslan ran them |
+
+## M2 final matrix: 2026-12-08 (V2)
+
+| | |
+|---|---|
+| Android | Pixel 6a, Android 17 (SDK 37) |
+| iOS | iPhone 16 Pro, iOS 27.2.1 |
+| Pairing | none |
+| Placement | same room, both apps in the foreground, **distance about 3 m**, nothing between the phones |
+| Build | debug at **`9fc76c1`** for every row: V1's build plus R2 (`3a2ffc0`, relaunch recovery), A1 (`b8f18bc`, navigationevent 1.2.0) and R3 (`9fc76c1`, early notifications held until CentralReady, 1 s wait for an Unsupported notify, iOS entry kept when disconnect is refused). Installed once with `dt.sh install` |
+| Burst | 100 texts, 100 ms apart (K with the iPhone killed: 250 ms); disruption about 3 s into the burst |
+| Driver | `scripts/device-test/run.sh`; per run `build/device-test/runs/V2<run>/` with **`logcat-a.txt`** (Pixel: `BleRadio`, `LinkManager`, `BluetoothGattServer`, `AndroidRuntime`, `DebugTools`) |
+
+Clocks, columns and the AdvertisementSeen rule as in V1. Every run section here: distance about 3 m.
+
+### D: the Pixel drops its links
+
+| Run | Sender | Dist. | Clock | LinkDown | Discovery | Connect | Hello | Link | Session | Hs | Max latency | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| D1 | Pixel | 3 m | Pixel | +0.4 s | 0.0 s | 2.0 s | 0.0 s | +3.7 s | +9.0 s | 1 | 9.0 s | 100 / 0 / 0 |
+| D2 | Pixel | 3 m | Pixel | +0.2 s | 0.0 s | 2.4 s | 0.1 s | +3.5 s | +9.0 s | 1 | 9.2 s | 100 / 0 / 0 |
+| D3 | Pixel | 3 m | Pixel | +0.3 s | 0 (seen before) | 2.3 s | 0.1 s | +3.6 s | +8.9 s | 1 | 8.9 s | 100 / 0 / 0 |
+| D4 | iPhone | 3 m | Pixel | +0.4 s | 0.0 s | 2.3 s | 0.1 s | +3.8 s | +9.2 s | 1 | 9.1 s | 100 / 0 / 0 |
+| D5 | iPhone | 3 m | Pixel | +0.4 s | n/a (Pixel peripheral) | n/a | 0.1 s | +14.1 s | +14.4 s | 1 | 14.5 s | 100 / 0 / 0 |
+| **D6** | iPhone | 3 m | Pixel | +0.5 s | n/a (Pixel peripheral) | n/a | 0.1 s | **+105.4 s** | **+105.7 s** | 1 | **105.9 s** | 100 / 0 / 0 |
+| D7 (extra) | iPhone | 3 m | Pixel | +0.2 s | 0 (seen before) | 2.7 s | 0.0 s | +3.9 s | +9.3 s | 1 | 9.4 s | 100 / 0 / 0 |
+| D8 (extra) | iPhone | 3 m | Pixel | +0.3 s | 0.0 s | 1.9 s | 0.1 s | +3.4 s | +9.1 s | 1 | 9.0 s | 100 / 0 / 0 |
+| D9 (extra) | iPhone | 3 m | Pixel | +0.3 s | 0.0 s | 2.0 s | 0.1 s | +3.6 s | +9.1 s | 1 | 9.0 s | 100 / 0 / 0 |
+
+- **The 5 s fallback (known issue)** is in every D run where the Pixel came back as central (D1-D4, D7-D9): link
+  Ready at +3.4-3.9 s, session 5.3-5.5 s later.
+- **D6 fails (105 s).** The Pixel was the peripheral (the iPhone central). The drop called `cancelConnection` on the
+  Pixel's GATT server, but the connection stayed up: the Pixel saw no `onConnectionState(connected=false)` for 102 s.
+  The iPhone did not see a drop either, and every 5-6 s it recorded a new `LinkReady/Central` (L21-L34, each a
+  LinkDown + LinkUp of the old entry). The Pixel saw only `GattReady/Peripheral` for each (L7-L21), never
+  LinkReady, and its link state machine hung up 5 s later (`LinkManager: disconnect (link state machine)` →
+  `cancelConnection`, 15 times, with no effect). The iPhone kept sending into these links (`hopAckTimeouts` 24,
+  `requeuedOnLinkDrop` +225). 84 s after its LinkDown the iPhone ended its session, the connection really closed
+  (20:13:56) and a fresh link was Ready 2 s later (iPhone session +100.1 s). Files: `build/device-test/runs/V2D6/` (logcat-a.txt,
+  stats-a.txt, stats-i.txt; the iPhone's 300-entry Timeline lost its Mark to the Resend entries).
+- D5 is the same start (Pixel peripheral) but its connection did close 7 s after the drop; 14 s in all.
+- D7-D9 were run to see how often D6 happens. In all three the Pixel was the central, so the D6 case did not come
+  up again; four iPhone drops (`dt.sh drop i`) did not make the Pixel the peripheral either.
+
+### K: the receiving app killed and relaunched
+
+| Run | Sender (killed) | Dist. | Clock | LinkDown | Link | Session | Hs | Max latency | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|---|---|
+| K1 | Pixel (iPhone) | 3 m | Pixel, from Mark | +15.1 s | +39.2 s | +39.6 s | 1 | 24.8 s | 100 / 0 / 0 |
+| K2 | Pixel (iPhone) | 3 m | Pixel, from Mark | +17.8 s | +40.2 s | +40.6 s | 1 | 23.1 s | 100 / 0 / 0 |
+| K3 | Pixel (iPhone) | 3 m | Pixel, from Mark | +7.4 s | +23.7 s | +24.0 s | 1 | 17.0 s | 100 / 0 / 0 |
+| K4 | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | +8.8 s | +9.2 s | 1 | 9.7 s | 100 / 0 / 0 |
+| K5 | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | +4.8 s | +5.3 s (final +21.5 s) | 3 | 0.4 s | 100 / 0 / 0 |
+| K5b (repeat) | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | +5.2 s | +5.6 s | 1 | 10.0 s | 100 / 0 / 0 |
+| K6 | iPhone (Pixel) | 3 m | iPhone, from LinkDown | 0 | +5.5 s | +5.9 s (final +15.4 s) | 2 | 10.5 s | 100 / 0 / 0 |
+
+iPhone killed (K1-K3), the numbers the radio engineer and the reviewer asked for:
+
+| | K1 | K2 | K3 |
+|---|---|---|---|
+| Pixel LinkDown → SessionUp (Pixel clock) | 24.5 s | 22.8 s | 16.6 s |
+| of which kill → relaunch command returned (Mac, `devicectl`) | 20.3 s | 18.5 s | 12.0 s |
+| iPhone app start → LinkReady / SessionUp (iPhone clock) | 3.8 / 4.3 s | 3.7 / 4.1 s | 4.1 / 4.4 s |
+| Recovery link | iPhone central (Pixel peripheral) | same | same |
+| "notification lane stuck" / "restarting the GATT server" | 0 / 0 | 0 / 0 | 0 / 0 |
+| "central setup failed: service missing" | 0 | 0 | 0 |
+| "restart in … ms", "planned GATT server restart skipped", "notify unsupported, no subscription after 1000 ms" | 0 | 0 | 0 |
+| other BleRadio warnings | none | none | `notify failed, hung up: IllegalStateException` at the kill (20:22:17.669, 6 ms after the disconnect) |
+| linkUnexpectedEvents (Pixel / iPhone) | 0 / 0 | 0 / 0 | 0 / 0 |
+
+- Pixel's LinkDown came at the kill (0-1 s on the Mac). The Pixel never connected as central to the dead app (no
+  sighting while it was dead), so no service-missing attempt was needed. The relaunched iPhone connected as central
+  in 3.7-4.1 s every time (V1: in 1 of 5), so the "Pixel central Ready under 13 s" case did not come up.
+- K5's kill landed after the last text was received (the 20-text check was slow), so its latency says nothing; K5b
+  repeats it. **K5 and K6 show the known duplicate-link close**: K5 three times in a row on the iPhone (session up,
+  down 4.6 s later, again), final session 21.5 s after the LinkDown; K6 once (15.4 s); the relaunched Pixel had
+  it at first contact in K5 (twice) and K6. K5's Pixel counted `linkUnexpectedEvents` = 2; every other run 0.
+
+### B: the Pixel's Bluetooth off for 10 s
+
+| Run | Sender | Dist. | Clock | LinkDown | Discovery | Connect | Hello | Link | Session | Hs | Max latency | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| B1 | Pixel | 3 m | Pixel | +0.4 s | 10.4 s | 2.0 s | 0.0 s | +12.8 s | +13.1 s | 1 | 13.1 s | 100 / 0 / 0 |
+| B2 | Pixel | 3 m | Pixel | +0.5 s | 11.0 s | 2.0 s | 0.0 s | +13.6 s | +14.0 s | 1 | 13.9 s | 100 / 0 / 0 |
+| B3 | Pixel | 3 m | Pixel | +0.4 s | 10.6 s | 2.0 s | 0.0 s | +13.0 s | +13.3 s | 1 | 13.3 s | 100 / 0 / 0 |
+| B4 | iPhone | 3 m | Pixel | +0.3 s | 10.5 s | 2.0 s | 0.0 s | +12.8 s | +13.2 s | 1 | 13.3 s | 100 / 0 / 0 |
+| B5 | iPhone | 3 m | Pixel | +0.9 s | 10.6 s | 2.0 s | 0.0 s | +13.5 s | +13.9 s | 1 | 13.3 s | 100 / 0 / 0 |
+| B6 | iPhone | 3 m | Pixel | +0.3 s | 10.7 s | 2.0 s | 0.0 s | +13.0 s | +13.3 s | 1 | 13.4 s | 100 / 0 / 0 |
+
+linkUnexpectedEvents 0 on both phones in every B run; no hello wait on the Pixel (hello 0.0 s, session 0.3-0.4 s
+after the link); no BleRadio warning. The B4 one-sided hello of V1 did not come back.
+
+### Counters
+
+- `acksNotSentBackpressure` = 0 and `acksNotSentNoRoute` = 0 on both phones in every run; `acksNotSentNoSession`
+  0-4 per process, after link losses.
+- `inbox.acksResentOnLinkDrop` stayed at 1-4 per process.
+- No text was stored twice or lost in any run; `duplicateMessagesReceived` 1-4 per process on the receivers.
+
+### Manual runs and the A1 check
+
+Driven by `scripts/device-test/manual.sh` (trigger texts "go0".."go5" typed on the iPhone); log
+`build/device-test/runs/manual.log`, Pixel logcat `build/device-test/runs/manual-logcat-a.txt`.
+
+| Run | Scenario | Status |
+|---|---|---|
+| A1 | back swipes over open More menus on the Pixel (crash check) | not run yet: waits for Ruslan |
+| R1 | iPhone Bluetooth off/on, Pixel sends | not run yet: waits for Ruslan |
+| R2 | iPhone Bluetooth off/on, iPhone sends | not run yet: waits for Ruslan |
+| R3 | real range loss (iPhone in a metal box 20 s), Pixel sends | not run yet: waits for Ruslan |
+| R4 | Pixel install without granted permissions, granted in the app's prompt | not run yet: waits for Ruslan |
+| R5 | Pixel restart while the iPhone is peripheral | not run yet: waits for Ruslan |
