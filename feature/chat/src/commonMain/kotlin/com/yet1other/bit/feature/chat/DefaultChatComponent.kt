@@ -138,10 +138,6 @@ internal class DefaultChatComponent(
     override fun onMoreClicked() = menuNavigation.activate(MenuConfig.Chat)
 
     override fun onMessageClicked(key: MessageKey) {
-        if (selecting()) store.accept(ChatStore.Intent.ToggleSelection(key))
-    }
-
-    override fun onMessageLongPressed(key: MessageKey) {
         if (selecting()) {
             store.accept(ChatStore.Intent.ToggleSelection(key))
             return
@@ -151,6 +147,9 @@ internal class DefaultChatComponent(
             MenuConfig.Message(key = key.value, text = message.text, time = clockOf(message.at, zone), mine = message.mine),
         )
     }
+
+    /** Telegram for Android: a long press selects the message (and toggles it while selecting). */
+    override fun onMessageLongPressed(key: MessageKey) = store.accept(ChatStore.Intent.ToggleSelection(key))
 
     override fun onMessageSwiped(key: MessageKey) = Unit
 

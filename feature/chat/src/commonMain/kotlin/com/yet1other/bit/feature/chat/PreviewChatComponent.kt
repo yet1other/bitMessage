@@ -115,10 +115,10 @@ class PreviewChatComponent(
     init {
         when (overlay) {
             null -> Unit
-            Overlay.MessageMenu -> onMessageLongPressed(BATTERY)
+            Overlay.MessageMenu -> onMessageClicked(BATTERY)
             Overlay.ReactionMenu -> {
                 updateMessage(BATTERY) { it.copy(mineRx = listOf(QuickReaction.FoldedHands.emoji)) }
-                onMessageLongPressed(BATTERY)
+                onMessageClicked(BATTERY)
             }
             Overlay.ChatMenu -> onMoreClicked()
             Overlay.MessageInfo -> openInfo(MessageKey("2"))
@@ -151,10 +151,6 @@ class PreviewChatComponent(
     }
 
     override fun onMessageClicked(key: MessageKey) {
-        if (selection.isNotEmpty()) toggleSelection(key)
-    }
-
-    override fun onMessageLongPressed(key: MessageKey) {
         if (selection.isNotEmpty()) return toggleSelection(key)
         val message = messageOf(key) ?: return
         val menu = PreviewMessageMenuComponent(
@@ -164,6 +160,8 @@ class PreviewChatComponent(
         )
         menus.value = previewSlot(Menu.Message(menu))
     }
+
+    override fun onMessageLongPressed(key: MessageKey) = toggleSelection(key)
 
     override fun onMessageSwiped(key: MessageKey) {
         if (messageOf(key) == null || blocked) return

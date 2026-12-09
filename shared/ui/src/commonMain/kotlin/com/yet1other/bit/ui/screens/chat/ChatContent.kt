@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -77,6 +81,7 @@ import com.yet1other.bit.ui.screens.chat.component.BlockedComposer
 import com.yet1other.bit.ui.screens.chat.component.ChatComposer
 import com.yet1other.bit.ui.screens.chat.component.ChatTopBar
 import com.yet1other.bit.ui.screens.chat.component.DaySeparator
+import com.yet1other.bit.ui.screens.chat.component.FloatingDayPill
 import com.yet1other.bit.ui.screens.chat.component.MessageRow
 import com.yet1other.bit.ui.screens.chat.component.NewMessagesDivider
 import com.yet1other.bit.ui.screens.chat.component.NoPeersBanner
@@ -95,9 +100,15 @@ import com.yet1other.bit.ui.screens.chat.voice.VoiceRecorder
 import com.yet1other.bit.ui.screens.chat.voice.rememberVoiceHoldState
 import com.yet1other.bit.ui.screens.chat.voice.voiceHoldStart
 import com.yet1other.bit.ui.screens.chat.voice.voiceHoldTracking
+import com.yet1other.bit.feature.chat.DayLabel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import com.yet1other.bit.ui.common.frostedBar
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 /**
  * C3 private conversation (Chat.dc.html and its boards). Edge to edge: the floating top bar (or the selection
@@ -125,10 +136,16 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
     val clipboard = LocalClipboardManager.current
     val peerName = peerNameText(model.peer.name)
 
-    // The message menu lifts the pressed bubble in place: its bounds in this screen's coordinates.
+    // The message menu sits next to the tapped bubble: its bounds in this screen's coordinates.
     val root = remember { CoordinatesHolder() }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
+    var menuAnchorJoined by remember { mutableStateOf(false) }
     val messageMenu = menuSlot.child?.instance as? Menu.Message
+
+    // Telegram-style frosted bars: the messages scroll under the top bar (with the status bar) and under the
+    // composer (with the navigation bar), blurred.
+    val hazeState = rememberHazeState()
+    val barColor = MaterialTheme.colorScheme.surface
 
     Box(modifier.fillMaxSize().onGloballyPositioned { root.coordinates = it }) {
         Scaffold(
@@ -138,7 +155,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
             // The floating bars pad for the system bars, cutouts and keyboard themselves.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().frostedBar(hazeState, barColor)) {
                     AnimatedContent(
                         targetState = model.selection,
                         contentKey = { it != null },
@@ -185,6 +202,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .frostedBar(hazeState, barColor)
                         .voiceHoldTracking(holdState, haptics, rtl) { component.recorderSlot.value.child?.instance },
                 ) {
                     val recorder = recorderSlot.child?.instance
@@ -220,13 +238,25 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
                         barPadding = padding,
                         motion = motion,
                         component = component,
-                        onLongPress = { key, coordinates ->
+                        modifier = Modifier.hazeSource(hazeState),
+                        onMessageTap = { key, coordinates ->
                             val screen = root.coordinates
-                            if (coordinates != null && coordinates.isAttached && screen != null && screen.isAttached) {
-                                menuAnchor = screen.localBoundingBoxOf(coordinates, clipBounds = false)
+                            menuAnchor = if (coordinates != null && coordinates.isAttached && screen != null && screen.isAttached) {
+                                screen.localBoundingBoxOf(coordinates, clipBounds = false)
+                            } else {
+                                null
                             }
-                            component.onMessageLongPressed(key)
+                            menuAnchorJoined = model.items.any { it is Item.Message && it.key == key && it.joined }
+                            component.onMessageClicked(key)
                         },
+                    )
+                    FloatingDay(
+                        listState = listState,
+                        items = model.items,
+                        motion = motion,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = padding.calculateTopPadding() + 8.dp),
                     )
                     ScrollToBottom(
                         listState = listState,
@@ -242,7 +272,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
         }
 
         messageMenu?.let { menu ->
-            key(menu) { MessageMenu(menu.component, anchor = menuAnchor) }
+            key(menu) { MessageMenu(menu.component, anchor = menuAnchor, anchorJoined = menuAnchorJoined) }
         }
     }
 
@@ -286,7 +316,7 @@ private fun ChatEmpty(peerName: String, nearby: Boolean, modifier: Modifier = Mo
  * The messages, newest at the bottom (reverse layout from the composer up). Rows the screen already showed
  * appear in place; a message that arrives or is sent while the chat is open rises in (a fade under reduce
  * motion). The list follows a new message when it was at the latest one or the message is yours, and scrolls
- * to the original of a tapped quote.
+ * to the original of a tapped quote. A drag on the list hides the keyboard, as in Telegram.
  */
 @Composable
 private fun MessageList(
@@ -296,7 +326,7 @@ private fun MessageList(
     barPadding: PaddingValues,
     motion: AppMotion,
     component: ChatComponent,
-    onLongPress: (MessageKey, LayoutCoordinates?) -> Unit,
+    onMessageTap: (MessageKey, LayoutCoordinates?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val reversed = remember(model.items) { model.items.asReversed() }
@@ -307,6 +337,18 @@ private fun MessageList(
 
     suspend fun scrollTo(index: Int) {
         if (motion.reduceMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+    }
+
+    // Telegram: dragging the messages puts the keyboard away (the draft stays in the field).
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }
+        }
     }
 
     val newest = reversed.firstOrNull()
@@ -356,20 +398,18 @@ private fun MessageList(
                 item is Item.Message && item.joined -> 2.dp
                 else -> 8.dp
             }
-            val appear = remember { MutableTransitionState(!seen.isNew(item.id)).apply { targetState = true } }
+            // Only a row that arrives while the chat is open gets the rise animation; the rest (the history and
+            // rows scrolling back into view) skip AnimatedVisibility, which is a Transition and a layout per row.
+            val rises = remember { seen.isNew(item.id) }
             SideEffect { seen.markShown(item.id) }
-            AnimatedVisibility(
-                visibleState = appear,
-                enter = motion.riseEnter(risePx),
-                exit = ExitTransition.None,
-                modifier = Modifier
-                    .animateItem(
-                        fadeInSpec = null,
-                        placementSpec = if (motion.reduceMotion) null else motion.defaultSpatial(),
-                        fadeOutSpec = motion.fastEffects(),
-                    )
-                    .padding(top = top),
-            ) {
+            val rowModifier = Modifier
+                .animateItem(
+                    fadeInSpec = null,
+                    placementSpec = if (motion.reduceMotion) null else motion.defaultSpatial(),
+                    fadeOutSpec = motion.fastEffects(),
+                )
+                .padding(top = top)
+            val row: @Composable () -> Unit = {
                 when (item) {
                     is Item.Day -> DaySeparator(item.day, Modifier.padding(horizontal = 16.dp))
                     is Item.NewMessages -> NewMessagesDivider(item.count, Modifier.padding(horizontal = 16.dp))
@@ -379,8 +419,8 @@ private fun MessageList(
                         peerName = peerName,
                         canReply = model.canReply,
                         selecting = selecting,
-                        onClick = { component.onMessageClicked(item.key) },
-                        onLongPress = { coordinates -> onLongPress(item.key, coordinates) },
+                        onClick = { coordinates -> onMessageTap(item.key, coordinates) },
+                        onLongPress = { component.onMessageLongPressed(item.key) },
                         onReply = { component.onMessageSwiped(item.key) },
                         onQuoteClick = { component.onQuoteClicked(item.key) },
                         onReactionClick = { emoji -> component.onReactionClicked(item.key, emoji) },
@@ -388,6 +428,17 @@ private fun MessageList(
                         onSendAgainClick = { component.onSendAgainClicked(item.key) },
                     )
                 }
+            }
+            if (rises) {
+                val appear = remember { MutableTransitionState(false).apply { targetState = true } }
+                AnimatedVisibility(
+                    visibleState = appear,
+                    enter = motion.riseEnter(risePx),
+                    exit = ExitTransition.None,
+                    modifier = rowModifier,
+                ) { row() }
+            } else {
+                Box(rowModifier) { row() }
             }
         }
     }
@@ -413,6 +464,54 @@ private class SeenItems {
         ids?.add(id)
     }
 }
+
+/**
+ * Telegram's floating date: while the list moves, the day of the topmost visible message shows under the top
+ * bar; it fades 1 s after the list stops. Not shown while that day's own separator is the topmost row.
+ */
+@Composable
+private fun FloatingDay(listState: LazyListState, items: List<Item>, motion: AppMotion, modifier: Modifier = Modifier) {
+    val reversed = remember(items) { items.asReversed() }
+    val day by remember(reversed) {
+        derivedStateOf {
+            val top = listState.layoutInfo.visibleItemsInfo.maxByOrNull { it.index }?.index ?: return@derivedStateOf null
+            if (reversed.getOrNull(top) is Item.Day) return@derivedStateOf null
+            var found: DayLabel? = null
+            for (index in top..reversed.lastIndex) {
+                val item = reversed[index]
+                if (item is Item.Day) {
+                    found = item.day
+                    break
+                }
+            }
+            found
+        }
+    }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collectLatest { scrolling ->
+            if (scrolling) {
+                visible = true
+            } else {
+                delay(FLOATING_DAY_HOLD_MILLIS)
+                visible = false
+            }
+        }
+    }
+    // Keeps the last day while the pill fades out.
+    var last by remember { mutableStateOf<DayLabel?>(null) }
+    LaunchedEffect(day) { day?.let { last = it } }
+    AnimatedVisibility(
+        visible = visible && day != null,
+        modifier = modifier,
+        enter = motion.fadeEnter(),
+        exit = motion.fadeExit(),
+    ) {
+        last?.let { FloatingDayPill(it) }
+    }
+}
+
+private const val FLOATING_DAY_HOLD_MILLIS = 1_000L
 
 /** The scroll-down circle above the composer once the latest message is out of view. */
 @Composable

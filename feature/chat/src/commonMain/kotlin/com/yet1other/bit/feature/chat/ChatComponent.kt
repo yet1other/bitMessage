@@ -60,10 +60,13 @@ interface ChatComponent {
     /** More options: the chat menu. */
     fun onMoreClicked()
 
-    /** A tap on a bubble: toggles it while [Model.selection] is on; nothing otherwise. */
+    /**
+     * A tap on a bubble (or the screen reader's double tap): the message menu, as in Telegram for Android;
+     * toggles the message while [Model.selection] is on.
+     */
     fun onMessageClicked(key: MessageKey)
 
-    /** Long press (or the screen reader's actions): the message menu; toggles the message while selecting. */
+    /** Long press: starts selection with this message; toggles it while selecting. */
     fun onMessageLongPressed(key: MessageKey)
 
     /** Swipe right past the threshold: reply. Only when [Model.canReply]. */

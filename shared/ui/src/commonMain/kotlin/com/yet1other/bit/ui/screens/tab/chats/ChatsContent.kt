@@ -193,6 +193,11 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import com.yet1other.bit.ui.common.frostedBar
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.Color
 
 /**
  * C2 Home, the Chats tab's list: the search bar with the network chip (it slides away while the list scrolls
@@ -288,6 +293,10 @@ private fun HomeScreen(
     }
     LaunchedEffect(selecting) { if (selecting) barOffset.floatValue = 0f }
 
+    // Telegram-style frosted header: the list scrolls under the status bar and the search bar, blurred.
+    val hazeState = rememberHazeState()
+    val bandColor = if (selecting) colors.surfaceContainer else colors.surface
+
     Scaffold(
         containerColor = colors.surface,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -313,7 +322,21 @@ private fun HomeScreen(
                     top = top + barHeightDp,
                     bottom = bottom + if (showFab) FabRoom else AppTokens.Spacing.space200,
                 ),
-                modifier = Modifier.fillMaxSize().nestedScroll(connection),
+                modifier = Modifier.fillMaxSize().nestedScroll(connection).hazeSource(hazeState),
+            )
+            // The frosted band covers the status bar and whatever part of the bar is on screen; its height
+            // follows the quick return in the layout phase, so scrolling does not recompose.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val height = top.roundToPx() +
+                            (barHeight.intValue + barOffset.floatValue.roundToInt()).coerceAtLeast(0)
+                        val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                        layout(placeable.width, height) { placeable.place(0, 0) }
+                    }
+                    .frostedBar(hazeState, bandColor)
+                    .clearAndSetSemantics { },
             )
             Box(
                 Modifier
@@ -333,13 +356,6 @@ private fun HomeScreen(
                     HomeSearchBar(model, component)
                 }
             }
-            // The status bar area stays opaque over the list and the sliding bar.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(top)
-                    .background(if (selecting) colors.surfaceContainer else colors.surface),
-            )
             if (fabExpanded) {
                 // A tap outside closes the menu; screen readers use the toggle or the menu's Close action.
                 Box(
@@ -478,9 +494,9 @@ private fun SelectionBar(model: Model, selection: ChatsComponent.Selection, comp
     val allPinned = rows.isNotEmpty() && rows.all { it.pinned }
     val allMuted = rows.isNotEmpty() && rows.all { it.muted }
     Row(
+        // No fill of its own: the frosted band behind it carries the surface-container tint.
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surfaceContainer)
             .heightIn(min = AppTokens.Spacing.space800)
             .padding(horizontal = AppTokens.Spacing.space100),
         verticalAlignment = Alignment.CenterVertically,
