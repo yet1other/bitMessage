@@ -1,0 +1,47 @@
+package com.yet1other.bit.debugtools
+
+import com.yet1other.bit.messaging.Messaging
+import com.yet1other.bit.messaging.SendTextResult
+import com.yet1other.bit.transport.PeerId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** ADR-031 decision item 1: `bitmessage://debug/stuck?on=1|0` drives the forced D6 toggle and logs its state. */
+class DebugToolsStuckTest {
+    private val calls = mutableListOf<Boolean>()
+    private val logged = mutableListOf<String>()
+    private val tools = DebugTools(NoMessaging, { "" }, forceStuckReopen = calls::add, log = logged::add)
+
+    @Test
+    fun onOneArmsAndOnZeroDisarms() {
+        tools.handle("bitmessage://debug/stuck?on=1")
+        tools.handle("bitmessage://debug/stuck?on=0")
+
+        assertEquals(listOf(true, false), calls)
+        assertEquals(listOf("debug: stuck reopen on (deep link)", "debug: stuck reopen off (deep link)"), logged)
+    }
+
+    @Test
+    fun anythingButOnOneTurnsItOff() {
+        tools.handle("bitmessage://debug/stuck")
+        tools.handle("bitmessage://debug/stuck?on=yes")
+
+        assertEquals(listOf(false, false), calls)
+    }
+
+    @Test
+    fun otherCommandsDoNotTouchIt() {
+        tools.handle("bitmessage://debug/drop")
+        tools.handle("bitmessage://debug/stuckReopen?on=1")
+
+        assertEquals(emptyList(), calls)
+    }
+
+    private object NoMessaging : Messaging {
+        override val nearby: StateFlow<Set<PeerId>> = MutableStateFlow(emptySet())
+        override suspend fun sendText(chatId: Long, text: String) = SendTextResult.NoSuchChat
+        override suspend fun chatWith(peer: PeerId) = 0L
+    }
+}

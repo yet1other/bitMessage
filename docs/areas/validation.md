@@ -38,6 +38,31 @@
 - `run.sh` streams the Pixel logcat (BleRadio, LinkManager, BluetoothGattServer, AndroidRuntime) into
   `logcat-a.txt` for every run; the reviewers need it.
 
+- A test that only checks that nothing happens (PR #3: `keepalivesAloneLeaveThePriorityAlone`) passes trivially
+  when its feature is reverted. In a revert check it proves something only next to a positive test that fails.
+- When a fix only shortens a wait, only the elapsed-time assertion catches its revert (PR #3: the result values
+  and the hang-up existed before). Check that the time range has an upper bound, not only the result.
+- In an isolated agent worktree the hook refuses combined commands (`git show ... | git apply -R`,
+  `git diff && gradlew`, multi-line python heredocs that edit files). Run each git command alone; edit with the
+  Edit tool.
+- Forced D6 (`run.sh <tag> F i`, ADR-031 item 1): the Pixel's `stuck` toggle only acts while the iPhone sends
+  mesh frames, is not persisted (a relaunch turns it off), and `run.sh` turns it off at the end. A run counts
+  only when `report.py logs` says COUNTS: at least one "stuck reopen forced" and no "armed, but no mesh frame came
+  first" BEFORE the first forced line of that arming. The idle line right after a forced loss is the neighbor's
+  fresh connection (its normal HELLO comes before any mesh frame) and is part of a good run (review R6, finding 1;
+  the first rule rejected every good run, and the fake test's own sequence showed it). The Pixel must be the
+  peripheral; `run.sh` drops it up to 3 times to get that role, before arming.
+- Connection priority: count BleRadio's own line `priority request <HIGH|BALANCED|LOW> [peer=…] call=<ok|threw>`.
+  call=ok only means Blue Falcon's call returned (3.8.1 drops Android's answer), not that Android applied it; the
+  interval change shows only in throughput. Never print or keep the `peer=` value (no device identifiers in our
+  output); it is being removed from the line. Android's `BluetoothGatt` debug log is not captured any more.
+- Match a log line with a number in it by pattern, not by today's number (the notify give-up went 8000 -> 10500 ms
+  between two reviews of one PR).
+- Long simulated-time tests on iosSimulatorArm64 can hit runTest's 1-minute real-time limit when the machine is
+  loaded (3c4abe4: two LinkLivenessTest cases took 44-78 s and failed once at load average 12-19, passed on the
+  rerun). An iOS failure that is `UncompletedCoroutinesError: After waiting for 1m` is a timing failure: rerun
+  before reporting it as a regression, and report both runs.
+
 ## Open items
 - 2026-12-08 (V1, superseded): matrix at `6c6fee7`; K3 failed (36 s).
 - 2026-12-08 (V2): matrix at `9fc76c1`; D6 failed (105 s, Pixel peripheral, cancelConnection had no effect).

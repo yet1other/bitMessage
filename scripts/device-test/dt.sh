@@ -15,6 +15,8 @@
 #   burst   <a|i> <n> <tag> [ms]  send n numbered texts to the nearby peer, ms apart (debug deep link)
 #   mark    <a|i>           mark the start of a disruption in that phone's recovery timeline
 #   drop    <a|i>           that phone hangs up all its links (a link drop for the other phone)
+#   stuck   <a|i> <on|off>  forced D6 (ADR-031 item 1): that phone ignores the neighbor's reopening LINK_HELLO
+#                           when the neighbor's mesh frame came first. Not persisted: a relaunch turns it off
 #   stats   <a|i>           write the counters. Android: prints `stats <text>`, joined from the chunked logcat
 #                           lines of this request (waits up to STATS_TIMEOUT s, default 15). iOS: written to
 #                           Application Support/diagnostics.txt (copied by pull)
@@ -118,6 +120,13 @@ case "${1:-}" in
       i) ios process launch --payload-url "bitmessage://debug/$1" "$PKG" ;;
     esac
     ;;
+  stuck)
+    case "${3:-}" in on) ON=1 ;; off) ON=0 ;; *) echo "stuck: on or off" >&2; exit 2 ;; esac
+    case "$2" in
+      a) "$ADB" shell am start -a android.intent.action.VIEW -d "'bitmessage://debug/stuck?on=$ON'" "$PKG" >/dev/null ;;
+      i) ios process launch --payload-url "bitmessage://debug/stuck?on=$ON" "$PKG" ;;
+    esac
+    ;;
   stats)
     case "$2" in
       a) # One id per request: the chunks of this request only, never an older one still in the log buffer.
@@ -158,5 +167,5 @@ case "${1:-}" in
     "$ADB" uninstall "$PKG" >/dev/null || true
     xcrun devicectl device uninstall app --device "$IOS_UDID" "$PKG" --quiet || true
     ;;
-  *) sed -n '2,25p' "$0"; exit 1 ;;
+  *) sed -n '2,27p' "$0"; exit 1 ;;
 esac

@@ -28,12 +28,16 @@ interface AppGraph {
         return "mode=${runtime?.mode?.value} identity=$state ${runtime?.diagnostics()}"
     }
 
-    /** Debug tools: a timeline mark, and the device-test link drop. */
+    /** Debug tools: a timeline mark, the device-test link drop, and the forced stuck reopen. */
     fun debugMark() {
         (messaging as? DefaultMessaging)?.debugMark()
     }
 
     fun debugDropLinks() {
         (messaging as? DefaultMessaging)?.debugDropLinks()
+    }
+
+    fun debugForceStuckReopen(enabled: Boolean) {
+        (messaging as? DefaultMessaging)?.debugForceStuckReopen(enabled)
     }
 }

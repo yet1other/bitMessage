@@ -75,6 +75,10 @@
   then stopped taking frames; it sees only links that never took one (the D6 pattern). In a sim test, make the
   peer refuse to open before the link comes up, not after.
 
+- To check that the runtime calls the link manager, pass `SimNode(wrapLinks = ...)` and wrap the real link manager
+  with `object : LinkManager by real`. The wrapper is made again on every `start()`, so a test can also check that
+  a restart talks to the new link manager (`DebugToolsTest`).
+
 ## Open items
 - `SessionManager.sessions` gets an entry for every sender that a handshake packet names. Bound it in M3.
 - When a duplicate link closes, one phone can see no Ready link for some ms. It resets its session, the other one keeps

@@ -127,6 +127,14 @@ class DefaultMessaging(
         stack?.links?.disconnectAll()
     }
 
+    /**
+     * Debug tools (ADR-031 item 1, the forced V2 D6 case): passes to `LinkManager.debugForceStuckReopen`. Does nothing
+     * before the runtime runs; a new runtime run starts with it off.
+     */
+    fun debugForceStuckReopen(enabled: Boolean) {
+        stack?.links?.debugForceStuckReopen(enabled)
+    }
+
     fun diagnostics(): Diagnostics {
         val s = stack ?: return Diagnostics()
         val delivery = s.delivery.state.value

@@ -23,6 +23,7 @@ import com.yet1other.bit.testing.FakeRadio
 import com.yet1other.bit.testing.MemorySecretStore
 import com.yet1other.bit.testing.SimAir
 import com.yet1other.bit.testing.inMemoryDatabaseDriverFactory
+import com.yet1other.bit.transport.LinkManager
 import com.yet1other.bit.transport.LinkManagerFactory
 import com.yet1other.bit.transport.PeerId
 import com.yet1other.bit.transport.link.DefaultLinkManager
@@ -53,6 +54,8 @@ class SimNode(
     seed: Long,
     /** An impostor: LINK_HELLO and the mesh header claim this PeerId instead of the one the keys prove. */
     private val claimedPeerId: PeerId? = null,
+    /** Wraps the real link manager of each run, to record calls the runtime makes to it. */
+    private val wrapLinks: (LinkManager) -> LinkManager = { it },
 ) {
     private val dispatcher = StandardTestDispatcher(test.testScheduler)
     private val store = MemorySecretStore()
@@ -98,7 +101,7 @@ class SimNode(
             identities = daos.identities,
             chats = daos.chats,
             messages = daos.messages,
-            linkManagers = LinkManagerFactory { self, s -> DefaultLinkManager(claimedPeerId ?: self, radioNow, s, clock, bytes) },
+            linkManagers = LinkManagerFactory { self, s -> wrapLinks(DefaultLinkManager(claimedPeerId ?: self, radioNow, s, clock, bytes)) },
             routers = MeshRouterFactory { self, links, s ->
                 val router = DefaultMeshRouter(claimedPeerId ?: self, links, s, clock, wall, bytes)
                 object : MeshRouter by router {

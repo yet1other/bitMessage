@@ -2,12 +2,16 @@
 # One recovery run of the M2 device matrix (docs/architecture/14-device-results.md): a burst, a disruption about
 # 3 s into it, the wait until every text is DELIVERED, then counts, stats and phases of both phones.
 #
-#   ANDROID_SERIAL=... IOS_UDID=... scripts/device-test/run.sh <tag> <D|K|B> <a|i> [distance]
+#   ANDROID_SERIAL=... IOS_UDID=... scripts/device-test/run.sh <tag> <D|K|B|F|N> <a|i> [distance]
 #
 #   D  the Pixel hangs up all its links (debug drop: a polite disconnect, not a range loss)
 #   K  the receiver's app is killed (Pixel sends: iPhone killed, relaunched after 8 s; iPhone sends: Pixel killed,
 #      relaunched after 5 s)
 #   B  the Pixel's Bluetooth is off for 10 s
+#   F  forced D6 (ADR-031 item 1), sender i only: the Pixel is made the peripheral (drop a until its last link is
+#      Peripheral, at most 3 times, before anything is armed), `stuck` is turned on on the Pixel, the iPhone bursts,
+#      the Pixel drops; `stuck` is turned off after the run. The run counts only if the Pixel's log holds at least
+#      one "stuck reopen forced" and no "armed, but no mesh frame came first" (report.py logs prints the verdict).
 #
 # Phases come from one phone's clock only: the sender's timeline (Pixel: from the Mark set just before the
 # disruption; iPhone: a Mark before the burst, phases from its LinkDown) and, as a cross-check, the Pixel's
@@ -31,6 +35,7 @@ EOF2
 }
 if [ "${1:-}" = __got ]; then pixel_got "$2"; exit 0; fi
 TAG="$1" SCN="$2" SND="$3" DIST="${4:-not given}"
+if [ "$SCN" = F ] && [ "$SND" != i ]; then echo "scenario F needs the iPhone as sender (the neighbor's mesh frames)" >&2; exit 2; fi
 N="${COUNT:-100}"  # INTERVAL (ms between texts, default 100) also from the environment
 OUT="$ROOT/build/device-test/runs/$TAG"
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -50,6 +55,19 @@ trap 'kill $LOGCAT 2>/dev/null || true' EXIT
 IPID=""
 if [ "$SCN" = K ] && [ "$SND" = a ]; then IPID="$("$DT" pid i)"; ev "iPhone pid looked up"; fi
 
+if [ "$SCN" = F ]; then
+  # The Pixel's role on its current link: the last LinkReady in its stats (before anything is armed).
+  for k in 1 2 3; do
+    role="$("$DT" stats a 2>/dev/null | grep -oE '[0-9]+:LinkReady/(Central|Peripheral)' | tail -1 | cut -d/ -f2 || true)"
+    ev "F: Pixel's last link role ${role:-none}"
+    [ "$role" = Peripheral ] && break
+    "$DT" drop a; ev "F: drop a for a new link"; sleep 15
+  done
+  [ "$role" = Peripheral ] || ev "WARN F: the Pixel is not the peripheral; this run is not a forced D6 with the Pixel as peripheral"
+  "$DT" stuck a on; ev "F: stuck a on"
+  trap 'kill $LOGCAT 2>/dev/null || true; "$DT" stuck a off >/dev/null 2>&1 || true' EXIT
+fi
+
 if [ "$SND" = a ]; then
   T0="$(now)"; ev "burst a $N"
   "$DT" burst a "$N" "$TAG" "${INTERVAL:-100}"
@@ -66,7 +84,7 @@ else
 fi
 
 case "$SCN" in
-  D) "$DT" drop a; ev "drop a" ;;
+  D|F) "$DT" drop a; ev "drop a" ;;
   K) if [ "$SND" = a ]; then
        PID="$IPID" "$DT" kill i; ev "kill i"; sleep 8; "$DT" launch i; ev "launch i returned"
      else
@@ -88,6 +106,7 @@ ev "stats requested"
 "$DT" pull "$OUT"
 cp "$OUT/i/diagnostics.txt" "$OUT/stats-i.txt" 2>/dev/null || ev "WARN: no iPhone diagnostics"
 ev "pulled"
+if [ "$SCN" = F ]; then "$DT" stuck a off; ev "F: stuck a off"; fi
 
 {
   echo "== counts"; python3 "$RP" "$OUT" "$TAG" "$N" "$SND"
@@ -99,7 +118,7 @@ ev "pulled"
   fi
   for p in a i; do
     echo "== counters $p"
-    grep -oE '(acksResentOnLinkDrop|acksNotSent[A-Za-z]+|duplicateMessagesReceived|messagesReceived|requeuedOnLinkDrop|hopAckTimeouts|openDeliveries|linkUnexpectedEvents|deliveryUnexpectedEvents|established|handshake[A-Za-z]*)=[0-9]+' "$OUT/stats-$p.txt" | tr '\n' ' '; echo
+    grep -oE '(acksResentOnLinkDrop|acksNotSent[A-Za-z]+|duplicateMessagesReceived|messagesReceived|requeuedOnLinkDrop|hopAckTimeouts|noHopAck[A-Za-z]+|hopAck(TimeoutsInARow|Latency)[A-Za-z0-9]+|openDeliveries|linkUnexpectedEvents|deliveryUnexpectedEvents|established|handshake[A-Za-z]*)=[0-9]+' "$OUT/stats-$p.txt" | tr '\n' ' '; echo
   done
   echo "== Pixel log (logcat-a.txt)"
   for line in "notification lane stuck" "restarting the GATT server" "central setup failed: service missing" \
@@ -107,6 +126,7 @@ ev "pulled"
       "GATT server restart failed" "FATAL EXCEPTION"; do
     printf '%s: %s\n' "$line" "$(grep -c "$line" "$OUT/logcat-a.txt")"
   done
+  python3 "$RP" logs "$OUT/logcat-a.txt"
   echo "== iPhone: first LinkReady and SessionUp after its app start (its clock; meaningful when it was relaunched)"
   grep -oE '[0-9]+:(LinkReady/[A-Za-z]+/L[0-9]+|SessionUp)' "$OUT/stats-i.txt" | head -2 | tr '\n' ' '; echo
 } > "$OUT/report.txt" 2>&1

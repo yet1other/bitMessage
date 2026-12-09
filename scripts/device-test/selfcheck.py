@@ -6,10 +6,13 @@
    and an incomplete one: the output must be `stats <text>` of this request, whole.
 2. `report.py phases` on that text: the recovery link's AdvertisementSeen comes EARLIER than the LinkDown
    (the address rotated), so discovery is 0; and a second timeline where it comes later.
-3. `report.py delivered` on a synthetic database.
-4. `wait-for.sh` holds and times out.
+   Links after the drop: a GattReady with no LinkReady is a hello or reopen timeout, never a connect attempt.
+3. `report.py logs`: the forced-D6 verdict, write give-ups and connection priority; `dt.sh stuck a on|off`.
+4. `report.py delivered` on a synthetic database.
+5. `wait-for.sh` holds and times out.
 Exit 0 when every check passes.
 """
+import json
 import os
 import sqlite3
 import subprocess
@@ -139,6 +142,79 @@ def main():
     old = report.phases(report.timeline("Diagnostics(timeline=[10:Mark, 20:LinkDown, 30:LinkUp, 40:SessionUp, 45:Resend])"))
     check("old format without link steps still parses", (old["Link"], old["Session"], old["Resend"]) == (20, 30, 35)
           and "link" not in old, str(old))
+
+    # ADR-031: a GattReady with no LinkReady is a timed-out hello (with a ConnectStarted) or a timed-out reopen
+    # (without one), never a connect attempt. L77: reopen timed out; L78: central hello timed out; L79: reopen up.
+    outcomes = text.replace("])", ", 403400:Mark, 403500:LinkDown, 404000:GattReady/Peripheral/L77, "
+                                  "409000:ConnectStarted/Central/L78, 409400:GattReady/Central/L78, "
+                                  "415000:GattReady/Central/L79, 415200:LinkReady/Central/L79])")
+    o = report.phases(report.timeline(outcomes))
+    check("reopen timeout is not a connect attempt", (o["connects"], o["helloTimeouts"], o["reopenTimeouts"]) == (1, 1, 1)
+          and o["link"] == "L79" and o["connect"] is None and o["hello"] == 200, str(o))
+    check("the earlier recovery has no timeouts", (p["connects"], p["helloTimeouts"], p["reopenTimeouts"]) == (1, 0, 0), str(p))
+    check("outcomes are printed without a recovery link",
+          "reopen timeouts 1" in report.fmt(report.phases(report.timeline(
+              "Diagnostics(timeline=[10:Mark, 20:LinkDown, 30:GattReady/Peripheral/L1])"))))
+
+
+    # Pixel log lines: forced D6 verdict, write give-ups, connection priority.
+    lm = lambda m: f"12-09 10:00:00.000  4242  4300 W LinkManager: {m}"
+    br = lambda m, p="W": f"12-09 10:00:00.000  4242  4300 {p} BleRadio: {m}"
+    on = lm("debug: stuck reopen on")
+    f1 = lm("debug: stuck reopen forced, the neighbor's LINK_HELLO is ignored (1 since armed)")
+    f2 = lm("debug: stuck reopen forced, the neighbor's LINK_HELLO is ignored (2 since armed)")
+    idle_line = lm("debug: stuck reopen armed, but no mesh frame came first: this LINK_HELLO is taken, nothing forced")
+
+    # Review R6 finding 1: the exact sequence of the fake forced-D6 test (recovered in 6.45 s) must count.
+    fake = report.log_counts([on, f1, idle_line])
+    check("logs: the fake test's forced D6 sequence counts", fake["forcedD6Counts"]
+          and (fake["stuckForced"], fake["stuckIdleBeforeForced"], fake["stuckIdleAfterForced"]) == (1, 0, 1)
+          and "COUNTS (" in report.fmt_logs(fake), report.fmt_logs(fake))
+    # The radio engineer stops the idle line after a loss: the same run without it counts too.
+    quiet = report.log_counts([on, f1, f2])
+    check("logs: forced D6 without the later idle line counts", quiet["forcedD6Counts"] and quiet["stuckForced"] == 2,
+          str(quiet))
+    early = report.log_counts([on, idle_line, f1])
+    check("logs: an idle arming before any forced loss voids the run", not early["forcedD6Counts"]
+          and "DOES NOT COUNT (a HELLO passed an idle arming" in report.fmt_logs(early), report.fmt_logs(early))
+    rearmed = report.log_counts([on, f1, lm("debug: stuck reopen off"), on, idle_line])
+    check("logs: a new arming starts over (idle before its first loss voids)", not rearmed["forcedD6Counts"]
+          and rearmed["stuckIdleBeforeForced"] == 1, str(rearmed))
+    none = report.log_counts([on])
+    check("logs: armed with nothing lost is not a forced run", not none["forcedD6Counts"]
+          and "not a forced D6 run" in report.fmt_logs(none), report.fmt_logs(none))
+
+    mac = "42:2C:2E:34:23:6A"
+    lines = [br("write failed, hanging up: backpressured"), br("write not ready after 8000 ms, link given up"),
+             br("notify busy for 10500 ms, hung up"), br("notify threw, hung up: IllegalStateException"),
+             br(f"priority request HIGH peer={mac} call=ok", "I"), br("priority request HIGH call=ok", "I"),
+             br("priority request BALANCED call=ok", "I"),
+             br(f"priority request BALANCED peer={mac} call=threw error=IllegalStateException"),
+             br("connection priority High refused: SecurityException")]  # the old line: no longer counted
+    c = report.log_counts(lines)
+    check("logs: give-ups", (c["writeFailedHangUp"], c["writeNotReady"], c["notifyThrew"]) == (1, 1, 1)
+          and c["notifyBusy"] == {"10500": 1}, str(c))
+    check("logs: priority by level and call, with and without peer",
+          c["priorityRequests"] == {"HIGH call=ok": 2, "BALANCED call=ok": 1, "BALANCED call=threw": 1}
+          and c["priorityErrors"] == {"IllegalStateException": 1}, str(c))
+    text = report.fmt_logs(c) + json.dumps(c)
+    check("logs: the peer address is never printed or kept", mac not in text and "peer" not in text, text)
+    check("logs: call=ok is labelled as not applied", "not that Android applied it" in report.fmt_logs(c))
+
+    with tempfile.TemporaryDirectory() as d:
+        calls = os.path.join(d, "calls")
+        adb = os.path.join(d, "adb")
+        with open(adb, "w") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> {calls!r}\n')
+        os.chmod(adb, 0o755)
+        env = dict(os.environ, ADB=adb)
+        r1 = subprocess.run([os.path.join(HERE, "dt.sh"), "stuck", "a", "on"], env=env, capture_output=True, text=True)
+        r0 = subprocess.run([os.path.join(HERE, "dt.sh"), "stuck", "a", "off"], env=env, capture_output=True, text=True)
+        rx = subprocess.run([os.path.join(HERE, "dt.sh"), "stuck", "a", "maybe"], env=env, capture_output=True, text=True)
+        sent = open(calls).read() if os.path.exists(calls) else ""
+        check("dt.sh stuck a on/off sends the deep links", r1.returncode == 0 and r0.returncode == 0
+              and "'bitmessage://debug/stuck?on=1'" in sent and "'bitmessage://debug/stuck?on=0'" in sent, sent)
+        check("dt.sh stuck refuses anything but on/off", rx.returncode == 2 and sent.count("stuck") == 2, sent)
 
     with tempfile.TemporaryDirectory() as d:
         db = os.path.join(d, "app.db")

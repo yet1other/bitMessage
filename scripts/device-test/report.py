@@ -7,6 +7,9 @@
         Recovery phases from one phone's stats (Android: `dt.sh stats a`, iOS: diagnostics.txt). One clock only.
     report.py delivered <app.db> <tag> <count>
         Exit 0 when every burst text of <tag> sent from this database is DELIVERED (dt.sh delivered / await).
+    report.py logs <logcat file> [--json]
+        Counts of the Pixel log lines a run is judged by (forced D6, write give-ups, connection priority) and the
+        forced-D6 verdict.
     report.py stats-join <id>
         Reads logcat on stdin, joins the chunks `stats[<id>:<k>/<n>] <part>` of one stats request (DebugTools) and
         prints `stats <text>`. Exit 1 while the set is incomplete.
@@ -24,6 +27,14 @@ whose LinkReady step comes after the start; its steps (`<atMs>:<Phase>/<Central|
 discovery (LinkDown -> AdvertisementSeen), connect (ConnectStarted -> GattReady) and hello (GattReady ->
 LinkReady). An AdvertisementSeen EARLIER than the LinkDown (the peer was already seen, e.g. at a new private
 address, before this phone noticed the drop) counts as discovery 0.
+
+Links with a step at or after the drop (or the start), by their steps. ADR-031: a reopen is a link with GattReady at
+the neighbor's new HELLO and no ConnectStarted of its own.
+connects       = links with a ConnectStarted (connect attempts as central)
+helloTimeouts  = of those, GattReady but no LinkReady (connected, the hello never finished)
+reopenTimeouts = GattReady with no ConnectStarted and no LinkReady: a reopen that timed out (B1's 5 s), or on a
+                 peripheral a fresh session whose hello timed out (the timeline cannot tell those apart). Never
+                 counted as a connect attempt. The newest link may still be in Hello when the stats were taken.
 """
 import json
 import re
@@ -143,7 +154,95 @@ def phases(entries, start="auto"):
         # Known M2 issue (fixed in M3): the losing duplicate link closed while the winner is only GattReady
         # ends the new session right after LinkReady and costs a second handshake.
         r["sessionDownAfterReady"] = sum(1 for e in entries if e[1] == "SessionDown" and e[0] >= ready[0])
+    r.update(link_outcomes(entries, ref))
     return r
+
+
+def link_outcomes(entries, since):
+    """Connect attempts and timed-out hellos and reopens among the links with a step at or after `since`."""
+    steps = {}
+    for e in entries:
+        if e[3] is not None and e[1] in LINK_STEPS:
+            steps.setdefault(e[3], {})[e[1]] = e[0]
+    recent = [v for v in steps.values() if max(v.values()) >= since]
+    connects = [v for v in recent if "ConnectStarted" in v]
+    return {
+        "connects": len(connects),
+        "helloTimeouts": sum(1 for v in connects if "GattReady" in v and "LinkReady" not in v),
+        "reopenTimeouts": sum(1 for v in recent if "GattReady" in v and "ConnectStarted" not in v and "LinkReady" not in v),
+    }
+
+
+# ---- Pixel log lines ----------------------------------------------------------------------------------------
+
+STUCK_ARMED = "debug: stuck reopen on"            # LinkManager, and DebugTools' "(deep link)" line
+STUCK_FORCED = "debug: stuck reopen forced"
+STUCK_IDLE = "armed, but no mesh frame came first"
+LOG_LINES = (
+    ("writeFailedHangUp", "write failed, hanging up"),
+    ("writeNotReady", "write not ready after"),
+    ("notifyThrew", "notify threw, hung up"),
+)
+# The give-up of a busy notification: "notify busy for <budget> ms, hung up" (10500 since PR #3's review). Matched
+# by any number, and the numbers seen are reported, so a changed budget shows instead of counting 0.
+NOTIFY_BUSY = re.compile(r"notify busy for (\d+) ms")
+# BleRadio, every connection priority request (0b59207). `peer=` is optional: it is being removed (no device
+# identifiers in logs), and its value is never kept. call=ok only means Blue Falcon's call returned: 3.8.1 drops
+# Android's answer, so it says neither that Android took the request nor that the connection interval changed.
+PRIORITY = re.compile(r"priority request (HIGH|BALANCED|LOW)(?: peer=\S+)? call=(ok|threw)(?: error=(\S+))?")
+
+
+def log_counts(lines):
+    c = {k: 0 for k, _ in LOG_LINES}
+    c.update(stuckForced=0, stuckIdleBeforeForced=0, stuckIdleAfterForced=0, notifyBusy={}, priorityRequests={},
+             priorityErrors={})
+    forced_since_armed = False
+    for line in lines:
+        for k, needle in LOG_LINES:
+            if needle in line:
+                c[k] += 1
+        if STUCK_ARMED in line:
+            forced_since_armed = False
+        elif STUCK_FORCED in line:
+            c["stuckForced"] += 1
+            forced_since_armed = True
+        elif STUCK_IDLE in line:
+            # After a forced loss the neighbor's fresh connection sends its normal LINK_HELLO before any mesh frame,
+            # which logs this line too while the toggle is still on: that is the recovery, not an idle arming
+            # (review R6, finding 1). Only an idle line before the first forced one of an arming voids the run.
+            c["stuckIdleAfterForced" if forced_since_armed else "stuckIdleBeforeForced"] += 1
+        m = NOTIFY_BUSY.search(line)
+        if m:
+            c["notifyBusy"][m.group(1)] = c["notifyBusy"].get(m.group(1), 0) + 1
+        m = PRIORITY.search(line)
+        if m:
+            key = f"{m.group(1)} call={m.group(2)}"
+            c["priorityRequests"][key] = c["priorityRequests"].get(key, 0) + 1
+            if m.group(3):
+                c["priorityErrors"][m.group(3)] = c["priorityErrors"].get(m.group(3), 0) + 1
+    # ADR-031 item 1: a forced D6 run counts only when a HELLO was really lost and none passed an idle arming first.
+    c["forcedD6Counts"] = c["stuckForced"] > 0 and c["stuckIdleBeforeForced"] == 0
+    return c
+
+
+def fmt_logs(c):
+    counts = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items())) or "none"
+    if c["stuckForced"] == 0 and c["stuckIdleBeforeForced"] == 0:
+        verdict = "not armed, or no HELLO reached it (not a forced D6 run)"
+    elif c["forcedD6Counts"]:
+        verdict = "COUNTS (a HELLO was lost, none passed an idle arming before it)"
+    else:
+        verdict = "DOES NOT COUNT (" + ("a HELLO passed an idle arming before any loss" if c["stuckIdleBeforeForced"]
+                                        else "no HELLO lost") + ")"
+    busy = ", ".join(f"{ms} ms: {n}" for ms, n in sorted(c["notifyBusy"].items())) or "0"
+    return "\n".join([
+        f"stuck reopen forced: {c['stuckForced']}; armed, but no mesh frame came first: "
+        f"{c['stuckIdleBeforeForced']} before the first loss, {c['stuckIdleAfterForced']} after; forced D6: {verdict}",
+        f"write failed, hanging up: {c['writeFailedHangUp']}; write not ready after: {c['writeNotReady']}; "
+        f"notify busy for: {busy}; notify threw, hung up: {c['notifyThrew']}",
+        f"priority requests: {counts(c['priorityRequests'])}; errors: {counts(c['priorityErrors'])} "
+        "(call=ok: Blue Falcon's call returned, not that Android applied it)",
+    ])
 
 
 def fmt(r):
@@ -159,6 +258,8 @@ def fmt(r):
         out.append(f"  handshakes {r['handshakes']}, SessionDown after LinkReady {r['sessionDownAfterReady']}")
     else:
         out.append("  no link steps after the start (build without link steps, or the timeline was cut)")
+    out.append(f"  links since the drop: connects {r['connects']}, hello timeouts {r['helloTimeouts']}, "
+               f"reopen timeouts {r['reopenTimeouts']}")
     return "\n".join(out)
 
 
@@ -176,6 +277,10 @@ def main(argv):
         print(json.dumps(r) if "--json" in args else fmt(r))
     elif argv and argv[0] == "delivered":
         sys.exit(0 if delivered(argv[1], argv[2], int(argv[3])) else 1)
+    elif argv and argv[0] == "logs":
+        with open(argv[1], encoding="utf-8", errors="replace") as f:
+            c = log_counts(f)
+        print(json.dumps(c) if "--json" in argv else fmt_logs(c))
     elif argv and argv[0] == "stats-join":
         text = stats_join(sys.stdin, argv[1])
         if text is None:
