@@ -17,6 +17,7 @@ import dev.bluefalcon.core.BluetoothPeripheralState
 import dev.bluefalcon.core.CharacteristicWriteKey
 import dev.bluefalcon.core.CharacteristicWriteResult
 import dev.bluefalcon.core.CharacteristicWriteType
+import dev.bluefalcon.core.ConnectionPriority
 import dev.bluefalcon.core.NotificationSubscriptionResult
 import dev.bluefalcon.core.ScanConfig
 import dev.bluefalcon.core.ServiceDiscoveryPhase
@@ -117,6 +118,13 @@ class BlueFalconRadio(
 
         /** Notifications that came before CentralReady was emitted; null once it was (guarded by centralEmitLock). */
         var early: ArrayList<ByteArray>? = ArrayList()
+
+        // Connection priority (guarded by stateLock): see [traffic].
+        var highPriority = false
+        var burstStartMs = 0L
+        var burstSegments = 0
+        var lastTrafficMs = 0L
+        var priorityWatch: Job? = null
     }
 
     private class ServerSession(val session: PeripheralSession) {
@@ -169,8 +177,11 @@ class BlueFalconRadio(
     // --- scanning and advertising -----------------------------------------------------------------
 
     /**
-     * Scans for our service. Blue Falcon scans unfiltered at the Android platform level (it filters in
-     * software, its issue #222). Every start goes through [ScanLoop], never straight to the engine.
+     * Scans for our service. Blue Falcon 3.8.1 scans unfiltered at the Android platform level (it filters in
+     * software, its issue #222) and has no option for a platform filter. So Android may stop the scan with the
+     * screen off and makes it opportunistic after 30 min; [ScanLoop]'s restart covers only the second (review 2026-12-09,
+     * finding 1; the Blue Falcon change is drafted in docs/drafts/blue-falcon-issue-hardware-scan-filter.md).
+     * Every start goes through [ScanLoop], never straight to the engine.
      */
     override fun startScan() = scanLoop.start()
 
@@ -340,6 +351,7 @@ class BlueFalconRadio(
      */
     private suspend fun centralNotified(uuid: String, bytes: ByteArray) = centralEmitLock.withLock {
         val connection = stateLock.withLock { centrals[uuid] } ?: return@withLock
+        traffic(connection)
         val early = connection.early
         when {
             early == null -> emit(RadioEvent.SegmentReceived(RadioDeviceRef.Remote(uuid), bytes))
@@ -358,12 +370,67 @@ class BlueFalconRadio(
             early.forEach { emit(RadioEvent.SegmentReceived(ref, it)) }
         }
 
+    /**
+     * One segment to or from the central [connection]. Android starts a connection at BALANCED (an event every
+     * 30-50 ms), which caps the segments per second; the central asks for HIGH (7.5-15 ms) once a burst runs,
+     * [PRIORITY_BURST_SEGMENTS] segments within [PRIORITY_BURST_WINDOW_MS], and for BALANCED again after
+     * [PRIORITY_IDLE_MS] without a segment (review 2026-12-09, finding 6). A lone keepalive is no burst, nor is the
+     * handful of frames every link-up and reconnect sends. Apple
+     * ignores the request (a no-op in Blue Falcon's Apple engine); a peripheral cannot ask on either platform.
+     * The engine call does not suspend, so it is made under [stateLock], in the order the decisions are taken.
+     */
+    private suspend fun traffic(connection: CentralConnection) {
+        val now = clock.nowMs()
+        stateLock.withLock {
+            // Only after setup: all GATT work ends before the first frame (architecture §8.1).
+            if (!connection.ready || centrals[connection.peripheral.uuid] !== connection) return
+            connection.lastTrafficMs = now
+            if (connection.highPriority) return
+            if (now - connection.burstStartMs > PRIORITY_BURST_WINDOW_MS) {
+                connection.burstStartMs = now
+                connection.burstSegments = 0
+            }
+            if (++connection.burstSegments < PRIORITY_BURST_SEGMENTS) return
+            connection.highPriority = true
+            requestPriority(connection, ConnectionPriority.High)
+            connection.priorityWatch = scope.launch { lowerWhenIdle(connection) }
+        }
+    }
+
+    private suspend fun lowerWhenIdle(connection: CentralConnection) {
+        while (true) {
+            val leftMs = stateLock.withLock {
+                val left = connection.lastTrafficMs + PRIORITY_IDLE_MS - clock.nowMs()
+                if (left <= 0) {
+                    connection.highPriority = false
+                    connection.burstSegments = 0
+                    if (centrals[connection.peripheral.uuid] === connection) requestPriority(connection, ConnectionPriority.Balanced)
+                }
+                left
+            }
+            if (leftMs <= 0) return
+            delay(leftMs.milliseconds)
+        }
+    }
+
+    /**
+     * Never throws: a refused request leaves the parameters as they are. Every request is logged, either way, as
+     * [priorityRequestLine] for the device-run scripts (`report.py`).
+     */
+    private fun requestPriority(connection: CentralConnection, priority: ConnectionPriority) {
+        val peer = connection.peripheral.uuid
+        runCatching { engine.requestConnectionPriority(connection.peripheral, priority) }
+            .onSuccess { Log.i(TAG, priorityRequestLine(priority, peer, failure = null)) }
+            .onFailure { Log.w(TAG, priorityRequestLine(priority, peer, it)) }
+    }
+
     private fun current(p: BluetoothPeripheral, uuid: Uuid): BluetoothCharacteristic? =
         p.services.firstOrNull { it.uuid == GattProfile.SERVICE }?.characteristics?.firstOrNull { it.uuid == uuid }
 
     private suspend fun centralGone(uuid: String) {
         val connection = stateLock.withLock { centrals.remove(uuid) } ?: return
         connection.setup?.cancel()
+        connection.priorityWatch?.cancel()
         emit(RadioEvent.Disconnected(RadioDeviceRef.Remote(uuid)))
     }
 
@@ -496,6 +563,7 @@ class BlueFalconRadio(
     private suspend fun writeCentral(ref: RadioDeviceRef.Remote, segment: ByteArray): WriteResult {
         val connection = stateLock.withLock { centrals[ref.id] } ?: return WriteResult.Disconnected
         if (!stateLock.withLock { connection.ready }) return WriteResult.Disconnected
+        traffic(connection)
         val result = tryWriteCentral(ref, connection, segment)
         if (result is WriteResult.Failed) {
             Log.w(TAG, "write failed, hanging up: ${result.reason}")
@@ -506,8 +574,15 @@ class BlueFalconRadio(
         return result
     }
 
+    /**
+     * Waits for write readiness at most [WRITE_WAIT_BUDGET_MS] in all for one segment, then gives up: the link layer
+     * treats any result but Sent as the end of the link (review 2026-12-09, finding 4: 20 waits of 5 s held one
+     * segment up to 100 s, long after the hop-ack and silence timers above had fired). The budget bounds the waits
+     * between calls, not one engine call, which Blue Falcon may itself hold for up to 10 s.
+     */
     private suspend fun tryWriteCentral(ref: RadioDeviceRef.Remote, connection: CentralConnection, segment: ByteArray): WriteResult {
         val key = CharacteristicWriteKey(ref.id, CharacteristicWriteType.WithoutResponse)
+        val deadline = clock.nowMs() + WRITE_WAIT_BUDGET_MS
         repeat(MAX_WRITE_ATTEMPTS) {
             // Looked up per write for the same reason as in subscribe().
             val peripheral = stateLock.withLock { connection.peripheral }
@@ -523,8 +598,14 @@ class BlueFalconRadio(
             }
             when (result) {
                 CharacteristicWriteResult.Sent -> return WriteResult.Sent
-                CharacteristicWriteResult.Backpressured -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
-                    engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
+                CharacteristicWriteResult.Backpressured -> {
+                    val leftMs = deadline - clock.nowMs()
+                    if (leftMs <= 0) return backpressured(WRITE_WAIT_BUDGET_MS)
+                    // Wakes only when this link's own capability turns ready, so every attempt counts here: a
+                    // write refused while the capability already reads ready would otherwise retry at once, hot.
+                    withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
+                        engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
+                    }
                 }
                 CharacteristicWriteResult.Disconnected -> return WriteResult.Disconnected
                 is CharacteristicWriteResult.PayloadTooLarge -> return WriteResult.Failed("payload too large")
@@ -532,21 +613,45 @@ class BlueFalconRadio(
                 is CharacteristicWriteResult.Failed -> return WriteResult.Failed("write failed")
             }
         }
+        return backpressured(clock.nowMs() - (deadline - WRITE_WAIT_BUDGET_MS))
+    }
+
+    private fun backpressured(waitedMs: Long): WriteResult {
+        Log.w(TAG, "write not ready after $waitedMs ms, link given up")
         return WriteResult.Failed("backpressured")
     }
 
+    /**
+     * Busy waits share one budget per segment, as in [tryWriteCentral], but a longer one: [NOTIFY_WAIT_BUDGET_MS] is
+     * above Blue Falcon's own 10 s notification deadline, so a lane that never completes ends in its own failure
+     * ("notification lane stuck", server restart) on this connection, not in a plain Busy give-up that costs one
+     * more reconnect (radio engineer's review of PR #3).
+     */
     private suspend fun notifySession(ref: RadioDeviceRef.Session, segment: ByteArray): WriteResult {
         val session = stateLock.withLock { sessions[ref.id]?.session } ?: return WriteResult.Disconnected
         var waitedForSubscription = false
-        repeat(MAX_WRITE_ATTEMPTS) {
+        val deadline = clock.nowMs() + NOTIFY_WAIT_BUDGET_MS
+        var timeouts = 0
+        while (timeouts < MAX_WRITE_ATTEMPTS) {
             val epoch = peripheral.notificationReadinessState.value
             when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
                 if (it is CancellationException) currentCoroutineContext().ensureActive()
                 return WriteResult.Failed(it::class.simpleName ?: "notify")
             }) {
                 NotificationResult.Sent -> return WriteResult.Sent
-                NotificationResult.Busy -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
-                    peripheral.notificationReadinessState.first { it != epoch }
+                NotificationResult.Busy -> {
+                    val leftMs = deadline - clock.nowMs()
+                    if (leftMs <= 0) {
+                        Log.w(TAG, "notify busy for $NOTIFY_WAIT_BUDGET_MS ms, hung up")
+                        hangUp(session)
+                        return WriteResult.Failed("busy")
+                    }
+                    // Any connection's readiness change wakes this wait; only a real timeout counts toward the cap,
+                    // so several connected centrals cannot use up the attempts of a busy one within a second or two.
+                    val woke = withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
+                        peripheral.notificationReadinessState.first { it != epoch }
+                    } != null
+                    if (!woke) timeouts++
                 }
                 NotificationResult.Disconnected -> return WriteResult.Disconnected
                 NotificationResult.Unsupported -> {
@@ -576,7 +681,7 @@ class BlueFalconRadio(
                 }
             }
         }
-        Log.w(TAG, "notify busy $MAX_WRITE_ATTEMPTS times, hung up")
+        Log.w(TAG, "notify timed out $MAX_WRITE_ATTEMPTS times, hung up")
         hangUp(session)
         return WriteResult.Failed("busy")
     }
@@ -695,7 +800,20 @@ class BlueFalconRadio(
         const val SUBSCRIBE_ATTEMPTS = 4
         const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L
+        /**
+         * Attempts per segment: every attempt on a central write, only timed-out waits on a notification (whose wait
+         * wakes on any connection's readiness). A backstop; the budgets below normally end the wait first.
+         */
         const val MAX_WRITE_ATTEMPTS = 20
+
+        /**
+         * All the waiting one segment may do (tune; the review asked for 5-10 s). A connection event comes every
+         * 7.5-50 ms, so a segment still not ready after 8 s means the link is stuck, not slow.
+         */
+        const val WRITE_WAIT_BUDGET_MS = 8_000L
+
+        /** Above Blue Falcon 3.8.1's 10 s deadline for one notification on Android (`operationTimeout`). */
+        const val NOTIFY_WAIT_BUDGET_MS = 10_500L
         const val REQUESTED_MTU = 517
         const val DEFAULT_ATT_PAYLOAD = 20
         const val MAX_SEGMENT = 512
@@ -704,6 +822,22 @@ class BlueFalconRadio(
         const val RESTART_RETRY_MS = 1_000L
         const val MAX_EARLY_SEGMENTS = 32
         const val SUBSCRIPTION_WAIT_MS = 1_000L
+        /** Above what a link-up sends on its own (LINK_HELLO, a keepalive at link-up, the first acks). */
+        const val PRIORITY_BURST_SEGMENTS = 6
+        const val PRIORITY_BURST_WINDOW_MS = 1_000L
+        const val PRIORITY_IDLE_MS = 5_000L
         val TX_ID = GattCharacteristicId(GattProfile.TX)
     }
+}
+
+/**
+ * The log line of one connection priority request, in a fixed format for the device-run scripts (`report.py`):
+ * `priority request <HIGH|BALANCED|LOW> peer=<address> call=<ok|threw> [error=<class>]`.
+ * `call=ok` only says that Blue Falcon's call returned: 3.8.1 drops Android's own answer
+ * (`BluetoothGatt.requestConnectionPriority`), so it says neither that Android took the request nor that the
+ * connection interval changed. Android's own log, or the throughput, shows that.
+ */
+internal fun priorityRequestLine(priority: ConnectionPriority, peer: String, failure: Throwable?): String {
+    val call = if (failure == null) "call=ok" else "call=threw error=${failure::class.simpleName}"
+    return "priority request ${priority.name.uppercase()} peer=$peer $call"
 }

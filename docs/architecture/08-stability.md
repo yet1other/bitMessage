@@ -8,7 +8,7 @@ State machine: [04-state-machines.md §4.1](04-state-machines.md#41-peer-link-li
 
 | Concern | Rule |
 |---|---|
-| Discovery | Scan and advertise one service UUID. Scan always filtered (iOS background, Android screen off). |
+| Discovery | Scan and advertise one service UUID. iOS scans filtered by that UUID. Android does **not** yet: Blue Falcon 3.8.1 always passes an empty platform `ScanFilter` and matches the UUID in software (its #222), so Android may stop the scan with the screen off (not measured yet) and makes it opportunistic after 30 min (device run 2026-12-01); `ScanLoop` restarts it every 25 min. A platform filter needs a Blue Falcon change (draft: `docs/drafts/blue-falcon-issue-hardware-scan-filter.md`; review 2026-12-09, finding 1). |
 | Connect | Admission: link budget free, neighbor not in backoff, not already linked by `PeerId`. Connect timeout 10 s. |
 | Role | Both roles always on. Central links ≤ budget; peripheral links accepted up to budget, the rest disconnected after hello with `LINK_CLOSE(busy)`. |
 | GATT before stream | All GATT work (discovery, CCCD, MTU) finishes in `GattSetup` before any mesh or bulk frame. L2CAP upgrade waits 3 s after `Ready` (worked in Blue Falcon #330 measurements). No GATT request is issued while an L2CAP stream is active. |
@@ -68,12 +68,12 @@ Not persisted on purpose: Noise sessions (no nonce reuse after a crash), dedup s
 
 | Queue | Bound | Full → |
 |---|---|---|
-| Owner inbox (each engine) | 1 024 events | drop + `inbox_drops{owner}`; link events also reset that link |
+| Owner inbox (each engine) | 1 024 events | drop + `inbox_drops{owner}`; link events also reset that link. **Today:** drop + a warning log only (`ActorStateOwner.onDrop` in `DefaultLinkManager` and `DeliveryEngine`); no counter, no link reset. The reset is deferred until R4 and B1 + B2 are in, because it lives in `DefaultLinkManager` (review 2026-12-09, finding 10). |
 | Per-link Control | 16 frames | close link (protocol error) |
 | Per-link Mesh, own directed | 64 frames | `QueueFull` → message stays in Outbox (retried later) |
 | Per-link Mesh, relay/broadcast | 128 frames / 64 KiB | drop oldest relay frame + `queue_drops{relay}` |
 | Per-link Bulk | credit window (ADR-022, 16 KiB) | sender waits for `LINK_CREDIT` |
-| GATT writes | 1 outstanding write-with-response, or wait for `WriteReady` on write-without-response | wait (per link only) |
+| GATT writes | 1 outstanding write-with-response, or wait for `WriteReady` on write-without-response | wait (per link only): a segment's waits for readiness add up to at most 8 s on a central write and 10.5 s on a notification (past Blue Falcon's own 10 s notification deadline, so a stuck lane ends in its own failure); then the write fails and the link ends through the writer's usual `Disconnected` path (review 2026-12-09, finding 4). These budgets bound the waits, not one Blue Falcon call, which can itself hold up to 10 s. On a notification only waits that time out count toward the 20-attempt backstop, so other links' readiness changes do not end a link early |
 | L2CAP | paced at 30 kB/s (tune; worked in #330); Android `write()` returning is not delivery | wait |
 
 The router never waits on a link. It calls `LinkManager.send` (non-suspending) for each target link; a full
@@ -94,6 +94,11 @@ the profile is Saver whatever the setting.
 - iOS: scan and advertise intervals are set by the OS; the profile controls scan on/off windows, announce
   interval and the link budget only.
 - Scan windows respect the 4-starts-per-30-s rule (§7.3).
+- Status 2026-12-09: no profile is implemented. Scan and advertise always run at LOW_LATENCY (`BlueFalconRadio`),
+  and the link budget is fixed. The table is the target (review 2026-12-09, finding 10).
+- Connection priority (Android central): HIGH while a burst runs (6 segments within 1 s, above what a link-up sends), BALANCED after 5 s
+  without a segment (`BlueFalconRadio`, review 2026-12-09, finding 6). Throughput at either priority is not
+  measured yet; the profiles may later bound how long HIGH is held.
 - Budget targets are not verified; the device matrix measures them (Android Battery Historian, iOS Energy
   log). A profile that misses its budget by > 25 % blocks the milestone.
 

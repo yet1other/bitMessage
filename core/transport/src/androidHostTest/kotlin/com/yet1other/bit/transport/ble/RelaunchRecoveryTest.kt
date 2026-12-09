@@ -330,7 +330,7 @@ class RelaunchRecoveryTest {
         advanceTimeBy(100)
         assertTrue(events.any { it is RadioEvent.PeripheralReady }, "$events")
 
-        // Busy with a readiness that never changes: 20 attempts of 5 s each, in virtual time.
+        // Busy with a readiness that never changes: the wait budget runs out (10.5 s, in virtual time).
         session.busy = true
         val result = radio.write(RadioDeviceRef.Session(ADDRESS), ByteArray(10))
 

@@ -14,7 +14,7 @@ fast-forwarded to upstream `master`):
 | Peripheral L2CAP CoC server: `BlueFalconPeripheral.publishL2capChannel(secure)` → `L2capListener` (`psm`, `sockets`), gated by `PeripheralCapabilities.l2capServer`; Android API 29+ | PR [#330](https://github.com/Reedyuk/blue-falcon/pull/330), **merged** 2026-11-26; `peripheral/.../BlueFalconPeripheral.kt:45` |
 | Apple central `close()` left the L2CAP channel open; reopening the same PSM failed | PR [#338](https://github.com/Reedyuk/blue-falcon/pull/338), **merged** 2026-11-26 (the 0.5-0.8 s close delay is an iOS behaviour; keep the 1 s rule) |
 | L2CAP server sockets use the core `L2capInboundBuffer` | PR [#340](https://github.com/Reedyuk/blue-falcon/pull/340), **merged** 2026-11-26 |
-| Central scan restoration after an iOS background relaunch | PR [#339](https://github.com/Reedyuk/blue-falcon/pull/339), **open**; on `master` the Apple engine still reports `restoration = false` (`AppleEngine.kt:135`) |
+| Central scan restoration after an iOS background relaunch | PR [#339](https://github.com/Reedyuk/blue-falcon/pull/339), **open** on 2026-11-27; on `master` the Apple engine still reports `restoration = false` (`AppleEngine.kt:135`). Update 2026-12-09: merged 2026-11-27 and shipped in 3.8.0 ([ADR-026](026-blue-falcon-maven-local.md)); 3.8.1 restores the scan through `AppleEngineConfiguration(restorationIdentifier)` → `AppleEngine.restoredScan`. `restoration` stays `false` because connections are not restored. |
 | Peripheral state restoration: Apple yes, Android no | `peripheral/.../ApplePeripheralBackend.kt`, `AndroidPeripheralBackend.kt` |
 
 ## Options
@@ -32,3 +32,5 @@ upstream `master`. Before beta: published release pinned in the catalog.
 ## Consequences
 - M1-M6 run on GATT only; M7 uses `publishL2capChannel` / `openL2capChannel` (ADR-021). No own L2CAP code.
 - Until #339 is merged and released, iOS background scan restoration is unavailable; links are rebuilt on foreground.
+  Update 2026-12-09: #339 ships in 3.8.0 and 3.8.1, but `appleBleRadio()` sets no restoration identifier, so the
+  app still rebuilds links on foreground until M8 (review 2026-12-09, findings 8 and 10).

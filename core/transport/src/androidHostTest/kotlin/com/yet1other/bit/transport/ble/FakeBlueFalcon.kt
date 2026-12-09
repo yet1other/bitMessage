@@ -309,7 +309,12 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         if (connected) BluetoothPeripheralState.Connected else BluetoothPeripheralState.Disconnected
 
     override fun retrievePeripheral(identifier: String): BluetoothPeripheral? = null
-    override fun requestConnectionPriority(peripheral: BluetoothPeripheral, priority: ConnectionPriority) = Unit
+    /** (time, priority) of each connection priority request. */
+    val priorityRequests = ArrayList<Pair<Long, ConnectionPriority>>()
+
+    override fun requestConnectionPriority(peripheral: BluetoothPeripheral, priority: ConnectionPriority) {
+        priorityRequests += now() to priority
+    }
 
     override suspend fun discoverServices(peripheral: BluetoothPeripheral, serviceUUIDs: List<Uuid>) {
         scope.launch {
@@ -339,6 +344,11 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         writeType: CharacteristicWriteType,
     ): CharacteristicWriteResult {
         if (!connected) return CharacteristicWriteResult.Disconnected
+        // As in 3.8.1: a write without response answers Backpressured exactly while its capability is not ready, so
+        // a test makes a link congested by setting `ready` to false and nothing else.
+        if (characteristicWriteCapabilities.value[CharacteristicWriteKey(peripheral.uuid, writeType)]?.ready == false) {
+            return CharacteristicWriteResult.Backpressured
+        }
         if (appRunning && !answered && characteristic.uuid == GattProfile.RX) {
             answered = true
             val tx = database().services.first { it.uuid == GattProfile.SERVICE }.characteristics.first { it.uuid == GattProfile.TX }
