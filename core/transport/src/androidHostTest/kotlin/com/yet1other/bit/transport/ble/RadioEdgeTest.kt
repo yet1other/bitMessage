@@ -158,6 +158,61 @@ class RadioEdgeTest {
     }
 
     @Test
+    fun aLongTransferStaysAtHighUntilItEnds() = runTest {
+        val phone = readyCentral()
+        repeat(50) { // a segment every 200 ms for 10 s
+            assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10)))
+            advanceTimeBy(200)
+        }
+
+        // One HIGH for the whole transfer: no BALANCED 5 s after it was raised, and no flapping back and forth.
+        assertEquals(listOf(ConnectionPriority.High), phone.priorities())
+        advanceTimeBy(6_000)
+        assertEquals(listOf(ConnectionPriority.High, ConnectionPriority.Balanced), phone.priorities())
+    }
+
+    @Test
+    fun aBurstSpreadOverNearlyASecondRaisesThePriority() = runTest {
+        val phone = readyCentral()
+        repeat(BURST) {
+            assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10)))
+            advanceTimeBy(180) // the sixth segment 900 ms after the first
+        }
+
+        // Pins the window from below: a window much shorter than 1 s would miss this burst.
+        assertEquals(listOf(ConnectionPriority.High), phone.priorities())
+    }
+
+    @Test
+    fun aSteadyTrickleBelowTheBurstRateNeverRaisesThePriority() = runTest {
+        val phone = readyCentral()
+        repeat(20) { // a segment every 300 ms for 6 s: at most 4 within any 1 s window
+            assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10)))
+            advanceTimeBy(300)
+        }
+
+        // Pins the window from above: a 15 s window would count all 20 and ask for HIGH.
+        assertEquals(emptyList<ConnectionPriority>(), phone.priorities())
+    }
+
+    @Test
+    fun notificationsDuringSetupLeaveThePriorityAlone() = runTest {
+        val phone = Central(this)
+        // The peer's frames come while our setup is still in its subscribe (device run V1 B4); they are held.
+        phone.engine.helloOnSubscribe = true
+        phone.engine.subscribeResultMs = 1_000
+        phone.engine.remoteHello = List(BURST + 2) { byteArrayOf(it.toByte()) }
+        phone.radio.connect(remote)
+        advanceTimeBy(3_000)
+
+        assertTrue(phone.events.any { it is RadioEvent.CentralReady }, "${phone.events}")
+        assertEquals(BURST + 2, phone.events.count { it is RadioEvent.SegmentReceived }, "${phone.events}")
+        // All GATT work ends before the first frame (architecture §8.1): no request while the setup runs, and the
+        // held frames are no burst once they go out after CentralReady.
+        assertEquals(emptyList<ConnectionPriority>(), phone.priorities())
+    }
+
+    @Test
     fun aLinkUpAloneLeavesThePriorityAlone() = runTest {
         val phone = readyCentral()
         // What a link-up sends within its first second (LINK_HELLO, a keepalive, the first acks), one short of a burst.
