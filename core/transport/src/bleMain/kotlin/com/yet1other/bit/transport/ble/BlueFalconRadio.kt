@@ -249,8 +249,8 @@ class BlueFalconRadio(
                     // A timeout is a failure; any other cancellation (the link went away) is not reported again.
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
                     val reason = if (e is ServiceMissing) RadioEvent.GattFailed.SERVICE_MISSING else e::class.simpleName ?: "setup"
+                    // The type only: an exception's text can carry the device address (review R6, finding 6).
                     Log.w(TAG, "central setup failed: $reason")
-                    Log.d(TAG, "central setup failed: ${e.message}")
                     stateLock.withLock { centrals.remove(ref.id) }
                     runCatching { engine.disconnect(target) }
                     emit(RadioEvent.GattFailed(ref, reason))
@@ -326,7 +326,7 @@ class BlueFalconRadio(
             val tx = current(p, GattProfile.TX) ?: error("tx missing")
             val failure = when (val sub = engine.setNotificationSubscription(p, tx, enabled = true)) {
                 is NotificationSubscriptionResult.Updated -> if (sub.enabled) return else "notifications not enabled"
-                is NotificationSubscriptionResult.Failed -> "subscription failed: ${sub.cause?.let { it::class.simpleName + " " + it.message }}"
+                is NotificationSubscriptionResult.Failed -> "subscription failed: ${sub.cause?.let { it::class.simpleName }}"
                 NotificationSubscriptionResult.Disconnected -> error("disconnected")
                 NotificationSubscriptionResult.Unsupported -> error("subscription unsupported")
             }
@@ -418,10 +418,9 @@ class BlueFalconRadio(
      * [priorityRequestLine] for the device-run scripts (`report.py`).
      */
     private fun requestPriority(connection: CentralConnection, priority: ConnectionPriority) {
-        val peer = connection.peripheral.uuid
         runCatching { engine.requestConnectionPriority(connection.peripheral, priority) }
-            .onSuccess { Log.i(TAG, priorityRequestLine(priority, peer, failure = null)) }
-            .onFailure { Log.w(TAG, priorityRequestLine(priority, peer, it)) }
+            .onSuccess { Log.i(TAG, priorityRequestLine(priority, failure = null)) }
+            .onFailure { Log.w(TAG, priorityRequestLine(priority, it)) }
     }
 
     private fun current(p: BluetoothPeripheral, uuid: Uuid): BluetoothCharacteristic? =
@@ -636,6 +635,8 @@ class BlueFalconRadio(
             val epoch = peripheral.notificationReadinessState.value
             when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
                 if (it is CancellationException) currentCoroutineContext().ensureActive()
+                Log.w(TAG, "notify threw, hung up: ${it::class.simpleName}")
+                hangUp(session) // as for NotificationResult.Failed: the central reconnects (review R5-9)
                 return WriteResult.Failed(it::class.simpleName ?: "notify")
             }) {
                 NotificationResult.Sent -> return WriteResult.Sent
@@ -832,12 +833,13 @@ class BlueFalconRadio(
 
 /**
  * The log line of one connection priority request, in a fixed format for the device-run scripts (`report.py`):
- * `priority request <HIGH|BALANCED|LOW> peer=<address> call=<ok|threw> [error=<class>]`.
+ * `priority request <HIGH|BALANCED|LOW> call=<ok|threw> [error=<class>]`. No device address: device identifiers are
+ * never logged.
  * `call=ok` only says that Blue Falcon's call returned: 3.8.1 drops Android's own answer
  * (`BluetoothGatt.requestConnectionPriority`), so it says neither that Android took the request nor that the
  * connection interval changed. Android's own log, or the throughput, shows that.
  */
-internal fun priorityRequestLine(priority: ConnectionPriority, peer: String, failure: Throwable?): String {
+internal fun priorityRequestLine(priority: ConnectionPriority, failure: Throwable?): String {
     val call = if (failure == null) "call=ok" else "call=threw error=${failure::class.simpleName}"
-    return "priority request ${priority.name.uppercase()} peer=$peer $call"
+    return "priority request ${priority.name.uppercase()} $call"
 }

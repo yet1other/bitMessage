@@ -247,18 +247,19 @@ class RadioEdgeTest {
     @Test
     fun aPriorityRequestLogsOneLineInTheScriptsFormat() {
         assertEquals(
-            "priority request HIGH peer=${FakeEngine.REMOTE} call=ok",
-            priorityRequestLine(ConnectionPriority.High, FakeEngine.REMOTE, failure = null),
+            "priority request HIGH call=ok",
+            priorityRequestLine(ConnectionPriority.High, failure = null),
         )
         assertEquals(
-            "priority request BALANCED peer=${FakeEngine.REMOTE} call=threw error=IllegalStateException",
-            priorityRequestLine(ConnectionPriority.Balanced, FakeEngine.REMOTE, IllegalStateException("refused")),
+            "priority request BALANCED call=threw error=IllegalStateException",
+            priorityRequestLine(ConnectionPriority.Balanced, IllegalStateException("refused")),
         )
-        // The pattern the scripts match; a change here is a change to report.py too.
-        val scripts = Regex("""priority request (HIGH|BALANCED|LOW) peer=\S+ call=(ok|threw)( error=\S+)?""")
+        // The pattern the scripts match; a change here is a change to report.py too. No device address: device
+        // identifiers are never logged.
+        val scripts = Regex("""priority request (HIGH|BALANCED|LOW) call=(ok|threw)( error=\S+)?""")
         ConnectionPriority.entries.forEach { priority ->
-            assertTrue(scripts.matches(priorityRequestLine(priority, FakeEngine.REMOTE, null)), "$priority")
-            assertTrue(scripts.matches(priorityRequestLine(priority, FakeEngine.REMOTE, RuntimeException())), "$priority")
+            assertTrue(scripts.matches(priorityRequestLine(priority, null)), "$priority")
+            assertTrue(scripts.matches(priorityRequestLine(priority, RuntimeException())), "$priority")
         }
     }
 

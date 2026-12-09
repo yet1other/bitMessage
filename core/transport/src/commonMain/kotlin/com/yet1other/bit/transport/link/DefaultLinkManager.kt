@@ -412,9 +412,11 @@ class DefaultLinkManager(
                     Log.w(TAG, "debug: stuck reopen forced, the neighbor's LINK_HELLO is ignored ($stuckReopenDrops since armed)")
                     return
                 }
-                if (!stuckReopenIdleLogged) {
+                if (stuckReopenDrops == 0 && !stuckReopenIdleLogged) {
                     // Armed, but the neighbor sent no mesh frame first: a link-up like any other, nothing is forced.
-                    // A forced run needs the neighbor sending when the link drops (review R5, finding 3).
+                    // A forced run needs the neighbor sending when the link drops (review R5, finding 3). Only until
+                    // the first forced drop: the fresh connection that recovers from it is this case too, and a line
+                    // there would void a valid run (review R6, finding 1).
                     stuckReopenIdleLogged = true
                     Log.w(TAG, "debug: stuck reopen armed, but no mesh frame came first: this LINK_HELLO is taken, nothing forced")
                 }

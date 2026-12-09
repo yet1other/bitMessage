@@ -177,11 +177,15 @@ internal class FakeServer : BlueFalconPeripheral {
         /** How long a notify stays in flight before it returns (a cancellable wait, as Blue Falcon's own). */
         var notifyInFlightMs = 0L
 
+        /** Thrown by the next notify, then cleared (a library error instead of a result). */
+        var notifyThrows: Throwable? = null
+
         val open get() = state.value == SessionState.Active
 
         override suspend fun notify(characteristic: GattCharacteristicId, value: ByteArray, mode: NotificationMode): NotificationResult {
             if (!open) return NotificationResult.Disconnected
             if (characteristic !in subscriptions.value) return NotificationResult.Unsupported
+            notifyThrows?.let { notifyThrows = null; throw it }
             strandedBy[id.value]?.let { if (it !== this) return NotificationResult.Failed(strandedLaneFailure()) }
             failNextNotify?.let { failNextNotify = null; return NotificationResult.Failed(it) }
             if (busy) return NotificationResult.Busy
@@ -362,12 +366,17 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         return CharacteristicWriteResult.Sent
     }
 
+    /** Every subscription fails with this cause: answered as `Failed`, or thrown when [subscriptionThrows]. */
+    var subscriptionFailure: Throwable? = null
+    var subscriptionThrows = false
+
     override suspend fun setNotificationSubscription(
         peripheral: BluetoothPeripheral,
         characteristic: BluetoothCharacteristic,
         enabled: Boolean,
     ): NotificationSubscriptionResult {
         if (!connected) return NotificationSubscriptionResult.Disconnected
+        subscriptionFailure?.let { if (subscriptionThrows) throw it else return NotificationSubscriptionResult.Failed(it) }
         if (enabled && helloOnSubscribe && appRunning && characteristic.uuid == GattProfile.TX && !answered) {
             answered = true
             remoteHello.forEach { characteristicNotifications.emit(CharacteristicNotification(peripheral, characteristic, it)) }

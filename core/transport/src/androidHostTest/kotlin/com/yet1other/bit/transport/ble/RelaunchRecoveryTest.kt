@@ -3,6 +3,7 @@ package com.yet1other.bit.transport.ble
 import com.yet1other.bit.common.bytes.Decoded
 import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
+import com.yet1other.bit.transport.CapturedLog
 import com.yet1other.bit.transport.Channel
 import com.yet1other.bit.transport.InboundFrame
 import com.yet1other.bit.transport.LinkUpEvent
@@ -377,6 +378,35 @@ class RelaunchRecoveryTest {
 
     // --- review R5-8: a reopen drops the old writer while its write is in flight ------------------------------
 
+    // --- review R5-9: a notify that throws ends the connection too, not only the link ------------------------
+
+    @Test
+    fun aNotifyThatThrowsHangsUpSoTheCentralLinksAgain() = runTest {
+        val pixel = ServerPhone(this)
+        val session = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, session)
+        advanceTimeBy(500)
+        val first = assertNotNull(pixel.links.links.value.keys.singleOrNull(), "no link")
+        session.notifyThrows = IllegalStateException("library error")
+        pixel.links.send(first, Channel.Mesh, ByteArray(20), TrafficClass.Directed)
+        advanceTimeBy(100)
+
+        // The central as its link machine drives it: a hang-up makes it connect again and send its LINK_HELLO;
+        // otherwise it still counts its link Ready and writes its next mesh frame on the old session.
+        if (session.connected) {
+            centralSends(pixel.server, session, Channel.Mesh, ByteArray(20) { 9 })
+        } else {
+            connectAsCentral(pixel.server, pixel.server.accept(ADDRESS), nonce = 2)
+        }
+        val start = currentTime
+        while (currentTime < start + 2_000 && pixel.links.links.value.isEmpty()) advanceTimeBy(50)
+
+        // Before: the writer ended our link but the connection stayed, so the central's frames found no link
+        // until its 45 s silence check.
+        assertFalse(session.connected, "not hung up")
+        assertTrue(pixel.links.links.value.isNotEmpty(), "no new link within 2 s of the central's next write")
+    }
+
     @Test
     fun aReopenWhileANotifyIsInFlightKeepsTheReopenedLink() = runTest {
         val pixel = ServerPhone(this)
@@ -427,6 +457,29 @@ class RelaunchRecoveryTest {
         val reopened = assertNotNull(pixel.links.links.value.keys.singleOrNull(), "no link 1 s after the reopen")
         assertTrue(reopened != first)
         assertEquals(1, pixel.engine.connections.size, "the connection was hung up")
+    }
+
+    // --- review R6, finding 6: an exception's text can carry the device address ------------------------------
+
+    @Test
+    fun aFailedCentralSetupLogsNoDeviceAddress() = runTest {
+        for (thrown in listOf(false, true)) {
+            val log = CapturedLog()
+            log.capture {
+                val phone = CentralPhone(this)
+                phone.engine.appRunning = true
+                phone.engine.subscriptionFailure = IllegalStateException("GATT error 133 for $MAC")
+                phone.engine.subscriptionThrows = thrown
+                phone.radio.connect(RadioDeviceRef.Remote(FakeEngine.REMOTE))
+                advanceTimeBy(10_000)
+                assertTrue(phone.events.any { it.second is RadioEvent.GattFailed }, "${phone.events}")
+            }
+
+            // Before: "retrying the subscription: subscription failed: IllegalStateException GATT error 133 for ..."
+            // and "central setup failed: <the exception's text>".
+            assertTrue(log.lines.any { "central setup failed" in it }, "${log.lines}")
+            assertTrue(log.lines.none { MAC in it }, "thrown=$thrown: ${log.lines.filter { MAC in it }}")
+        }
     }
 
     // --- R3 (V1 B4): the peer's LINK_HELLO comes before our central setup ends -------------------------------
@@ -834,6 +887,7 @@ class RelaunchRecoveryTest {
 
     private companion object {
         const val ADDRESS = "42:2C:2E:34:23:6A"
+        const val MAC = "42:2C:2E:34:23:6A" // the example from review R6, finding 6
         const val ADDRESS_2 = "5A:11:0C:7E:01:02"
         const val ADDRESS_3 = "5A:11:0C:7E:01:03"
         const val ADDRESS_4 = "5A:11:0C:7E:01:04"

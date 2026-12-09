@@ -1,5 +1,6 @@
 package com.yet1other.bit.transport.link
 
+import com.yet1other.bit.transport.CapturedLog
 import com.yet1other.bit.transport.Channel
 import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkUpEvent
@@ -82,6 +83,25 @@ class LinkLivenessTest {
         val at = assertNotNull(recovered, "no recovery in 60 s after the drop")
         assertTrue(at - droppedAt < 10_000, "recovered ${at - droppedAt} ms after the drop")
         assertEquals(2, pair.air.connects, "not recovered through the iPhone's hello timeout and a fresh connection")
+    }
+
+    @Test
+    fun aForcedRunLogsItsDropsAndNoIdleLineForTheRecoveringConnection() = runTest {
+        val log = CapturedLog()
+        log.capture {
+            val pair = linkedPair { peripheral.hold = PairAir.Hold.Retrack }
+            pair.peripheral.links.debugForceStuckReopen(true)
+            pair.central.sendEvery(300)
+            advanceTimeBy(2_000)
+            pair.peripheral.links.disconnectAll()
+            assertNotNull(waitFor(60_000) { pair.air.connects == 2 && pair.central.ready() != null && pair.peripheral.ready() != null })
+            advanceTimeBy(5_000)
+        }
+
+        // Before (review R6, finding 1): the fresh connection's LINK_HELLO, taken with no mesh frame first, logged the
+        // "armed, but no mesh frame came first" line, and the device-run script voided this valid forced run.
+        assertTrue(log.lines.any { "debug: stuck reopen forced" in it }, "no forced drop: ${log.lines}")
+        assertTrue(log.lines.none { "debug: stuck reopen armed, but no mesh frame came first" in it }, "${log.lines.filter { "debug:" in it }}")
     }
 
     // --- decision item 2: the roles inverted (a stuck Android central, an iPhone peripheral that reopens) -----
@@ -295,6 +315,10 @@ class LinkLivenessTest {
         val delivered = pair.peripheral.inbound.count { it.first > stableSince + 1_000 }
         assertTrue(delivered > 150, "traffic did not flow after the recovery: $delivered frames in 20 s")
         println("R5-6 recovery: stable ${stableSince - injectedAt} ms after the HELLO, connections ${pair.air.connects}; $ready")
+        // The pair lives in backgroundScope: stop it, or every later phase also runs the earlier pairs (on iOS the
+        // sweep then outran runTest's 60 s wall-clock limit).
+        pair.central.links.stop()
+        pair.peripheral.links.stop()
     }
 
     @Test
