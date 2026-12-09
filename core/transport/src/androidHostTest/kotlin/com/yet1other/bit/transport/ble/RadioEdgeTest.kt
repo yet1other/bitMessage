@@ -4,9 +4,11 @@ import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.transport.radio.RadioDeviceRef
 import com.yet1other.bit.transport.radio.RadioEvent
 import com.yet1other.bit.transport.radio.WriteResult
+import dev.bluefalcon.core.CharacteristicNotification
 import dev.bluefalcon.core.CharacteristicWriteCapability
 import dev.bluefalcon.core.CharacteristicWriteKey
 import dev.bluefalcon.core.CharacteristicWriteType
+import dev.bluefalcon.core.ConnectionPriority
 import dev.bluefalcon.peripheral.GattCharacteristicId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -22,7 +24,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * BlueFalconRadio at the edge to the platform: how long one segment may wait (review 2026-12-09, finding 4).
+ * BlueFalconRadio at the edge to the platform: how long one segment may wait (review 2026-12-09, finding 4) and the
+ * connection priority of a central (finding 6).
  * Same Blue Falcon 3.8.1 model as [RelaunchRecoveryTest].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -94,6 +97,53 @@ class RadioEdgeTest {
         assertFalse(session.connected, "the congested central is still connected")
     }
 
+    // --- finding 6: HIGH while a burst runs, BALANCED when idle ----------------------------------------------
+
+    @Test
+    fun aBurstOfWritesRaisesThePriorityAndIdleLowersIt() = runTest {
+        val phone = readyCentral()
+        repeat(3) { assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10))) }
+
+        // Before: Android kept the connection at BALANCED (no request at all).
+        assertEquals(listOf(ConnectionPriority.High), phone.priorities())
+        advanceTimeBy(4_000)
+        assertEquals(listOf(ConnectionPriority.High), phone.priorities(), "lowered while the link was busy a moment ago")
+        advanceTimeBy(2_000)
+        assertEquals(listOf(ConnectionPriority.High, ConnectionPriority.Balanced), phone.priorities())
+    }
+
+    @Test
+    fun aBurstOfNotificationsRaisesThePriority() = runTest {
+        val phone = readyCentral()
+        val tx = FakeCharacteristic(GattProfile.TX) { null }
+        repeat(3) { phone.engine.characteristicNotifications.emit(CharacteristicNotification(FakeDevice(FakeEngine.REMOTE), tx, byteArrayOf(1))) }
+        advanceTimeBy(100)
+
+        assertEquals(listOf(ConnectionPriority.High), phone.priorities())
+    }
+
+    @Test
+    fun keepalivesAloneLeaveThePriorityAlone() = runTest {
+        val phone = readyCentral()
+        repeat(3) {
+            phone.radio.write(remote, ByteArray(10)) // one LINK_KEEPALIVE segment after 20 s idle
+            advanceTimeBy(20_000)
+        }
+
+        assertEquals(emptyList<ConnectionPriority>(), phone.priorities())
+    }
+
+    @Test
+    fun aConnectionThatEndsAtHighIsNotLoweredAfterwards() = runTest {
+        val phone = readyCentral()
+        repeat(3) { phone.radio.write(remote, ByteArray(10)) }
+        phone.engine.killApp()
+        advanceTimeBy(10_000)
+
+        // The BALANCED request would go to a connection that no longer exists (or to the next one on that address).
+        assertEquals(listOf(ConnectionPriority.High), phone.priorities())
+    }
+
     // --- the phone ---------------------------------------------------------------------------------------------
 
     private class Central(test: TestScope) {
@@ -106,6 +156,8 @@ class RadioEdgeTest {
             test.backgroundScope.launch { radio.events.collect { events += it } }
             test.runCurrent()
         }
+
+        fun priorities(): List<ConnectionPriority> = engine.priorityRequests.map { it.second }
     }
 
     /** Our phone as a central with its connection to [FakeEngine.REMOTE] set up (CentralReady out). */

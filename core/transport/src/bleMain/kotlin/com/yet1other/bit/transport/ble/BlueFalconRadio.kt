@@ -17,6 +17,7 @@ import dev.bluefalcon.core.BluetoothPeripheralState
 import dev.bluefalcon.core.CharacteristicWriteKey
 import dev.bluefalcon.core.CharacteristicWriteResult
 import dev.bluefalcon.core.CharacteristicWriteType
+import dev.bluefalcon.core.ConnectionPriority
 import dev.bluefalcon.core.NotificationSubscriptionResult
 import dev.bluefalcon.core.ScanConfig
 import dev.bluefalcon.core.ServiceDiscoveryPhase
@@ -115,6 +116,13 @@ class BlueFalconRadio(
 
         /** Notifications that came before CentralReady was emitted; null once it was (guarded by centralEmitLock). */
         var early: ArrayList<ByteArray>? = ArrayList()
+
+        // Connection priority (guarded by stateLock): see [traffic].
+        var highPriority = false
+        var burstStartMs = 0L
+        var burstSegments = 0
+        var lastTrafficMs = 0L
+        var priorityWatch: Job? = null
     }
 
     private class ServerSession(val session: PeripheralSession) {
@@ -338,6 +346,7 @@ class BlueFalconRadio(
      */
     private suspend fun centralNotified(uuid: String, bytes: ByteArray) = centralEmitLock.withLock {
         val connection = stateLock.withLock { centrals[uuid] } ?: return@withLock
+        traffic(connection)
         val early = connection.early
         when {
             early == null -> emit(RadioEvent.SegmentReceived(RadioDeviceRef.Remote(uuid), bytes))
@@ -356,12 +365,61 @@ class BlueFalconRadio(
             early.forEach { emit(RadioEvent.SegmentReceived(ref, it)) }
         }
 
+    /**
+     * One segment to or from the central [connection]. Android starts a connection at BALANCED (an event every
+     * 30-50 ms), which caps the segments per second; the central asks for HIGH (7.5-15 ms) once a burst runs,
+     * [PRIORITY_BURST_SEGMENTS] segments within [PRIORITY_BURST_WINDOW_MS], and for BALANCED again after
+     * [PRIORITY_IDLE_MS] without a segment (review 2026-12-09, finding 6). A lone keepalive is no burst. Apple
+     * ignores the request (a no-op in Blue Falcon's Apple engine); a peripheral cannot ask on either platform.
+     * The engine call does not suspend, so it is made under [stateLock], in the order the decisions are taken.
+     */
+    private suspend fun traffic(connection: CentralConnection) {
+        val now = clock.nowMs()
+        stateLock.withLock {
+            // Only after setup: all GATT work ends before the first frame (architecture §8.1).
+            if (!connection.ready || centrals[connection.peripheral.uuid] !== connection) return
+            connection.lastTrafficMs = now
+            if (connection.highPriority) return
+            if (now - connection.burstStartMs > PRIORITY_BURST_WINDOW_MS) {
+                connection.burstStartMs = now
+                connection.burstSegments = 0
+            }
+            if (++connection.burstSegments < PRIORITY_BURST_SEGMENTS) return
+            connection.highPriority = true
+            requestPriority(connection, ConnectionPriority.High)
+            connection.priorityWatch = scope.launch { lowerWhenIdle(connection) }
+        }
+    }
+
+    private suspend fun lowerWhenIdle(connection: CentralConnection) {
+        while (true) {
+            val leftMs = stateLock.withLock {
+                val left = connection.lastTrafficMs + PRIORITY_IDLE_MS - clock.nowMs()
+                if (left <= 0) {
+                    connection.highPriority = false
+                    connection.burstSegments = 0
+                    if (centrals[connection.peripheral.uuid] === connection) requestPriority(connection, ConnectionPriority.Balanced)
+                }
+                left
+            }
+            if (leftMs <= 0) return
+            delay(leftMs.milliseconds)
+        }
+    }
+
+    /** Never throws: a refused request leaves the parameters as they are. */
+    private fun requestPriority(connection: CentralConnection, priority: ConnectionPriority) {
+        runCatching { engine.requestConnectionPriority(connection.peripheral, priority) }
+            .onFailure { Log.w(TAG, "connection priority $priority refused: ${it::class.simpleName}") }
+    }
+
     private fun current(p: BluetoothPeripheral, uuid: Uuid): BluetoothCharacteristic? =
         p.services.firstOrNull { it.uuid == GattProfile.SERVICE }?.characteristics?.firstOrNull { it.uuid == uuid }
 
     private suspend fun centralGone(uuid: String) {
         val connection = stateLock.withLock { centrals.remove(uuid) } ?: return
         connection.setup?.cancel()
+        connection.priorityWatch?.cancel()
         emit(RadioEvent.Disconnected(RadioDeviceRef.Remote(uuid)))
     }
 
@@ -494,6 +552,7 @@ class BlueFalconRadio(
     private suspend fun writeCentral(ref: RadioDeviceRef.Remote, segment: ByteArray): WriteResult {
         val connection = stateLock.withLock { centrals[ref.id] } ?: return WriteResult.Disconnected
         if (!stateLock.withLock { connection.ready }) return WriteResult.Disconnected
+        traffic(connection)
         val result = tryWriteCentral(ref, connection, segment)
         if (result is WriteResult.Failed) {
             Log.w(TAG, "write failed, hanging up: ${result.reason}")
@@ -726,6 +785,9 @@ class BlueFalconRadio(
         const val RESTART_RETRY_MS = 1_000L
         const val MAX_EARLY_SEGMENTS = 32
         const val SUBSCRIPTION_WAIT_MS = 1_000L
+        const val PRIORITY_BURST_SEGMENTS = 3
+        const val PRIORITY_BURST_WINDOW_MS = 1_000L
+        const val PRIORITY_IDLE_MS = 5_000L
         val TX_ID = GattCharacteristicId(GattProfile.TX)
     }
 }

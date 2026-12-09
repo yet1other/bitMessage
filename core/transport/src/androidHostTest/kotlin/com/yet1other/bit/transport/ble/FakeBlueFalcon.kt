@@ -308,7 +308,12 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
         if (connected) BluetoothPeripheralState.Connected else BluetoothPeripheralState.Disconnected
 
     override fun retrievePeripheral(identifier: String): BluetoothPeripheral? = null
-    override fun requestConnectionPriority(peripheral: BluetoothPeripheral, priority: ConnectionPriority) = Unit
+    /** (time, priority) of each connection priority request. */
+    val priorityRequests = ArrayList<Pair<Long, ConnectionPriority>>()
+
+    override fun requestConnectionPriority(peripheral: BluetoothPeripheral, priority: ConnectionPriority) {
+        priorityRequests += now() to priority
+    }
 
     override suspend fun discoverServices(peripheral: BluetoothPeripheral, serviceUUIDs: List<Uuid>) {
         scope.launch {
