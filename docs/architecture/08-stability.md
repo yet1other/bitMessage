@@ -68,7 +68,7 @@ Not persisted on purpose: Noise sessions (no nonce reuse after a crash), dedup s
 
 | Queue | Bound | Full → |
 |---|---|---|
-| Owner inbox (each engine) | 1 024 events | drop + `inbox_drops{owner}`; link events also reset that link. |
+| Owner inbox (each engine) | 1 024 events | drop + `inbox_drops{owner}`; link events also reset that link. **Today:** drop + a warning log only (`ActorStateOwner.onDrop` in `DefaultLinkManager` and `DeliveryEngine`); no counter, no link reset. The reset is deferred until R4 and B1 + B2 are in, because it lives in `DefaultLinkManager` (review 2026-12-09, finding 10). |
 | Per-link Control | 16 frames | close link (protocol error) |
 | Per-link Mesh, own directed | 64 frames | `QueueFull` → message stays in Outbox (retried later) |
 | Per-link Mesh, relay/broadcast | 128 frames / 64 KiB | drop oldest relay frame + `queue_drops{relay}` |
@@ -94,6 +94,8 @@ the profile is Saver whatever the setting.
 - iOS: scan and advertise intervals are set by the OS; the profile controls scan on/off windows, announce
   interval and the link budget only.
 - Scan windows respect the 4-starts-per-30-s rule (§7.3).
+- Status 2026-12-09: no profile is implemented. Scan and advertise always run at LOW_LATENCY (`BlueFalconRadio`),
+  and the link budget is fixed. The table is the target (review 2026-12-09, finding 10).
 - Connection priority (Android central): HIGH while a burst runs (3 segments within 1 s), BALANCED after 5 s
   without a segment (`BlueFalconRadio`, review 2026-12-09, finding 6). Throughput at either priority is not
   measured yet; the profiles may later bound how long HIGH is held.
