@@ -504,8 +504,14 @@ class BlueFalconRadio(
         return result
     }
 
+    /**
+     * Waits for write readiness at most [WRITE_WAIT_BUDGET_MS] in all for one segment, then gives up: the link layer
+     * treats any result but Sent as the end of the link (review 2026-12-09, finding 4: 20 waits of 5 s held one
+     * segment up to 100 s, long after the hop-ack and silence timers above had fired).
+     */
     private suspend fun tryWriteCentral(ref: RadioDeviceRef.Remote, connection: CentralConnection, segment: ByteArray): WriteResult {
         val key = CharacteristicWriteKey(ref.id, CharacteristicWriteType.WithoutResponse)
+        val deadline = clock.nowMs() + WRITE_WAIT_BUDGET_MS
         repeat(MAX_WRITE_ATTEMPTS) {
             // Looked up per write for the same reason as in subscribe().
             val peripheral = stateLock.withLock { connection.peripheral }
@@ -515,8 +521,12 @@ class BlueFalconRadio(
             }.getOrElse { return WriteResult.Failed(it::class.simpleName ?: "write") }
             when (result) {
                 CharacteristicWriteResult.Sent -> return WriteResult.Sent
-                CharacteristicWriteResult.Backpressured -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
-                    engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
+                CharacteristicWriteResult.Backpressured -> {
+                    val leftMs = deadline - clock.nowMs()
+                    if (leftMs <= 0) return backpressured(WRITE_WAIT_BUDGET_MS)
+                    withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
+                        engine.characteristicWriteCapabilities.first { it[key]?.ready == true }
+                    }
                 }
                 CharacteristicWriteResult.Disconnected -> return WriteResult.Disconnected
                 is CharacteristicWriteResult.PayloadTooLarge -> return WriteResult.Failed("payload too large")
@@ -524,20 +534,35 @@ class BlueFalconRadio(
                 is CharacteristicWriteResult.Failed -> return WriteResult.Failed("write failed")
             }
         }
+        return backpressured(clock.nowMs() - (deadline - WRITE_WAIT_BUDGET_MS))
+    }
+
+    private fun backpressured(waitedMs: Long): WriteResult {
+        Log.w(TAG, "write not ready after $waitedMs ms, link given up")
         return WriteResult.Failed("backpressured")
     }
 
+    /** Busy waits share one budget per segment, as in [tryWriteCentral]. */
     private suspend fun notifySession(ref: RadioDeviceRef.Session, segment: ByteArray): WriteResult {
         val session = stateLock.withLock { sessions[ref.id]?.session } ?: return WriteResult.Disconnected
         var waitedForSubscription = false
+        val deadline = clock.nowMs() + WRITE_WAIT_BUDGET_MS
         repeat(MAX_WRITE_ATTEMPTS) {
             val epoch = peripheral.notificationReadinessState.value
             when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
                 return WriteResult.Failed(it::class.simpleName ?: "notify")
             }) {
                 NotificationResult.Sent -> return WriteResult.Sent
-                NotificationResult.Busy -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
-                    peripheral.notificationReadinessState.first { it != epoch }
+                NotificationResult.Busy -> {
+                    val leftMs = deadline - clock.nowMs()
+                    if (leftMs <= 0) {
+                        Log.w(TAG, "notify busy for $WRITE_WAIT_BUDGET_MS ms, hung up")
+                        hangUp(session)
+                        return WriteResult.Failed("busy")
+                    }
+                    withTimeoutOrNull(minOf(leftMs, READY_WAIT_MS).milliseconds) {
+                        peripheral.notificationReadinessState.first { it != epoch }
+                    }
                 }
                 NotificationResult.Disconnected -> return WriteResult.Disconnected
                 NotificationResult.Unsupported -> {
@@ -687,6 +712,12 @@ class BlueFalconRadio(
         const val SUBSCRIBE_RETRY_MS = 300L
         const val READY_WAIT_MS = 5_000L
         const val MAX_WRITE_ATTEMPTS = 20
+
+        /**
+         * All the waiting one segment may do (tune; the review asked for 5-10 s). A connection event comes every
+         * 7.5-50 ms, so a segment still not ready after 8 s means the link is stuck, not slow.
+         */
+        const val WRITE_WAIT_BUDGET_MS = 8_000L
         const val REQUESTED_MTU = 517
         const val DEFAULT_ATT_PAYLOAD = 20
         const val MAX_SEGMENT = 512
