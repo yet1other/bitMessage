@@ -118,7 +118,6 @@ class LinkReducerTest {
 
         val fresh = p.state.linkFor(session)!!
         assertTrue(fresh.id != stale.id)
-        assertEquals(LinkPhase.Ready, fresh.phase)
         assertEquals(1, p.state.links.size, "the stale link is gone")
         val effects = p.take()
         assertTrue(LinkEffect.DropLink(stale.id) in effects)
@@ -126,6 +125,178 @@ class LinkReducerTest {
 
         p.on(LinkEvent.Control(session, hello(high, nonce = 2)))
         assertEquals(fresh.id, p.state.linkFor(session)!!.id, "the same HELLO again changes nothing")
+    }
+
+    // --- ADR-031, B1: the confirmed reopen ---------------------------------------------------------------------
+
+    private fun reopenedPeripheral(): Pair<Run, LinkId> {
+        val p = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        p.on(LinkEvent.PeripheralReady(session, 100), LinkEvent.Control(session, hello(high, nonce = 1)))
+        p.on(LinkEvent.Control(session, hello(high, nonce = 2)))
+        return p to p.state.linkFor(session)!!.id
+    }
+
+    @Test
+    fun aReopenedLinkWaitsInHelloWithItsHelloTimeout() {
+        val (p, fresh) = reopenedPeripheral()
+
+        val link = p.state.links.getValue(fresh)
+        assertEquals(LinkPhase.Hello, link.phase, "Ready only on the neighbor's next frame")
+        assertEquals(high, link.neighbor)
+        assertTrue(LinkEffect.StartTimer(LinkTimer.HelloTimeout(fresh), 5_000) in p.take())
+        assertTrue(p.state.readyLinks.isEmpty())
+    }
+
+    @Test
+    fun theNeighborsNextFrameMakesAReopenedLinkReady() {
+        for (proof in listOf(LinkEvent.Control(session, ControlFrame.KeepAlive), LinkEvent.PeerFrame(session))) {
+            val (p, fresh) = reopenedPeripheral()
+            p.take()
+
+            p.on(proof)
+
+            assertEquals(LinkPhase.Ready, p.state.links.getValue(fresh).phase, "$proof")
+            val effects = p.take()
+            assertTrue(LinkEffect.CancelTimer(LinkTimer.HelloTimeout(fresh)) in effects, "$proof")
+            assertTrue(LinkEffect.SendKeepAlive(fresh) in effects, "$proof: our KEEPALIVE at Ready")
+        }
+    }
+
+    @Test
+    fun aReopenedLinkWithoutProofTimesOutAndBacksOff() {
+        val c = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        c.readyCentral(remote, neighbor = high)
+        c.on(LinkEvent.Control(remote, hello(high, nonce = 5)))
+        val fresh = c.state.linkFor(remote)!!.id
+        c.take()
+
+        c.on(LinkEvent.Timer(LinkTimer.HelloTimeout(fresh), 5_000))
+
+        assertNull(c.state.linkFor(remote))
+        val effects = c.take()
+        assertTrue(LinkEffect.Disconnect(remote) in effects)
+        assertTrue(effects.any { it is LinkEffect.StartTimer && it.timer is LinkTimer.BackoffDone }, "a central backs off: $effects")
+    }
+
+    @Test
+    fun theDuplicateRuleRunsWhenAReopenedLinkGoesReady() {
+        // Low (self) gets reopened by High on its peripheral link, and meanwhile its own central link to High is
+        // Ready. When the reopened link is confirmed, the tie-break keeps the central link (Low is the central).
+        val (q, _) = reopenedPeripheral()
+        q.readyCentral(remote, neighbor = high)
+        assertEquals(LinkPhase.Ready, q.state.linkFor(remote)!!.phase)
+        q.take()
+
+        q.on(LinkEvent.PeerFrame(session))
+
+        assertEquals(LinkPhase.Closing, q.state.linkFor(session)!!.phase, "the reopened link loses the tie-break at Ready")
+        assertTrue(q.take().any { it is LinkEffect.CloseLink && it.ref == session && it.reason == CloseReason.Duplicate })
+    }
+
+    @Test
+    fun aFurtherNewHelloOnAReopenedLinkIsAnsweredAndKeepsTheFirstDeadline() {
+        val (p, fresh) = reopenedPeripheral()
+        p.on(LinkEvent.Timer(LinkTimer.ReopenQuiet(session), 2_000)) // past the damping window (review R5-6)
+        p.take()
+
+        p.on(LinkEvent.Control(session, hello(high, nonce = 3)))
+
+        val link = p.state.linkFor(session)!!
+        assertEquals(fresh, link.id)
+        assertEquals(LinkPhase.Hello, link.phase)
+        assertEquals(List(16) { 3.toByte() }, link.peerNonce)
+        val effects = p.take()
+        assertEquals(
+            listOf(LinkEffect.OpenLink(fresh, session, 100), LinkEffect.StartTimer(LinkTimer.ReopenQuiet(session), LinkTimeouts.REOPEN_QUIET_MS)),
+            effects,
+            "our new HELLO goes out and the damping window opens again; the hello timeout is not restarted",
+        )
+    }
+
+    // --- review R5-6: reopen damping ---------------------------------------------------------------------------
+
+    @Test
+    fun aReopenOpensTheDampingWindowOfItsRef() {
+        val (p, _) = reopenedPeripheral()
+
+        assertEquals(setOf<RadioDeviceRef>(session), p.state.recentReopens)
+        assertTrue(LinkEffect.StartTimer(LinkTimer.ReopenQuiet(session), LinkTimeouts.REOPEN_QUIET_MS) in p.take())
+        p.on(LinkEvent.Timer(LinkTimer.ReopenQuiet(session), 2_000))
+        assertTrue(p.state.recentReopens.isEmpty())
+    }
+
+    @Test
+    fun aSecondReopenWithinTheWindowEndsTheLinkAsAHelloTimeoutDoes() {
+        // Peripheral: the reopened link was proved (Ready), then the neighbor's answer brings yet another nonce.
+        val (p, fresh) = reopenedPeripheral()
+        p.on(LinkEvent.PeerFrame(session))
+        assertEquals(LinkPhase.Ready, p.state.links.getValue(fresh).phase)
+        p.take()
+        p.on(LinkEvent.Control(session, hello(high, nonce = 3)))
+        assertNull(p.state.linkFor(session), "no third link")
+        assertTrue(LinkEffect.Disconnect(session) in p.take())
+        assertEquals(100, p.state.deadSessions[session], "dead here as after a hello timeout")
+
+        // Still waiting for proof: the same.
+        val (w, _) = reopenedPeripheral()
+        w.take()
+        w.on(LinkEvent.Control(session, hello(high, nonce = 3)))
+        assertNull(w.state.linkFor(session))
+        assertTrue(w.take().none { it is LinkEffect.OpenLink }, "no new HELLO of ours")
+
+        // Central: lost, back off, connect again.
+        val c = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        c.readyCentral(remote, neighbor = high)
+        c.on(LinkEvent.Control(remote, hello(high, nonce = 5)), LinkEvent.PeerFrame(remote))
+        c.take()
+        c.on(LinkEvent.Control(remote, hello(high, nonce = 6)))
+        assertNull(c.state.linkFor(remote))
+        val effects = c.take()
+        assertTrue(LinkEffect.Disconnect(remote) in effects)
+        assertTrue(effects.any { it is LinkEffect.StartTimer && it.timer is LinkTimer.BackoffDone }, "a central backs off: $effects")
+    }
+
+    @Test
+    fun everyLinkSendsOneKeepAliveWhenItBecomesReady() {
+        val c = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        c.readyCentral(remote, neighbor = high)
+        assertTrue(LinkEffect.SendKeepAlive(c.state.linkFor(remote)!!.id) in c.take())
+    }
+
+    // --- ADR-031, decision item 2: a peripheral link is dead here whatever the radio does -------------------
+
+    @Test
+    fun aPeripheralConnectionWhoseLinkTimedOutOpensANewLinkOnItsNextFrame() {
+        val p = run(self = low).on(LinkEvent.Start, LinkEvent.AdapterChanged(true))
+        p.on(LinkEvent.PeripheralReady(session, 100))
+        val first = p.state.linkFor(session)!!.id
+        p.on(LinkEvent.Timer(LinkTimer.HelloTimeout(first), 5_000))
+        assertNull(p.state.linkFor(session))
+        assertTrue(LinkEffect.Disconnect(session) in p.take())
+
+        // The hang-up did not take and the radio said nothing: the central's next frame opens a link.
+        p.on(LinkEvent.PeerFrame(session))
+        val second = p.state.linkFor(session)!!
+        assertEquals(LinkPhase.Hello, second.phase)
+        assertEquals(100, second.maxSegment)
+        assertTrue(LinkEffect.OpenLink(second.id, session, 100) in p.take())
+
+        // A LINK_HELLO on a dead connection is taken on the new link at once.
+        p.on(LinkEvent.Timer(LinkTimer.HelloTimeout(second.id), 10_000), LinkEvent.Control(session, hello(high, nonce = 4)))
+        assertEquals(LinkPhase.Ready, p.state.linkFor(session)!!.phase)
+
+        // A silent Ready peripheral link is dead here as well.
+        p.on(LinkEvent.Silent(session))
+        assertNull(p.state.linkFor(session))
+        p.on(LinkEvent.PeerFrame(session))
+        assertEquals(LinkPhase.Hello, p.state.linkFor(session)?.phase, "a silent peripheral link: the next frame opens a new one")
+
+        // The radio's Disconnected forgets the connection: a frame after it opens nothing.
+        p.on(LinkEvent.Timer(LinkTimer.HelloTimeout(p.state.linkFor(session)!!.id), 60_000))
+        assertTrue(session in p.state.deadSessions)
+        p.on(LinkEvent.Disconnected(session))
+        p.on(LinkEvent.PeerFrame(session))
+        assertNull(p.state.linkFor(session))
     }
 
     @Test

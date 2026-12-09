@@ -49,7 +49,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
@@ -512,7 +514,13 @@ class BlueFalconRadio(
             val rx = current(peripheral, GattProfile.RX) ?: return WriteResult.Disconnected
             val result = runCatching {
                 engine.writeCharacteristic(peripheral, rx, segment, CharacteristicWriteType.WithoutResponse)
-            }.getOrElse { return WriteResult.Failed(it::class.simpleName ?: "write") }
+            }.getOrElse {
+                // A cancelled writer (the link layer dropped the link) is no failed write: no hang-up, and no
+                // Disconnected from the dropped writer for the ref its successor now uses (review R5-8). A cancel
+                // that is not ours is a failed write.
+                if (it is CancellationException) currentCoroutineContext().ensureActive()
+                return WriteResult.Failed(it::class.simpleName ?: "write")
+            }
             when (result) {
                 CharacteristicWriteResult.Sent -> return WriteResult.Sent
                 CharacteristicWriteResult.Backpressured -> withTimeoutOrNull(READY_WAIT_MS.milliseconds) {
@@ -533,6 +541,7 @@ class BlueFalconRadio(
         repeat(MAX_WRITE_ATTEMPTS) {
             val epoch = peripheral.notificationReadinessState.value
             when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
+                if (it is CancellationException) currentCoroutineContext().ensureActive()
                 return WriteResult.Failed(it::class.simpleName ?: "notify")
             }) {
                 NotificationResult.Sent -> return WriteResult.Sent

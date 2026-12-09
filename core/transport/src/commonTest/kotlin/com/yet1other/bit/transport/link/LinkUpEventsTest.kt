@@ -254,7 +254,7 @@ class LinkUpEventsTest {
     }
 
     @Test
-    fun aReopenedLinkHasOnlyReady() = runTest {
+    fun aReopenedLinkHasGattReadyAtTheHelloAndReadyAtTheNeighborsNextFrame() = runTest {
         val phone = Phone(this)
         phone.on(1_000, RadioEvent.PeripheralReady(session, 100))
         phone.hello(1_100, session)
@@ -262,7 +262,8 @@ class LinkUpEventsTest {
 
         val nonce = ByteArray(ControlFrame.NONCE_SIZE) { 1 }
         phone.control(5_000, session, ControlFrame.Hello(1, 1, PeerId(2), nonce, 0, 2048))
+        phone.control(5_080, session, ControlFrame.KeepAlive) // ADR-031: the neighbor's KEEPALIVE at Ready
 
-        assertEquals(listOf(peripheral(2, Ready, 5_000)), phone.take())
+        assertEquals(listOf(peripheral(2, GattReady, 5_000), peripheral(2, Ready, 5_080)), phone.take())
     }
 }

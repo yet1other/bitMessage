@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 
 /** Queue bounds and liveness windows (architecture §8.1, §8.5). */
 data class LinkLimits(
@@ -73,6 +74,17 @@ class DefaultLinkManager(
     private val linkUpRecorder = LinkUpRecorder(clock)
     private var radioJob: Job? = null
 
+    /** Debug only, off unless a debug tool sets it: see [debugForceStuckReopen]. */
+    @Volatile
+    private var forceStuckReopen = false
+
+    /**
+     * Debug only, for the log: HELLOs the toggle lost since it was armed, and whether a HELLO passed it with no mesh
+     * frame first. Read and written by the readers; reset when the toggle is set (a benign race on a debug log).
+     */
+    private var stuckReopenDrops = 0
+    private var stuckReopenIdleLogged = false
+
     private val owner = ActorStateOwner(
         scope = scope,
         initial = LinkManagerState(self = self),
@@ -104,6 +116,13 @@ class DefaultLinkManager(
             val ref = state.value.links[link.id]?.ref ?: continue
             radio.disconnect(ref)
         }
+    }
+
+    override fun debugForceStuckReopen(enabled: Boolean) {
+        Log.w(TAG, "debug: stuck reopen ${if (enabled) "on" else "off"}")
+        stuckReopenDrops = 0
+        stuckReopenIdleLogged = false
+        forceStuckReopen = enabled
     }
 
     override fun send(link: LinkId, channel: Channel, frame: ByteArray, cls: TrafficClass, onWritten: (() -> Unit)?): SendResult {
@@ -172,6 +191,11 @@ class DefaultLinkManager(
             is LinkEffect.DropLink -> {
                 writers.value[effect.link]?.drop()
                 writers.update { it - effect.link }
+            }
+            is LinkEffect.SendKeepAlive -> {
+                // Queued before the link's state reaches anyone who could send (this runs on the owner coroutine),
+                // and Control goes before Mesh: the neighbor gets it before our first mesh frame (ADR-031).
+                writers.value[effect.link]?.enqueue(Channel.Control, ControlFrame.encode(ControlFrame.KeepAlive))
             }
             is LinkEffect.StartTimer -> {
                 val delay = if (effect.jitter) {
@@ -277,11 +301,31 @@ class DefaultLinkManager(
         }
     }
 
-    /** One radio ref's inbound side. Mesh frames wait (briefly) for the link to be Ready. */
+    /**
+     * One radio ref's inbound side. Mesh frames wait (briefly) for the link to be Ready. It relies on the ordering
+     * written in architecture §8.1, "Reader ordering": the radio emits `PeripheralReady` (or `CentralReady`) before
+     * that connection's segments, and the link owner and the readers run on one serial dispatcher. A change to
+     * either must revisit the wait below.
+     */
     private inner class LinkReader(val ref: RadioDeviceRef) {
         private val segments = KChannel<ByteArray>(SEGMENT_QUEUE)
         private val reassembler = SegmentReassembler()
         private var helloSeen = false
+
+        /**
+         * The Ready link a passed LINK_HELLO with a new nonce is about to replace (a reopen): until the reducer has
+         * taken that HELLO, frames behind it belong to the new link, not to this one.
+         */
+        private var replacedLink: LinkId? = null
+
+        /** ADR-031, B2: when the neighbor last sent a segment of a frame other than LINK_HELLO. */
+        private var lastLive = clock.nowMs()
+
+        /** Whether the frame being put together counts for liveness; decided by its first segment. */
+        private var liveFrame = true
+
+        /** Debug only ([debugForceStuckReopen]): the link on which the neighbor's last mesh frame came. */
+        private var meshOn: LinkId? = null
         private val job = scope.launch { run() }
 
         fun offer(bytes: ByteArray) {
@@ -295,25 +339,30 @@ class DefaultLinkManager(
 
         private suspend fun run() {
             while (true) {
-                val segment = withTimeoutOrNull(limits.silentAfterMs) { segments.receiveCatching() }
+                // ADR-031, B2: a deadline from the last frame other than LINK_HELLO, so a neighbor that only
+                // reconnects (a LINK_HELLO every few seconds, V2 D6) cannot keep a dead link alive.
+                val waitMs = (lastLive + limits.silentAfterMs - clock.nowMs()).coerceAtLeast(1)
+                val segment = withTimeoutOrNull(waitMs) { segments.receiveCatching() }
                 if (segment == null) {
                     owner.offer(LinkEvent.Silent(ref))
+                    lastLive = clock.nowMs()
                     continue
                 }
                 val bytes = segment.getOrNull() ?: return
+                Segments.startsHello(bytes)?.let { liveFrame = !it }
+                if (liveFrame) lastLive = clock.nowMs()
                 val frame = reassembler.add(bytes) ?: continue
                 when (frame.channel) {
                     Channel.Control -> when (val decoded = ControlFrame.decode(frame.bytes)) {
                         is Decoded.Ok -> when (val control = decoded.value) {
                             // Hop acks bypass the reducer: they change no link state.
-                            is ControlFrame.Ack -> state.value.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.let {
+                            is ControlFrame.Ack -> {
                                 helloUsed()
-                                hopAckFlow.emit(HopAck(it.id, control.packetIds, control.epoch))
+                                val link = readyLink()
+                                if (link == null || helloSeen) owner.offer(LinkEvent.PeerFrame(ref))
+                                if (link != null) hopAckFlow.emit(HopAck(link, control.packetIds, control.epoch))
                             }
-                            is ControlFrame.Hello -> {
-                                helloSeen = true
-                                owner.offer(LinkEvent.Control(ref, control))
-                            }
+                            is ControlFrame.Hello -> hello(control)
                             else -> {
                                 helloUsed()
                                 owner.offer(LinkEvent.Control(ref, control))
@@ -323,7 +372,11 @@ class DefaultLinkManager(
                     }
                     Channel.Mesh, Channel.Bulk -> {
                         helloUsed()
-                        val ready = state.value.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.id
+                        meshOn = state.value.linkFor(ref)?.id
+                        val ready = readyLink()
+                        // ADR-031, B1: a reopened link waits for this frame as proof. Report it before waiting, or
+                        // the wait would hold the very frame that makes the link Ready.
+                        if (ready == null || helloSeen) owner.offer(LinkEvent.PeerFrame(ref))
                         // Wait for Ready only behind a LINK_HELLO this reader has passed on (the reducer has not taken
                         // it yet). Without one, the frame belongs to a link the peer still counts as Ready and we do
                         // not: drop it. Waiting would hold the peer's LINK_HELLO queued behind it until our hello
@@ -336,8 +389,8 @@ class DefaultLinkManager(
                         // retry. Bulk has no sender before M7.
                         val link = ready ?: if (!helloSeen) null else withTimeoutOrNull(LinkTimeouts.HELLO_MS) {
                             state.first { s ->
-                                s.linkFor(ref).let { it == null || it.phase == LinkPhase.Ready || it.phase == LinkPhase.Closing }
-                            }.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.id
+                                s.linkFor(ref).let { it == null || it.phase == LinkPhase.Closing || isReady(it) }
+                            }.linkFor(ref)?.takeIf(::isReady)?.id
                         }
                         if (link == null) {
                             Log.d(TAG, "mesh frame before the link is Ready, dropped")
@@ -349,13 +402,42 @@ class DefaultLinkManager(
             }
         }
 
+        private fun hello(hello: ControlFrame.Hello) {
+            val current = state.value.linkFor(ref)
+            if (forceStuckReopen && current != null && current.phase == LinkPhase.Hello) {
+                if (current.id == meshOn) {
+                    // Debug: the neighbor's mesh frames came on this link before its LINK_HELLO, so it still counted
+                    // an old link Ready and this HELLO answers our HELLO from its reopen. Lose it, as V2 D6 did.
+                    stuckReopenDrops++
+                    Log.w(TAG, "debug: stuck reopen forced, the neighbor's LINK_HELLO is ignored ($stuckReopenDrops since armed)")
+                    return
+                }
+                if (!stuckReopenIdleLogged) {
+                    // Armed, but the neighbor sent no mesh frame first: a link-up like any other, nothing is forced.
+                    // A forced run needs the neighbor sending when the link drops (review R5, finding 3).
+                    stuckReopenIdleLogged = true
+                    Log.w(TAG, "debug: stuck reopen armed, but no mesh frame came first: this LINK_HELLO is taken, nothing forced")
+                }
+            }
+            helloSeen = true
+            replacedLink = current?.takeIf { it.phase == LinkPhase.Ready && it.peerNonce != hello.linkNonce.toList() }?.id
+            owner.offer(LinkEvent.Control(ref, hello))
+        }
+
+        private fun isReady(link: Link) = link.phase == LinkPhase.Ready && link.id != replacedLink
+
+        private fun readyLink(): LinkId? = state.value.linkFor(ref)?.takeIf(::isReady)?.id
+
         /**
          * A frame other than LINK_HELLO that finds the link Ready: the reducer has taken the HELLO passed before it.
          * Clearing the flag keeps a later link on this ref (a reopen, or a drop without a radio Disconnected) from
          * waiting behind a HELLO used up long ago, the V2 D6 stall (review R4, finding 2).
          */
         private fun helloUsed() {
-            if (helloSeen && state.value.linkFor(ref)?.phase == LinkPhase.Ready) helloSeen = false
+            if (helloSeen && readyLink() != null) {
+                helloSeen = false
+                replacedLink = null
+            }
         }
     }
 

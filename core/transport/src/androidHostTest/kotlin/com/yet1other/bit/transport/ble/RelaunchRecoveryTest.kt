@@ -8,6 +8,7 @@ import com.yet1other.bit.transport.InboundFrame
 import com.yet1other.bit.transport.LinkUpEvent
 import com.yet1other.bit.transport.LinkUpPhase
 import com.yet1other.bit.transport.PeerId
+import com.yet1other.bit.transport.TrafficClass
 import com.yet1other.bit.transport.frame.ControlFrame
 import com.yet1other.bit.transport.frame.SegmentReassembler
 import com.yet1other.bit.transport.frame.Segments
@@ -22,6 +23,7 @@ import dev.bluefalcon.peripheral.GattCharacteristicId
 import dev.bluefalcon.peripheral.GattCharacteristicWriteRequest
 import dev.bluefalcon.peripheral.GattServiceId
 import dev.bluefalcon.peripheral.PeripheralManagerState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -336,6 +338,95 @@ class RelaunchRecoveryTest {
         assertEquals(WriteResult.Failed("busy"), result)
         advanceTimeBy(100)
         assertFalse(session.connected, "the congested central is still connected")
+    }
+
+    // --- R5: the link layer cancels a writer (a reopen drops the stale link's writer) --------------------------
+
+    @Test
+    fun aCentralWriteCancelledInFlightDoesNotHangUp() = runTest {
+        val phone = CentralPhone(this)
+        phone.engine.appRunning = true
+        val ref = RadioDeviceRef.Remote(FakeEngine.REMOTE)
+        phone.radio.connect(ref)
+        advanceTimeBy(2_000)
+        assertTrue(phone.events.any { it.second is RadioEvent.CentralReady }, "${phone.events}")
+        phone.engine.writeInFlightMs = 30
+
+        val writer = backgroundScope.launch { phone.radio.write(ref, ByteArray(10)) }
+        advanceTimeBy(10) // the write is in flight
+        writer.cancel()
+        advanceTimeBy(1_000)
+
+        // Before: runCatching turned the cancellation into Failed, and a failed write hangs the connection up.
+        assertTrue(phone.events.none { it.second is RadioEvent.Disconnected }, "${phone.events}")
+        assertEquals(null, phone.engine.connections.last().second, "the connection was hung up")
+    }
+
+    @Test
+    fun aCentralWriteThatFailsWithACancelNotOursIsAFailedWrite() = runTest {
+        val phone = CentralPhone(this)
+        phone.engine.appRunning = true
+        val ref = RadioDeviceRef.Remote(FakeEngine.REMOTE)
+        phone.radio.connect(ref)
+        advanceTimeBy(2_000)
+        phone.engine.writeThrows = CancellationException("not ours")
+
+        // Before the hardening: the exception left the writer, which died silently on a Ready link.
+        assertEquals(WriteResult.Failed("CancellationException"), phone.radio.write(ref, ByteArray(10)))
+    }
+
+    // --- review R5-8: a reopen drops the old writer while its write is in flight ------------------------------
+
+    @Test
+    fun aReopenWhileANotifyIsInFlightKeepsTheReopenedLink() = runTest {
+        val pixel = ServerPhone(this)
+        val session = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, session)
+        advanceTimeBy(500)
+        val first = assertNotNull(pixel.links.links.value.keys.singleOrNull(), "no link")
+        session.notifyInFlightMs = 300
+        pixel.links.send(first, Channel.Mesh, ByteArray(20), TrafficClass.Directed)
+        advanceTimeBy(50) // our notify is in flight
+
+        // The central reconnected (an iPhone peripheral is not told): its new LINK_HELLO reopens our link, which
+        // drops the old writer in the middle of its notify; its KEEPALIVE is the proof.
+        centralSends(pixel.server, session, Channel.Control, ControlFrame.encode(hello(IPHONE, nonce = 2)))
+        advanceTimeBy(50)
+        centralSends(pixel.server, session, Channel.Control, ControlFrame.encode(ControlFrame.KeepAlive))
+        advanceTimeBy(1_000)
+
+        // Before: the cancelled notify returned Failed, the dropped writer offered Disconnected for the session,
+        // and that ended the reopened link.
+        val reopened = assertNotNull(pixel.links.links.value.keys.singleOrNull(), "no link 1 s after the reopen: ${pixel.radioEvents}")
+        assertTrue(reopened != first)
+        assertTrue(session.connected)
+    }
+
+    @Test
+    fun aReopenWhileACentralWriteIsInFlightKeepsTheReopenedLink() = runTest {
+        val pixel = CentralLinkPhone(this)
+        pixel.engine.appRunning = true
+        pixel.engine.advertise()
+        advanceTimeBy(2_000)
+        val first = assertNotNull(pixel.links.links.value.keys.singleOrNull(), "no link")
+        pixel.engine.writeInFlightMs = 300
+        pixel.links.send(first, Channel.Mesh, ByteArray(20), TrafficClass.Directed)
+        advanceTimeBy(50) // our write is in flight
+
+        val tx = FakeCharacteristic(GattProfile.TX) { null }
+        suspend fun peerSends(frame: ByteArray) = Segments.split(Channel.Control, frame, 182, 0).forEach {
+            pixel.engine.characteristicNotifications.emit(CharacteristicNotification(FakeDevice(FakeEngine.REMOTE), tx, it))
+        }
+        peerSends(ControlFrame.encode(hello(IPHONE, nonce = 8)))
+        advanceTimeBy(50)
+        peerSends(ControlFrame.encode(ControlFrame.KeepAlive))
+        advanceTimeBy(1_000)
+
+        // Before: the cancelled write returned Failed, the radio hung the connection up, and the dropped writer's
+        // Disconnected ended the reopened link.
+        val reopened = assertNotNull(pixel.links.links.value.keys.singleOrNull(), "no link 1 s after the reopen")
+        assertTrue(reopened != first)
+        assertEquals(1, pixel.engine.connections.size, "the connection was hung up")
     }
 
     // --- R3 (V1 B4): the peer's LINK_HELLO comes before our central setup ends -------------------------------
@@ -659,6 +750,17 @@ class RelaunchRecoveryTest {
             )
         }
     }
+
+    /** The other phone's central on [session] writes [frame] to `rx` (one segment frames: sequence 0). */
+    private suspend fun centralSends(server: FakeServer, session: FakeServer.Session, channel: Channel, frame: ByteArray) {
+        for (segment in Segments.split(channel, frame, 182, 0)) {
+            server.requests.emit(
+                GattCharacteristicWriteRequest(session, GattServiceId(GattProfile.SERVICE), GattCharacteristicId(GattProfile.RX), 0, segment, false, null),
+            )
+        }
+    }
+
+    private fun hello(peer: PeerId, nonce: Byte) = ControlFrame.Hello(1, 1, peer, ByteArray(ControlFrame.NONCE_SIZE) { nonce }, 0, Segments.MAX_FRAME)
 
     /**
      * The relaunched app as a central, as the link machine drives it: connect from [ADDRESS], wait 5 s for a

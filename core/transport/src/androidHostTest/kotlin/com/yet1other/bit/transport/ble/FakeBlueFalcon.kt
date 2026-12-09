@@ -174,6 +174,9 @@ internal class FakeServer : BlueFalconPeripheral {
         /** Every notify answers Busy (a congested link whose readiness never comes back). */
         var busy = false
 
+        /** How long a notify stays in flight before it returns (a cancellable wait, as Blue Falcon's own). */
+        var notifyInFlightMs = 0L
+
         val open get() = state.value == SessionState.Active
 
         override suspend fun notify(characteristic: GattCharacteristicId, value: ByteArray, mode: NotificationMode): NotificationResult {
@@ -182,6 +185,7 @@ internal class FakeServer : BlueFalconPeripheral {
             strandedBy[id.value]?.let { if (it !== this) return NotificationResult.Failed(strandedLaneFailure()) }
             failNextNotify?.let { failNextNotify = null; return NotificationResult.Failed(it) }
             if (busy) return NotificationResult.Busy
+            if (notifyInFlightMs > 0) delay(notifyInFlightMs)
             received += value.copyOf()
             return NotificationResult.Sent
         }
@@ -319,6 +323,15 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
     override suspend fun writeCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, value: String, writeType: Int?) = Unit
     override suspend fun writeCharacteristic(peripheral: BluetoothPeripheral, characteristic: BluetoothCharacteristic, value: ByteArray, writeType: Int?) = Unit
 
+    /**
+     * How long a write stays in flight before it returns. Blue Falcon on Android suspends a write without response
+     * until `onCharacteristicWrite` (a cancellable continuation), so a cancel can land inside the call.
+     */
+    var writeInFlightMs = 0L
+
+    /** Thrown by the next write (then cleared): a library failure, or a `CancellationException` not of our job. */
+    var writeThrows: Throwable? = null
+
     override suspend fun writeCharacteristic(
         peripheral: BluetoothPeripheral,
         characteristic: BluetoothCharacteristic,
@@ -334,6 +347,8 @@ internal class FakeEngine(override val scope: CoroutineScope, private val now: (
                 remoteHello.forEach { characteristicNotifications.emit(CharacteristicNotification(peripheral, tx, it)) }
             }
         }
+        writeThrows?.let { writeThrows = null; throw it }
+        if (writeInFlightMs > 0) delay(writeInFlightMs)
         return CharacteristicWriteResult.Sent
     }
 

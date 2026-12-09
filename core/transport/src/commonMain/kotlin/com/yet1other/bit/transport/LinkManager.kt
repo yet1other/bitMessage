@@ -28,8 +28,8 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
      * The timed steps of every link that comes up, for device tests and simulations. The last 64 are replayed to a
      * new collector. Use [LinkUpEvent.atMs], not the time of collection: AdvertisementSeen is published together
      * with the ConnectStarted it led to, and is absent when that connect used a sighting from before the link loss.
-     * A neighbor that sends a new LINK_HELLO on a Ready link opens a new link with only Ready: we do not see the
-     * GATT setup of that reconnect.
+     * A neighbor that sends a new LINK_HELLO on a Ready link opens a new link (a reopen) with GattReady at that HELLO
+     * and Ready on the neighbor's next frame (ADR-031): we do not see the GATT setup of that reconnect.
      */
     val linkUps: Flow<LinkUpEvent>
 
@@ -47,6 +47,15 @@ interface LinkManager : StateOwner<LinkManagerState, LinkEvent> {
      * Debug tools only (the device-test link drop); scanning and reconnecting go on as after any loss.
      */
     fun disconnectAll()
+
+    /**
+     * Debug tools only (the forced V2 D6 run, ADR-031 decision item 1). While [enabled], this phone loses the
+     * neighbor's LINK_HELLO when the neighbor's mesh frames came first on the same link, which is the HELLO the
+     * neighbor sends from its reopen path when it still counted an old link Ready. The neighbor's reopened link then
+     * gets no proof and must recover by itself (its 5 s hello timeout, then a fresh connection). Off by default,
+     * and nothing changes while off. Not persisted: a new link manager (an app restart) starts with it off.
+     */
+    fun debugForceStuckReopen(enabled: Boolean) {}
 }
 
 /** Creates the link manager of one runtime run: the identity is known only after the vault opened. */

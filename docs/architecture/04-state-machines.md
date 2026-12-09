@@ -44,6 +44,9 @@ stateDiagram-v2
   The new one sends our LINK_HELLO and stays in Hello until the neighbor's first frame other than LINK_HELLO (its
   LINK_KEEPALIVE at Ready), within 5 s. Otherwise it backs off like any hello timeout; on a peripheral the link is
   dead locally even if the radio does not close. Every link sends one LINK_KEEPALIVE when it becomes Ready.
+- **Reopen damping** (ADR-031 item 5): a further reopening LINK_HELLO (a new nonce on a Ready link or on one still waiting for proof) on the same
+  radio ref within 2 s of a reopen
+  ends the link as a hello timeout does, so two sides cannot reopen each other in a loop.
 - **Service missing**: a connect that finds no service of ours (the phone is there, its app is not running) forgets
   that device's sighting, so Backoff ends at its timer with no reconnect on the old sighting; the next connect waits
   for a fresh advertisement of our service. Any other setup failure keeps the sighting and retries (R2, 2026-12-08).

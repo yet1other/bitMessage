@@ -2,10 +2,14 @@ package com.yet1other.bit.transport.link
 
 import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
+import com.yet1other.bit.common.bytes.Decoded
 import com.yet1other.bit.transport.Channel
+import com.yet1other.bit.transport.InboundFrame
+import com.yet1other.bit.transport.TrafficClass
 import com.yet1other.bit.transport.PeerId
 import com.yet1other.bit.transport.frame.CloseReason
 import com.yet1other.bit.transport.frame.ControlFrame
+import com.yet1other.bit.transport.frame.SegmentReassembler
 import com.yet1other.bit.transport.frame.Segments
 import com.yet1other.bit.transport.radio.BleRadio
 import com.yet1other.bit.transport.radio.RadioDeviceRef
@@ -13,7 +17,10 @@ import com.yet1other.bit.transport.radio.RadioEvent
 import com.yet1other.bit.transport.radio.WriteResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -21,6 +28,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.channels.Channel as KChannel
 
 /**
@@ -42,24 +53,44 @@ class LinkReaderTest {
         override fun stopAdvertising() = Unit
         override fun connect(ref: RadioDeviceRef.Remote) = Unit
         override fun disconnect(ref: RadioDeviceRef) = Unit
-        override suspend fun write(ref: RadioDeviceRef, segment: ByteArray) = WriteResult.Sent
+
+        /** Our writes, per ref, in order. Writes to a ref in [blocked] wait until it leaves the set. */
+        val written = HashMap<RadioDeviceRef, MutableList<ByteArray>>()
+        val blocked = MutableStateFlow(emptySet<RadioDeviceRef>())
+
+        override suspend fun write(ref: RadioDeviceRef, segment: ByteArray): WriteResult {
+            blocked.first { ref !in it }
+            written.getOrPut(ref) { ArrayList() } += segment
+            return WriteResult.Sent
+        }
     }
 
     private class Phone(private val test: TestScope) {
-        private val radio = ScriptedRadio()
+        /** Test time when this phone started: [on] and [frames] count from it. */
+        private val t0 = test.currentTime
+
+        val radio = ScriptedRadio()
         private val seq = HashMap<RadioDeviceRef, Int>()
         val links = DefaultLinkManager(SELF, radio, test.backgroundScope, MonotonicClock { test.currentTime }, RandomBytes { ByteArray(it) { 0x40 } })
+        val inbound = ArrayList<InboundFrame>()
 
         init {
+            test.backgroundScope.launch { links.inbound.collect { inbound += it } }
             test.runCurrent()
             links.start()
             on(0, RadioEvent.AdapterChanged(true))
         }
 
         fun on(timeMs: Long, vararg events: RadioEvent) {
-            test.advanceTimeBy(timeMs - test.currentTime)
+            test.advanceTimeBy(t0 + timeMs - test.currentTime)
             events.forEach { radio.channel.trySend(it) }
             test.runCurrent()
+        }
+
+        /** One frame of the neighbor on [ref], in segments of [maxSegment] bytes, numbered on from its last frame. */
+        fun split(ref: RadioDeviceRef, frame: Pair<Channel, ByteArray>, maxSegment: Int): List<ByteArray> {
+            val start = seq[ref] ?: 0
+            return Segments.split(frame.first, frame.second, maxSegment, start).also { seq[ref] = (start + it.size) and 0x3F }
         }
 
         /** The neighbor's frames on [ref], back to back, at [timeMs]. */
@@ -72,6 +103,25 @@ class LinkReaderTest {
         )
 
         fun phase(ref: RadioDeviceRef) = links.state.value.linkFor(ref)?.phase
+
+        fun link(ref: RadioDeviceRef) = links.state.value.linkFor(ref)?.id
+
+        /** The frames we wrote to [ref], by kind: "hello", "keepalive", "close", "ack", "mesh". */
+        fun sent(ref: RadioDeviceRef): List<String> {
+            val reassembler = SegmentReassembler()
+            return radio.written[ref].orEmpty().mapNotNull { reassembler.add(it) }.map { frame ->
+                if (frame.channel != Channel.Control) {
+                    "mesh"
+                } else {
+                    when ((ControlFrame.decode(frame.bytes) as Decoded.Ok).value) {
+                        is ControlFrame.Hello -> "hello"
+                        ControlFrame.KeepAlive -> "keepalive"
+                        is ControlFrame.Close -> "close"
+                        is ControlFrame.Ack -> "ack"
+                    }
+                }
+            }
+        }
     }
 
     private fun hello(nonce: Int) =
@@ -129,6 +179,209 @@ class LinkReaderTest {
         // each mesh frame waited 5 s for a Ready that never came, so the LINK_CLOSE came 15 s late.
         assertEquals(unexpected + 1, phone.links.state.value.unexpectedEvents, "the LINK_CLOSE did not reach the link machine in 1 s")
         assertEquals(LinkPhase.Ready, phone.phase(remote))
+    }
+
+    private fun keepAlive() = Channel.Control to ControlFrame.encode(ControlFrame.KeepAlive)
+
+    private fun Phone.readyPeripheral(atMs: Long = 1_000) {
+        on(atMs, RadioEvent.PeripheralReady(session, 100))
+        frames(atMs + 100, session, hello(1))
+        assertEquals(LinkPhase.Ready, phase(session))
+    }
+
+    // --- ADR-031, B1: one KEEPALIVE at Ready ------------------------------------------------------------------
+
+    @Test
+    fun oneKeepAliveGoesOutAtReadyBeforeTheFirstMeshFrameOnBothPaths() = runTest {
+        val phone = Phone(this)
+        phone.readyPeripheral()
+        phone.links.send(phone.link(session)!!, Channel.Mesh, ByteArray(30), TrafficClass.Directed)
+        phone.on(1_200)
+        assertEquals(listOf("hello", "keepalive", "mesh"), phone.sent(session), "normal path")
+
+        // The neighbor reopens; its KEEPALIVE proves it took our HELLO, and our link sends its own.
+        phone.frames(2_000, session, hello(2), keepAlive())
+        assertEquals(LinkPhase.Ready, phone.phase(session))
+        phone.links.send(phone.link(session)!!, Channel.Mesh, ByteArray(30), TrafficClass.Directed)
+        phone.on(2_100)
+        assertEquals(listOf("hello", "keepalive", "mesh", "hello", "keepalive", "mesh"), phone.sent(session), "reopen path")
+    }
+
+    @Test
+    fun aChainOfReopensWithoutProofEndsWithinTenSeconds() = runTest {
+        val phone = Phone(this)
+        phone.on(0, RadioEvent.Discovered(remote))
+        phone.on(100, RadioEvent.CentralConnected(remote), RadioEvent.CentralReady(remote, 100))
+        phone.frames(200, remote, hello(1))
+        assertEquals(LinkPhase.Ready, phone.phase(remote))
+
+        // From 1 s on, a new LINK_HELLO every 4 s and nothing else: each opens yet another link on the neighbor's side.
+        var lostAt: Long? = null
+        var nonce = 2
+        for (t in 1_000L..30_000L step 100L) {
+            if ((t - 1_000L) % 4_000L == 0L) phone.frames(t, remote, hello(nonce++)) else phone.on(t)
+            if (phone.phase(remote) == null) {
+                lostAt = t
+                break
+            }
+        }
+
+        // Before: every new nonce restarted the 5 s wait, and the link stayed in Hello for as long as the HELLOs came.
+        val at = assertNotNull(lostAt, "still waiting for proof 29 s after the first reopen")
+        assertTrue(at - 1_000L <= 10_000L, "lost ${at - 1_000L} ms after the first reopen")
+    }
+
+    @Test
+    fun aHopAckIsProofForAReopenedLinkToo() = runTest {
+        val phone = Phone(this)
+        phone.readyPeripheral()
+
+        phone.frames(2_000, session, hello(2), Channel.Control to ControlFrame.encode(ControlFrame.Ack(1, listOf(42L))))
+
+        assertEquals(LinkPhase.Ready, phone.phase(session), "a hop ack (it bypasses the link machine) did not count as proof")
+    }
+
+    // --- review R4 / ADR-031 decision item 4: a burst behind a reopening LINK_HELLO --------------------------
+
+    @Test
+    fun aBurstBehindAReopeningHelloIsDeliveredOnTheNewLink() = runTest {
+        val phone = Phone(this)
+        phone.readyPeripheral()
+        val stale = phone.link(session)
+
+        // The neighbor reopened and sends at once: its HELLO and 5 mesh frames arrive in one burst, before the link
+        // machine has taken the HELLO. The first mesh frame is the proof the reopened link waits for.
+        phone.frames(2_000, session, hello(2), mesh(), mesh(), mesh(), mesh(), mesh())
+        phone.on(2_100)
+
+        val fresh = phone.link(session)
+        assertNotEquals(stale, fresh)
+        assertEquals(LinkPhase.Ready, phone.phase(session), "the reopened link did not take the mesh frame as proof")
+        assertEquals(List(5) { fresh }, phone.inbound.map { it.link }, "the burst, by link (the old link was $stale)")
+    }
+
+    // --- review R4 / ADR-031 decision item 4: the wait ends on a Closing link that stays Closing --------------
+
+    @Test
+    fun framesBehindARefusedHelloDoNotWaitWhileItsLinkStaysClosing() = runTest {
+        val phone = Phone(this)
+        phone.on(0, RadioEvent.Discovered(remote))
+        phone.on(100, RadioEvent.CentralConnected(remote), RadioEvent.CentralReady(remote, 100))
+        phone.frames(200, remote, hello(1))
+        // Our writes to the neighbor's central hang, so the duplicate link we close never drains: it stays Closing.
+        phone.radio.blocked.value = setOf(session)
+        phone.on(1_000, RadioEvent.PeripheralReady(session, 100))
+        phone.frames(1_100, session, hello(2))
+        assertEquals(LinkPhase.Closing, phone.phase(session), "the duplicate link is Closing")
+        val unexpected = phone.links.state.value.unexpectedEvents
+
+        // Its mesh frames, its LINK_CLOSE and a LINK_HELLO of its next attempt were already on the way.
+        val close = Channel.Control to ControlFrame.encode(ControlFrame.Close(CloseReason.Duplicate))
+        phone.frames(1_200, session, mesh(), mesh(), mesh(), close, hello(3))
+        phone.on(2_200)
+
+        // The HELLO on a Closing link counts as unexpected: it reached the link machine, the LINK_CLOSE before it too.
+        assertEquals(LinkPhase.Closing, phone.phase(session), "the link left Closing")
+        assertEquals(unexpected + 1, phone.links.state.value.unexpectedEvents, "the frames behind the mesh frames did not reach the link machine in 1 s")
+    }
+
+    // --- ADR-031, B2: LINK_HELLO does not count for the silence window ---------------------------------------
+
+    @Test
+    fun helloOnlyTrafficDoesNotKeepAReadyLinkAlive() = runTest {
+        val phone = Phone(this)
+        phone.readyPeripheral()
+        // The neighbor sends its LINK_HELLO again every 5 s and nothing else (V2 D6: one per reconnect attempt).
+        for (t in 6_100L..41_100L step 5_000L) phone.frames(t, session, hello(1))
+        phone.on(46_000)
+        assertEquals(LinkPhase.Ready, phone.phase(session))
+
+        phone.on(46_200)
+
+        assertNull(phone.phase(session), "no Silent 45 s after the last frame other than LINK_HELLO")
+    }
+
+    @Test
+    fun aKeepAliveMovesTheSilenceWindow() = runTest {
+        val phone = Phone(this)
+        phone.readyPeripheral()
+        phone.frames(41_100, session, keepAlive())
+
+        phone.on(86_000)
+        assertEquals(LinkPhase.Ready, phone.phase(session), "Silent before 45 s after the KEEPALIVE")
+        phone.on(86_200)
+        assertNull(phone.phase(session), "no Silent 45 s after the KEEPALIVE")
+    }
+
+    @Test
+    fun aLongMeshFrameTricklingInOverFiftySecondsIsNotSilence() = runTest {
+        val phone = Phone(this)
+        phone.readyPeripheral()
+        val segments = phone.split(session, Channel.Mesh to ByteArray(2_000) { 3 }, 100)
+        assertEquals(21, segments.size)
+
+        segments.forEachIndexed { i, segment -> phone.on(2_000L + i * 2_500L, RadioEvent.SegmentReceived(session, segment)) }
+        phone.on(52_100)
+
+        assertEquals(LinkPhase.Ready, phone.phase(session), "Silent while a long frame was arriving")
+        assertEquals(1, phone.inbound.size)
+    }
+
+    // --- ADR-031, compatibility: a peer on an older build sends no KEEPALIVE at Ready ------------------------
+
+    @Test
+    fun anOldBuildPeerCostsAnIdleReopenOneReconnectAndABusyOneNothing() = runTest {
+        val idle = Phone(this)
+        idle.on(0, RadioEvent.Discovered(remote))
+        idle.on(100, RadioEvent.CentralConnected(remote), RadioEvent.CentralReady(remote, 100))
+        idle.frames(200, remote, hello(1))
+        idle.frames(10_000, remote, hello(2)) // the old peer reopens, then has nothing to send
+        idle.on(14_900)
+        assertEquals(LinkPhase.Hello, idle.phase(remote))
+        idle.on(15_100)
+        assertNull(idle.phase(remote), "an idle reopen with an old peer ends in 5 s")
+        assertTrue(idle.links.state.value.backoff.isNotEmpty(), "and reconnects after a backoff")
+
+        val busy = Phone(this)
+        busy.readyPeripheral()
+        busy.frames(10_000, session, hello(2))
+        busy.frames(10_050, session, mesh()) // its first mesh frame, 50 ms later
+        assertEquals(LinkPhase.Ready, busy.phase(session), "a busy reopen with an old peer is Ready on its first frame")
+        assertEquals(1, busy.inbound.size)
+    }
+
+    // --- ADR-031, decision item 1: the debug toggle ---------------------------------------------------------
+
+    @Test
+    fun theStuckReopenToggleLosesOnlyAHelloThatFollowsTheNeighborsMeshFrames() = runTest {
+        for (enabled in listOf(false, true)) {
+            val phone = Phone(this)
+            phone.links.debugForceStuckReopen(enabled)
+            phone.on(1_000, RadioEvent.PeripheralReady(session, 100))
+            // The neighbor still counts an old link Ready: a mesh frame, then its HELLO from its reopen.
+            phone.frames(1_100, session, mesh(), hello(1))
+            phone.on(1_200)
+            assertEquals(if (enabled) LinkPhase.Hello else LinkPhase.Ready, phone.phase(session), "toggle on: $enabled")
+        }
+        // A fresh connection (the HELLO first) links as usual with the toggle on.
+        val phone = Phone(this)
+        phone.links.debugForceStuckReopen(true)
+        phone.readyPeripheral()
+    }
+
+    // --- ADR-031, decision item 2: a peripheral whose radio says nothing after the hang-up ------------------
+
+    @Test
+    fun aPeripheralLinkThatTimedOutIsOpenedAgainByTheConnectionsNextFrame() = runTest {
+        val phone = Phone(this)
+        phone.on(1_000, RadioEvent.PeripheralReady(session, 100))
+        phone.on(6_100) // no HELLO: our hello timeout; the radio's hang-up does nothing and reports nothing
+        assertNull(phone.phase(session))
+
+        phone.frames(8_000, session, hello(1))
+
+        assertEquals(LinkPhase.Ready, phone.phase(session), "the connection's next LINK_HELLO did not open a link")
+        assertEquals(listOf("hello", "hello", "keepalive"), phone.sent(session))
     }
 
     private companion object {

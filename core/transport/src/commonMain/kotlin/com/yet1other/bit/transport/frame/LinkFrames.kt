@@ -27,6 +27,16 @@ object Segments {
     /** The smallest ATT payload (MTU 23): one header byte plus three of frame header leave 16 for data. */
     const val MIN_SEGMENT = 20
 
+    /**
+     * Whether [segment] starts a LINK_HELLO frame: its channel (byte 1) is Control and the frame's first byte
+     * (byte 4) is the hello code. Null for a segment that starts no frame (a continuation). ADR-031, B2.
+     */
+    fun startsHello(segment: ByteArray): Boolean? {
+        if (segment.isEmpty() || segment[0].toInt() and FIRST == 0) return null
+        return segment.size > FIRST_HEADER && segment[1].toInt() == Channel.Control.code &&
+            segment[FIRST_HEADER].toInt() == ControlFrame.HELLO_CODE
+    }
+
     /** Splits one frame; [firstSeq] is the sender's next sequence number. Returns the segments in order. */
     fun split(channel: Channel, frame: ByteArray, maxSegment: Int, firstSeq: Int): List<ByteArray> {
         require(frame.size <= MAX_FRAME) { "frame over $MAX_FRAME B" }
@@ -151,7 +161,8 @@ sealed interface ControlFrame {
 
     companion object {
         const val NONCE_SIZE = 16
-        private const val HELLO = 0x01
+        internal const val HELLO_CODE = 0x01
+        private const val HELLO = HELLO_CODE
         private const val KEEPALIVE = 0x02
         private const val CLOSE = 0x04
         private const val ACK = 0x05

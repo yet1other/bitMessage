@@ -79,6 +79,19 @@ either.
    LINK_HELLO; the radio-event ordering the reader relies on (`PeripheralReady` before that session's segments;
    the owner and the reader on one serial dispatcher) is written down in §8.1.
 
+5. **Reopen damping (R5-6, added 2026-12-09 after review).** Under traffic, one extra new-nonce LINK_HELLO made the
+   two sides reopen each other without end (each answer is a new nonce for the neighbor, and in-flight frames prove
+   each reopen within one round trip; the loop predates this ADR). Rule: after a reopen on a radio ref (a new nonce on
+   a Ready link, or on a reopened link still waiting for proof), a further reopening LINK_HELLO (a new nonce on a Ready link or on one still waiting for proof) on the same ref within
+   `REOPEN_QUIET_MS` = 2 s does not reopen again; it ends the link as its hello timeout does (central: hang up, back
+   off, fresh connection; peripheral: hang up, session dead here). Each reopen opens or restarts the window; only its
+   timer, Stop or adapter-off clear it. No frame change. Genuine reopens in V2 D6 came 5-11 s apart. Limit: a loop
+   whose round trip exceeds 2 s is not damped; the device reruns record real reopen spacing to check the window. Known cost (R5-7): an iOS peripheral is not told the central left, so the central's fresh LINK_HELLO can fall in
+   the peripheral's open window and be damped once; recovery then takes 6-7 s instead of about 1 s. Accepted for M2;
+   shorten the window to about 1 s if the reruns show real reopens are always further apart. A
+   cause-level fix (telling frames sent before the neighbor saw our new HELLO apart) would need a frame change and a
+   new ADR.
+
 ## Recommendation
 **B1 + B2 for M2.**
 - B1 closes the D6 hole in about 5 s plus a reconnect, so roughly 9-10 s even without the reader fix. It adds no
