@@ -10,6 +10,7 @@ import dev.bluefalcon.core.CharacteristicWriteKey
 import dev.bluefalcon.core.CharacteristicWriteType
 import dev.bluefalcon.core.ConnectionPriority
 import dev.bluefalcon.peripheral.GattCharacteristicId
+import dev.bluefalcon.peripheral.NotificationReadinessState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,10 +92,43 @@ class RadioEdgeTest {
         val waited = currentTime - startedAt
         advanceTimeBy(100)
 
-        // Before: 20 waits of 5 s, 100 s.
+        // Before: 20 waits of 5 s, 100 s. Not before Blue Falcon's own 10 s deadline for a notification, which
+        // ends a stuck lane in its own failure on this connection.
         assertEquals(WriteResult.Failed("busy"), result)
-        assertTrue(waited in BUDGET_RANGE, "gave up after $waited ms")
+        assertTrue(waited in NOTIFY_BUDGET_RANGE, "gave up after $waited ms")
         assertFalse(session.connected, "the congested central is still connected")
+    }
+
+    @Test
+    fun aNotificationStuckPastBlueFalconsDeadlineEndsInItsOwnFailure() = runTest {
+        val clock = MonotonicClock { currentTime }
+        val server = FakeServer()
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        val events = ArrayList<RadioEvent>()
+        backgroundScope.launch { radio.events.collect { events += it } }
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val session = server.accept(ADDRESS)
+        session.subscriptions.value = setOf(GattCharacteristicId(GattProfile.TX))
+        advanceTimeBy(100)
+        assertTrue(events.any { it is RadioEvent.PeripheralReady }, "$events")
+        session.busy = true
+        backgroundScope.launch {
+            // Blue Falcon gives the stuck notification up after its 10 s deadline: the lane stays stranded.
+            delay(10_000)
+            session.busy = false
+            server.failNextNotify = strandedLaneFailure()
+            server.notificationReadinessState.value = NotificationReadinessState(managerEpoch = 1)
+        }
+
+        val result = radio.write(RadioDeviceRef.Session(ADDRESS), ByteArray(10))
+        advanceTimeBy(1_000)
+
+        // Before (8 s for notifications too): Failed("busy") at 8 s, no server restart, and the central's next
+        // connection found the lane still stranded.
+        assertEquals(WriteResult.Disconnected, result)
+        assertEquals(1, server.stops, "the stranded lane did not restart the GATT server")
     }
 
     // --- finding 6: HIGH while a burst runs, BALANCED when idle ----------------------------------------------
@@ -174,5 +208,8 @@ class RadioEdgeTest {
 
         /** The review's 5-10 s; BlueFalconRadio.WRITE_WAIT_BUDGET_MS is 8 s. */
         val BUDGET_RANGE = 5_000L..10_000L
+
+        /** Past Blue Falcon's 10 s notification deadline, not much later; NOTIFY_WAIT_BUDGET_MS is 10.5 s. */
+        val NOTIFY_BUDGET_RANGE = 10_001L..12_000L
     }
 }

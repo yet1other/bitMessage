@@ -604,11 +604,16 @@ class BlueFalconRadio(
         return WriteResult.Failed("backpressured")
     }
 
-    /** Busy waits share one budget per segment, as in [tryWriteCentral]. */
+    /**
+     * Busy waits share one budget per segment, as in [tryWriteCentral], but a longer one: [NOTIFY_WAIT_BUDGET_MS] is
+     * above Blue Falcon's own 10 s notification deadline, so a lane that never completes ends in its own failure
+     * ("notification lane stuck", server restart) on this connection, not in a plain Busy give-up that costs one
+     * more reconnect (radio engineer's review of PR #3).
+     */
     private suspend fun notifySession(ref: RadioDeviceRef.Session, segment: ByteArray): WriteResult {
         val session = stateLock.withLock { sessions[ref.id]?.session } ?: return WriteResult.Disconnected
         var waitedForSubscription = false
-        val deadline = clock.nowMs() + WRITE_WAIT_BUDGET_MS
+        val deadline = clock.nowMs() + NOTIFY_WAIT_BUDGET_MS
         repeat(MAX_WRITE_ATTEMPTS) {
             val epoch = peripheral.notificationReadinessState.value
             when (val result = runCatching { session.notify(TX_ID, segment) }.getOrElse {
@@ -618,7 +623,7 @@ class BlueFalconRadio(
                 NotificationResult.Busy -> {
                     val leftMs = deadline - clock.nowMs()
                     if (leftMs <= 0) {
-                        Log.w(TAG, "notify busy for $WRITE_WAIT_BUDGET_MS ms, hung up")
+                        Log.w(TAG, "notify busy for $NOTIFY_WAIT_BUDGET_MS ms, hung up")
                         hangUp(session)
                         return WriteResult.Failed("busy")
                     }
@@ -780,6 +785,9 @@ class BlueFalconRadio(
          * 7.5-50 ms, so a segment still not ready after 8 s means the link is stuck, not slow.
          */
         const val WRITE_WAIT_BUDGET_MS = 8_000L
+
+        /** Above Blue Falcon 3.8.1's 10 s deadline for one notification on Android (`operationTimeout`). */
+        const val NOTIFY_WAIT_BUDGET_MS = 10_500L
         const val REQUESTED_MTU = 517
         const val DEFAULT_ATT_PAYLOAD = 20
         const val MAX_SEGMENT = 512
