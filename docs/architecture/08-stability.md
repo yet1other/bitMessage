@@ -8,7 +8,7 @@ State machine: [04-state-machines.md §4.1](04-state-machines.md#41-peer-link-li
 
 | Concern | Rule |
 |---|---|
-| Discovery | Scan and advertise one service UUID. Scan always filtered (iOS background, Android screen off). |
+| Discovery | Scan and advertise one service UUID. iOS scans filtered by that UUID. Android does **not** yet: Blue Falcon 3.8.1 always passes an empty platform `ScanFilter` and matches the UUID in software (its #222), so Android may stop the scan with the screen off (not measured yet) and makes it opportunistic after 30 min (device run 2026-12-01); `ScanLoop` restarts it every 25 min. A platform filter needs a Blue Falcon change (draft: `docs/drafts/blue-falcon-issue-hardware-scan-filter.md`; review 2026-12-09, finding 1). |
 | Connect | Admission: link budget free, neighbor not in backoff, not already linked by `PeerId`. Connect timeout 10 s. |
 | Role | Both roles always on. Central links ≤ budget; peripheral links accepted up to budget, the rest disconnected after hello with `LINK_CLOSE(busy)`. |
 | GATT before stream | All GATT work (discovery, CCCD, MTU) finishes in `GattSetup` before any mesh or bulk frame. L2CAP upgrade waits 3 s after `Ready` (worked in Blue Falcon #330 measurements). No GATT request is issued while an L2CAP stream is active. |

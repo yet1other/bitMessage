@@ -175,8 +175,11 @@ class BlueFalconRadio(
     // --- scanning and advertising -----------------------------------------------------------------
 
     /**
-     * Scans for our service. Blue Falcon scans unfiltered at the Android platform level (it filters in
-     * software, its issue #222). Every start goes through [ScanLoop], never straight to the engine.
+     * Scans for our service. Blue Falcon 3.8.1 scans unfiltered at the Android platform level (it filters in
+     * software, its issue #222) and has no option for a platform filter. So Android may stop the scan with the
+     * screen off and makes it opportunistic after 30 min; [ScanLoop]'s restart covers only the second (review 2026-12-09,
+     * finding 1; the Blue Falcon change is drafted in docs/drafts/blue-falcon-issue-hardware-scan-filter.md).
+     * Every start goes through [ScanLoop], never straight to the engine.
      */
     override fun startScan() = scanLoop.start()
 
