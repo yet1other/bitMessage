@@ -103,6 +103,12 @@ internal class FakeServer : BlueFalconPeripheral {
     /** False: the iOS model, disconnect() is Unsupported and the central stays connected. */
     var canDisconnect = true
 
+    /**
+     * True: Android with another GATT server on the link (GMS). cancelConnection() is called and Blue Falcon answers
+     * Disconnected, but the link stays up and the session stays Active (device run V2 D6: 102 s).
+     */
+    var cancelConnectionHolds = false
+
     /** The session whose notification never completed, per address: later sessions from it cannot notify. */
     private val strandedBy = HashMap<String, Session>()
 
@@ -182,6 +188,7 @@ internal class FakeServer : BlueFalconPeripheral {
 
         override suspend fun disconnect(): DisconnectResult {
             if (!canDisconnect) return DisconnectResult.Unsupported
+            if (cancelConnectionHolds) return DisconnectResult.Disconnected
             if (!open) return DisconnectResult.AlreadyDisconnected
             drop(this)
             return DisconnectResult.Disconnected

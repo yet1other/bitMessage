@@ -281,6 +281,7 @@ class DefaultLinkManager(
     private inner class LinkReader(val ref: RadioDeviceRef) {
         private val segments = KChannel<ByteArray>(SEGMENT_QUEUE)
         private val reassembler = SegmentReassembler()
+        private var helloSeen = false
         private val job = scope.launch { run() }
 
         fun offer(bytes: ByteArray) {
@@ -306,20 +307,55 @@ class DefaultLinkManager(
                         is Decoded.Ok -> when (val control = decoded.value) {
                             // Hop acks bypass the reducer: they change no link state.
                             is ControlFrame.Ack -> state.value.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.let {
+                                helloUsed()
                                 hopAckFlow.emit(HopAck(it.id, control.packetIds, control.epoch))
                             }
-                            else -> owner.offer(LinkEvent.Control(ref, control))
+                            is ControlFrame.Hello -> {
+                                helloSeen = true
+                                owner.offer(LinkEvent.Control(ref, control))
+                            }
+                            else -> {
+                                helloUsed()
+                                owner.offer(LinkEvent.Control(ref, control))
+                            }
                         }
                         is Decoded.Malformed -> Log.w(TAG, "malformed control frame: ${decoded.reason}")
                     }
                     Channel.Mesh, Channel.Bulk -> {
-                        val link = withTimeoutOrNull(LinkTimeouts.HELLO_MS) {
-                            state.first { s -> s.linkFor(ref)?.phase == LinkPhase.Ready }.linkFor(ref)!!.id
-                        } ?: continue
+                        helloUsed()
+                        val ready = state.value.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.id
+                        // Wait for Ready only behind a LINK_HELLO this reader has passed on (the reducer has not taken
+                        // it yet). Without one, the frame belongs to a link the peer still counts as Ready and we do
+                        // not: drop it. Waiting would hold the peer's LINK_HELLO queued behind it until our hello
+                        // timeout ends the link (device run V2 D6: 15 links in 102 s, none Ready). The wait also ends
+                        // when the link is gone or Closing (that HELLO was refused: a duplicate, a bad version), so the
+                        // frames and the LINK_CLOSE behind it do not wait 5 s each (review R4, finding 3).
+                        // A dropped frame is not resent by the link layer; before R4 it was dropped too, after a 5 s
+                        // stall. Delivery packets come back on the sender's hop-ack timeout, Noise handshake messages
+                        // on the handshake retry, delivery receipts on the resend at link drop or the 30 s end-to-end
+                        // retry. Bulk has no sender before M7.
+                        val link = ready ?: if (!helloSeen) null else withTimeoutOrNull(LinkTimeouts.HELLO_MS) {
+                            state.first { s ->
+                                s.linkFor(ref).let { it == null || it.phase == LinkPhase.Ready || it.phase == LinkPhase.Closing }
+                            }.linkFor(ref)?.takeIf { it.phase == LinkPhase.Ready }?.id
+                        }
+                        if (link == null) {
+                            Log.d(TAG, "mesh frame before the link is Ready, dropped")
+                            continue
+                        }
                         inboundFlow.emit(InboundFrame(link, frame.channel, frame.bytes))
                     }
                 }
             }
+        }
+
+        /**
+         * A frame other than LINK_HELLO that finds the link Ready: the reducer has taken the HELLO passed before it.
+         * Clearing the flag keeps a later link on this ref (a reopen, or a drop without a radio Disconnected) from
+         * waiting behind a HELLO used up long ago, the V2 D6 stall (review R4, finding 2).
+         */
+        private fun helloUsed() {
+            if (helloSeen && state.value.linkFor(ref)?.phase == LinkPhase.Ready) helloSeen = false
         }
     }
 

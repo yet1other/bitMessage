@@ -4,6 +4,7 @@ import com.yet1other.bit.common.bytes.Decoded
 import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.transport.Channel
+import com.yet1other.bit.transport.InboundFrame
 import com.yet1other.bit.transport.LinkUpEvent
 import com.yet1other.bit.transport.LinkUpPhase
 import com.yet1other.bit.transport.PeerId
@@ -508,6 +509,57 @@ class RelaunchRecoveryTest {
         assertTrue(phone.events.none { it.second is RadioEvent.CentralReady }, "${phone.events}")
     }
 
+    // --- R4 (V2 D6): our hang-up does not end the connection, and the central keeps sending -------------------
+
+    @Test
+    fun aCentralStillSendingAfterAHangUpThatDidNotTakeIsLinkedAgain() = runTest {
+        val pixel = ServerPhone(this)
+        pixel.server.cancelConnectionHolds = true
+        val session = pixel.server.accept(ADDRESS)
+        connectAsCentral(pixel.server, session)
+        advanceTimeBy(500)
+        assertEquals(1, pixel.links.links.value.size)
+        sendingCentral(pixel.server, session)
+        advanceTimeBy(2_000)
+
+        // We drop the link; the connection stays (another GATT server holds it), the central notices nothing.
+        val droppedAt = currentTime
+        pixel.links.disconnectAll()
+        var readyAt: Long? = null
+        while (currentTime < droppedAt + 30_000 && readyAt == null) {
+            advanceTimeBy(100)
+            if (currentTime > droppedAt + 200 && pixel.links.links.value.isNotEmpty()) readyAt = currentTime
+        }
+        advanceTimeBy(20_000)
+
+        // Before: each write opened a link on our side, the central's mesh frames held our reader for 5 s with its
+        // LINK_HELLO queued behind them, and our hello timeout ended the link first (V2 D6: 15 times, 102 s).
+        val at = assertNotNull(readyAt, "no link in 30 s after the drop: ${pixel.linkUps.count { it.phase == LinkUpPhase.GattReady }} attempts")
+        assertTrue(at - droppedAt < 2_000, "Ready ${at - droppedAt} ms after the drop")
+        assertEquals(1, pixel.links.links.value.size, "the new link did not stay")
+        assertTrue(session.connected)
+    }
+
+    @Test
+    fun aMeshFrameRightBehindThePeersHelloIsDelivered() = runTest {
+        val pixel = ServerPhone(this)
+        val inbound = ArrayList<InboundFrame>()
+        backgroundScope.launch { pixel.links.inbound.collect { inbound += it } }
+        val session = pixel.server.accept(ADDRESS)
+        // The central's HELLO and its first mesh frame in one burst: the reader sees the mesh frame before the
+        // reducer has taken the HELLO, so it must wait for Ready behind that HELLO, not drop the frame.
+        connectAsCentral(pixel.server, session)
+        for (segment in Segments.split(Channel.Mesh, ByteArray(40) { 9 }, 182, 1)) {
+            pixel.server.requests.emit(
+                GattCharacteristicWriteRequest(session, GattServiceId(GattProfile.SERVICE), GattCharacteristicId(GattProfile.RX), 0, segment, false, null),
+            )
+        }
+        advanceTimeBy(1_000)
+
+        assertEquals(1, pixel.links.links.value.size)
+        assertEquals(1, inbound.count { it.channel == Channel.Mesh }, "$inbound")
+    }
+
     // --- review R2 finding 3: our central link to a phone whose app is killed and relaunched ---------------
 
     @Test
@@ -630,6 +682,45 @@ class RelaunchRecoveryTest {
             }
         }
         return { helloAt }
+    }
+
+    /**
+     * The iPhone of V2 D6 as central on [session]: it believes its link is Ready and writes a mesh frame every
+     * 300 ms. A LINK_HELLO from us with a new nonce reopens its link (its reducer), and it answers with its own
+     * LINK_HELLO after the mesh frame of that round.
+     */
+    private fun TestScope.sendingCentral(server: FakeServer, session: FakeServer.Session) {
+        backgroundScope.launch {
+            var seq = 0
+            var answered = hellos(session)
+            suspend fun write(channel: Channel, frame: ByteArray) {
+                val segments = Segments.split(channel, frame, 182, seq)
+                seq += segments.size
+                segments.forEach {
+                    server.requests.emit(
+                        GattCharacteristicWriteRequest(session, GattServiceId(GattProfile.SERVICE), GattCharacteristicId(GattProfile.RX), 0, it, false, null),
+                    )
+                }
+            }
+            while (session.connected) {
+                write(Channel.Mesh, ByteArray(300) { 7 })
+                val seen = hellos(session)
+                if (seen > answered) {
+                    answered = seen
+                    val hello = ControlFrame.Hello(1, 1, IPHONE, ByteArray(ControlFrame.NONCE_SIZE) { (10 + seen).toByte() }, 0, Segments.MAX_FRAME)
+                    write(Channel.Control, ControlFrame.encode(hello))
+                }
+                delay(300)
+            }
+        }
+    }
+
+    /** LINK_HELLOs from us in what [session] received. */
+    private fun hellos(session: FakeServer.Session): Int {
+        val reassembler = SegmentReassembler()
+        return session.received.toList().mapNotNull { reassembler.add(it) }.count { frame ->
+            frame.channel == Channel.Control && ControlFrame.decode(frame.bytes).let { it is Decoded.Ok && it.value is ControlFrame.Hello }
+        }
     }
 
     private fun gotHello(session: FakeServer.Session): Boolean {
