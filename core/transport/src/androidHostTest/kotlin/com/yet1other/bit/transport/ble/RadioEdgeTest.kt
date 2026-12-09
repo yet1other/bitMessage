@@ -242,6 +242,26 @@ class RadioEdgeTest {
         assertEquals(listOf(ConnectionPriority.High), phone.priorities())
     }
 
+    // --- the log line the device-run scripts count (report.py) ------------------------------------------------
+
+    @Test
+    fun aPriorityRequestLogsOneLineInTheScriptsFormat() {
+        assertEquals(
+            "priority request HIGH peer=${FakeEngine.REMOTE} call=ok",
+            priorityRequestLine(ConnectionPriority.High, FakeEngine.REMOTE, failure = null),
+        )
+        assertEquals(
+            "priority request BALANCED peer=${FakeEngine.REMOTE} call=threw error=IllegalStateException",
+            priorityRequestLine(ConnectionPriority.Balanced, FakeEngine.REMOTE, IllegalStateException("refused")),
+        )
+        // The pattern the scripts match; a change here is a change to report.py too.
+        val scripts = Regex("""priority request (HIGH|BALANCED|LOW) peer=\S+ call=(ok|threw)( error=\S+)?""")
+        ConnectionPriority.entries.forEach { priority ->
+            assertTrue(scripts.matches(priorityRequestLine(priority, FakeEngine.REMOTE, null)), "$priority")
+            assertTrue(scripts.matches(priorityRequestLine(priority, FakeEngine.REMOTE, RuntimeException())), "$priority")
+        }
+    }
+
     // --- the phone ---------------------------------------------------------------------------------------------
 
     private class Central(test: TestScope) {

@@ -411,10 +411,15 @@ class BlueFalconRadio(
         }
     }
 
-    /** Never throws: a refused request leaves the parameters as they are. */
+    /**
+     * Never throws: a refused request leaves the parameters as they are. Every request is logged, either way, as
+     * [priorityRequestLine] for the device-run scripts (`report.py`).
+     */
     private fun requestPriority(connection: CentralConnection, priority: ConnectionPriority) {
+        val peer = connection.peripheral.uuid
         runCatching { engine.requestConnectionPriority(connection.peripheral, priority) }
-            .onFailure { Log.w(TAG, "connection priority $priority refused: ${it::class.simpleName}") }
+            .onSuccess { Log.i(TAG, priorityRequestLine(priority, peer, failure = null)) }
+            .onFailure { Log.w(TAG, priorityRequestLine(priority, peer, it)) }
     }
 
     private fun current(p: BluetoothPeripheral, uuid: Uuid): BluetoothCharacteristic? =
@@ -814,4 +819,16 @@ class BlueFalconRadio(
         const val PRIORITY_IDLE_MS = 5_000L
         val TX_ID = GattCharacteristicId(GattProfile.TX)
     }
+}
+
+/**
+ * The log line of one connection priority request, in a fixed format for the device-run scripts (`report.py`):
+ * `priority request <HIGH|BALANCED|LOW> peer=<address> call=<ok|threw> [error=<class>]`.
+ * `call=ok` only says that Blue Falcon's call returned: 3.8.1 drops Android's own answer
+ * (`BluetoothGatt.requestConnectionPriority`), so it says neither that Android took the request nor that the
+ * connection interval changed. Android's own log, or the throughput, shows that.
+ */
+internal fun priorityRequestLine(priority: ConnectionPriority, peer: String, failure: Throwable?): String {
+    val call = if (failure == null) "call=ok" else "call=threw error=${failure::class.simpleName}"
+    return "priority request ${priority.name.uppercase()} peer=$peer $call"
 }
