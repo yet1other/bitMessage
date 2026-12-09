@@ -137,7 +137,7 @@ class RadioEdgeTest {
     @Test
     fun aBurstOfWritesRaisesThePriorityAndIdleLowersIt() = runTest {
         val phone = readyCentral()
-        repeat(3) { assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10))) }
+        repeat(BURST) { assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10))) }
 
         // Before: Android kept the connection at BALANCED (no request at all).
         assertEquals(listOf(ConnectionPriority.High), phone.priorities())
@@ -151,10 +151,21 @@ class RadioEdgeTest {
     fun aBurstOfNotificationsRaisesThePriority() = runTest {
         val phone = readyCentral()
         val tx = FakeCharacteristic(GattProfile.TX) { null }
-        repeat(3) { phone.engine.characteristicNotifications.emit(CharacteristicNotification(FakeDevice(FakeEngine.REMOTE), tx, byteArrayOf(1))) }
+        repeat(BURST) { phone.engine.characteristicNotifications.emit(CharacteristicNotification(FakeDevice(FakeEngine.REMOTE), tx, byteArrayOf(1))) }
         advanceTimeBy(100)
 
         assertEquals(listOf(ConnectionPriority.High), phone.priorities())
+    }
+
+    @Test
+    fun aLinkUpAloneLeavesThePriorityAlone() = runTest {
+        val phone = readyCentral()
+        // What a link-up sends within its first second (LINK_HELLO, a keepalive, the first acks), one short of a burst.
+        repeat(BURST - 1) { assertEquals(WriteResult.Sent, phone.radio.write(remote, ByteArray(10))) }
+        advanceTimeBy(10_000)
+
+        // Before (3 segments within 1 s): every link-up and reconnect went to HIGH and back 5 s later.
+        assertEquals(emptyList<ConnectionPriority>(), phone.priorities())
     }
 
     @Test
@@ -171,7 +182,7 @@ class RadioEdgeTest {
     @Test
     fun aConnectionThatEndsAtHighIsNotLoweredAfterwards() = runTest {
         val phone = readyCentral()
-        repeat(3) { phone.radio.write(remote, ByteArray(10)) }
+        repeat(BURST) { phone.radio.write(remote, ByteArray(10)) }
         phone.engine.killApp()
         advanceTimeBy(10_000)
 
@@ -226,6 +237,9 @@ class RadioEdgeTest {
     private companion object {
         const val ADDRESS = "42:2C:2E:34:23:6A"
         val OTHER = PeripheralSessionId("5D:11:0A:7E:42:01")
+
+        /** Segments within 1 s that make a burst; BlueFalconRadio.PRIORITY_BURST_SEGMENTS. */
+        const val BURST = 6
 
         /** The review's 5-10 s; BlueFalconRadio.WRITE_WAIT_BUDGET_MS is 8 s. */
         val BUDGET_RANGE = 5_000L..10_000L

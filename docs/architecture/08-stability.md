@@ -96,7 +96,7 @@ the profile is Saver whatever the setting.
 - Scan windows respect the 4-starts-per-30-s rule (§7.3).
 - Status 2026-12-09: no profile is implemented. Scan and advertise always run at LOW_LATENCY (`BlueFalconRadio`),
   and the link budget is fixed. The table is the target (review 2026-12-09, finding 10).
-- Connection priority (Android central): HIGH while a burst runs (3 segments within 1 s), BALANCED after 5 s
+- Connection priority (Android central): HIGH while a burst runs (6 segments within 1 s, above what a link-up sends), BALANCED after 5 s
   without a segment (`BlueFalconRadio`, review 2026-12-09, finding 6). Throughput at either priority is not
   measured yet; the profiles may later bound how long HIGH is held.
 - Budget targets are not verified; the device matrix measures them (Android Battery Historian, iOS Energy

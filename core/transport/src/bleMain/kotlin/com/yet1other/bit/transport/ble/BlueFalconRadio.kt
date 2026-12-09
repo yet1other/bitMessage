@@ -372,7 +372,8 @@ class BlueFalconRadio(
      * One segment to or from the central [connection]. Android starts a connection at BALANCED (an event every
      * 30-50 ms), which caps the segments per second; the central asks for HIGH (7.5-15 ms) once a burst runs,
      * [PRIORITY_BURST_SEGMENTS] segments within [PRIORITY_BURST_WINDOW_MS], and for BALANCED again after
-     * [PRIORITY_IDLE_MS] without a segment (review 2026-12-09, finding 6). A lone keepalive is no burst. Apple
+     * [PRIORITY_IDLE_MS] without a segment (review 2026-12-09, finding 6). A lone keepalive is no burst, nor is the
+     * handful of frames every link-up and reconnect sends. Apple
      * ignores the request (a no-op in Blue Falcon's Apple engine); a peripheral cannot ask on either platform.
      * The engine call does not suspend, so it is made under [stateLock], in the order the decisions are taken.
      */
@@ -807,7 +808,8 @@ class BlueFalconRadio(
         const val RESTART_RETRY_MS = 1_000L
         const val MAX_EARLY_SEGMENTS = 32
         const val SUBSCRIPTION_WAIT_MS = 1_000L
-        const val PRIORITY_BURST_SEGMENTS = 3
+        /** Above what a link-up sends on its own (LINK_HELLO, a keepalive at link-up, the first acks). */
+        const val PRIORITY_BURST_SEGMENTS = 6
         const val PRIORITY_BURST_WINDOW_MS = 1_000L
         const val PRIORITY_IDLE_MS = 5_000L
         val TX_ID = GattCharacteristicId(GattProfile.TX)
