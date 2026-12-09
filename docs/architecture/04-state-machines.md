@@ -17,13 +17,14 @@ stateDiagram-v2
   GattSetup --> Backoff: ATT error / timeout 15 s / service missing (sighting forgotten)
   Hello --> Ready: LINK_HELLO exchanged, not a duplicate
   Hello --> Closing: duplicate of an existing link (tie-break lost)
-  Hello --> Backoff: no hello in 5 s / bad version
+  Hello --> Backoff: no hello in 5 s (reopened: no other frame from the neighbor in 5 s) / bad version
   Ready --> Upgrading: L2CAP PSM in hello and policy says upgrade (M7)
   Upgrading --> ReadyL2cap: channel open
   Upgrading --> Ready: open failed (stay on GATT, no retry for 5 min)
   Ready --> Closing: idle budget / power profile / wipe
   ReadyL2cap --> Closing: idle budget / power profile / wipe
-  Ready --> Backoff: supervision timeout / disconnect
+  Ready --> Backoff: supervision timeout / disconnect / 45 s without a frame other than LINK_HELLO
+  Ready --> Hello: the neighbor's LINK_HELLO with a new nonce (it reopened over the same connection): new link, Ready on its next other frame
   ReadyL2cap --> Backoff: channel or link lost
   Closing --> Closed: queues drained or 2 s, then disconnect
   Backoff --> Connecting: backoff timer (1, 2, 4, 8, 16, 30 s; ±20 % jitter)
@@ -38,6 +39,11 @@ stateDiagram-v2
   symmetric, so both phones pick the same link without a round trip.
 - **Reconnect**: backoff state is kept per neighbor `PeerId` (falls back to device ref before the first hello),
   so address rotation does not reset it.
+- **Reopen** (ADR-031): a LINK_HELLO with a new nonce on a Ready link means the neighbor opened a new link over the
+  same connection (an iOS peripheral is not told that a central left). The old link is dropped without a goodbye.
+  The new one sends our LINK_HELLO and stays in Hello until the neighbor's first frame other than LINK_HELLO (its
+  LINK_KEEPALIVE at Ready), within 5 s. Otherwise it backs off like any hello timeout; on a peripheral the link is
+  dead locally even if the radio does not close. Every link sends one LINK_KEEPALIVE when it becomes Ready.
 - **Service missing**: a connect that finds no service of ours (the phone is there, its app is not running) forgets
   that device's sighting, so Backoff ends at its timer with no reconnect on the old sighting; the next connect waits
   for a fresh advertisement of our service. Any other setup failure keeps the sighting and retries (R2, 2026-12-08).

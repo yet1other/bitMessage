@@ -14,8 +14,9 @@ State machine: [04-state-machines.md §4.1](04-state-machines.md#41-peer-link-li
 | GATT before stream | All GATT work (discovery, CCCD, MTU) finishes in `GattSetup` before any mesh or bulk frame. L2CAP upgrade waits 3 s after `Ready` (worked in Blue Falcon #330 measurements). No GATT request is issued while an L2CAP stream is active. |
 | Duplicate link | Detected at `LINK_HELLO`; lower `PeerId` keeps the central link; deterministic on both sides. |
 | Reconnect | Exponential backoff 1-30 s with ±20 % jitter per neighbor; reset after 60 s of a healthy link. |
-| Liveness | `LINK_KEEPALIVE` after 20 s idle; link closed after 45 s without any frame (tune). |
+| Liveness | `LINK_KEEPALIVE` once at Ready and after 20 s idle; link closed after 45 s without a frame other than `LINK_HELLO` (tune). A link reopened by the neighbor's new `LINK_HELLO` is Ready only on the neighbor's next other frame, within 5 s; a peripheral marks it dead locally if not (ADR-031). |
 | Frames before Ready | A mesh or bulk frame that arrives before its link is Ready is dropped (the sender's hop-ack timeout resends it), except right behind the peer's `LINK_HELLO`, where it waits up to 5 s for Ready. Waiting on every early frame held the peer's hello behind it (device run V2 D6, 105 s; R4). |
+| Reader ordering | The reader relies on two orderings: the radio emits `PeripheralReady` (or `CentralReady`) before that connection's segments, and the link owner and the readers run on one serial dispatcher (`limitedParallelism(1)`). A frame that finds no link is treated as refused. A change to either ordering must revisit the reader's wait (R4 review). |
 | Teardown | `Closing`: stop accepting new frames, drain ≤ 2 s, `LINK_CLOSE`, disconnect, release queues. Every exit path goes through `Closing` or `Backoff`, never straight to "gone". |
 | iOS L2CAP close | Do not reopen the same PSM within 1 s after `close()` (iOS closes it 0.5-0.8 s later; the reopen bug is fixed in Blue Falcon #338, the delay is not). |
 | Bond | Never bond. An old bond disabled Data Length Extension (7-11 kB/s, Blue Falcon #330). The device matrix uses unpaired phones. |

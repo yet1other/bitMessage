@@ -29,7 +29,7 @@ Control frames (channel 0):
 | Code | Frame | Fields |
 |---|---|---|
 | 0x01 | LINK_HELLO | protoMin, protoMax, peerIdHint(8), linkNonce(16), l2capPsm(2, 0 = none), maxFrame(2) |
-| 0x02 | LINK_KEEPALIVE | — (sent only when idle 20 s) |
+| 0x02 | LINK_KEEPALIVE | — (sent once when the link becomes Ready, then when idle 20 s; ADR-031) |
 | 0x03 | LINK_CREDIT | bulkBytes(4) |
 | 0x04 | LINK_CLOSE | reason(1) |
 | 0x05 | LINK_ACK | epoch(4) count(1, 1..32) packetId(8) × count: hop ack of mesh packets received on this link; epoch = the session that opened them, 0 = relay custody (ADR-028) |
