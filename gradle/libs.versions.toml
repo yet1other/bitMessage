@@ -28,7 +28,7 @@ mvi = "4.4.0"
 
 sqldelight = "2.4.1"
 kermit = "2.2.0"
-blueFalcon = "3.8.1"
+blueFalcon = "3.8.2"
 
 kotlinx-io = "0.9.3"
 ksafe = "3.3.2"
