@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,41 +22,47 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
@@ -72,12 +80,14 @@ import com.yet1other.bit.feature.chat.ChatComponent.Search
 import com.yet1other.bit.feature.chat.ChatComponent.Selection
 import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
 import com.yet1other.bit.feature.chat.ChatComponent.Sheet
+import com.yet1other.bit.feature.chat.DayLabel
 import com.yet1other.bit.feature.chat.PreviewChatComponent
 import com.yet1other.bit.resources.*
 import com.yet1other.bit.ui.common.AppMotion
 import com.yet1other.bit.ui.common.CircleIconButton
 import com.yet1other.bit.ui.common.EmptyState
 import com.yet1other.bit.ui.common.FloatingBarDefaults
+import com.yet1other.bit.ui.common.frostedBar
 import com.yet1other.bit.ui.common.rememberAppMotion
 import com.yet1other.bit.ui.screens.chat.component.BlockedComposer
 import com.yet1other.bit.ui.screens.chat.component.ChatComposer
@@ -103,15 +113,14 @@ import com.yet1other.bit.ui.screens.chat.voice.VoiceRecorder
 import com.yet1other.bit.ui.screens.chat.voice.rememberVoiceHoldState
 import com.yet1other.bit.ui.screens.chat.voice.voiceHoldStart
 import com.yet1other.bit.ui.screens.chat.voice.voiceHoldTracking
-import com.yet1other.bit.feature.chat.DayLabel
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import com.yet1other.bit.ui.common.frostedBar
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 /**
  * C3 private conversation (Chat.dc.html and its boards). Edge to edge: the floating top bar (or the selection
@@ -270,6 +279,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
                     )
                     ScrollToBottom(
                         listState = listState,
+                        items = model.items,
                         motion = motion,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -524,25 +534,87 @@ private fun FloatingDay(listState: LazyListState, items: List<Item>, motion: App
 
 private const val FLOATING_DAY_HOLD_MILLIS = 1_000L
 
-/** The scroll-down circle above the composer once the latest message is out of view. */
+/**
+ * The scroll-down circle above the composer once the latest message is out of view. Telegram: incoming messages
+ * that arrive while the list is scrolled up are counted on a badge until they come into view; reaching the
+ * bottom clears the count.
+ */
 @Composable
-private fun ScrollToBottom(listState: LazyListState, motion: AppMotion, modifier: Modifier = Modifier) {
+private fun ScrollToBottom(listState: LazyListState, items: List<Item>, motion: AppMotion, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val away by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
+    val reversed = remember(items) { items.asReversed() }
+
+    // Ids of incoming messages that arrived while away. The first list the screen gets is the baseline.
+    var known by remember { mutableStateOf<Set<String>?>(null) }
+    val arrived = remember { mutableStateListOf<String>() }
+    LaunchedEffect(items) {
+        val ids = items.mapTo(HashSet()) { it.id }
+        val before = known
+        known = ids
+        if (before == null) return@LaunchedEffect
+        arrived.retainAll(ids)
+        if (listState.firstVisibleItemIndex > 1) {
+            items.forEach { if (it is Item.Message && !it.mine && it.id !in before) arrived += it.id }
+        }
+    }
+    LaunchedEffect(away) {
+        if (!away) arrived.clear()
+    }
+    // Still below the view: their index in the reversed list is under the first visible one.
+    val unseen by remember(reversed) {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            arrived.count { id -> reversed.indexOfFirst { it.id == id } in 0 until first }
+        }
+    }
+
     AnimatedVisibility(
         visible = away,
         modifier = modifier,
         enter = if (motion.reduceMotion) motion.fadeEnter() else scaleIn(motion.fastSpatial(), initialScale = 0.6f) + fadeIn(motion.fastEffects()),
         exit = if (motion.reduceMotion) motion.fadeExit() else scaleOut(motion.fastSpatial(), targetScale = 0.6f) + fadeOut(motion.fastEffects()),
     ) {
-        CircleIconButton(
-            painter = painterResource(Res.drawable.ic_keyboard_arrow_down),
-            contentDescription = stringResource(Res.string.chat_scroll_latest),
-            onClick = {
-                scope.launch {
-                    if (motion.reduceMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
-                }
-            },
+        Box {
+            CircleIconButton(
+                painter = painterResource(Res.drawable.ic_keyboard_arrow_down),
+                contentDescription = if (unseen > 0) {
+                    pluralStringResource(Res.plurals.chat_scroll_latest_new, unseen, unseen)
+                } else {
+                    stringResource(Res.string.chat_scroll_latest)
+                },
+                onClick = {
+                    scope.launch {
+                        if (motion.reduceMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+                    }
+                },
+            )
+            if (unseen > 0) {
+                NewCountBadge(unseen, Modifier.align(Alignment.TopCenter).offset(y = (-8).dp))
+            }
+        }
+    }
+}
+
+/** The count over the scroll-down circle, drawn like the chat list's unread badge. The circle's label says it. */
+@Composable
+private fun NewCountBadge(count: Int, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .heightIn(min = 20.dp)
+            .widthIn(min = 20.dp)
+            .clip(CircleShape)
+            .background(colors.tertiary)
+            .padding(horizontal = 6.dp)
+            .clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onTertiary,
+            maxLines = 1,
         )
     }
 }
