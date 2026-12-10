@@ -21,3 +21,25 @@ test. A module, table or packet type appears only in the milestone that needs it
 | M12 (after beta) | **Relayed file transfer**: file chunks over 2+ hops with per-hop size limits; needs a new ADR (replaces the v1 rule of ADR-023) | — | sim: relays' mesh latency stays within budget while a file passes |
 
 M10 may ship after the first beta: the design already handles "Needs fast transfer".
+
+## M3 notes from the M2 rerun (V3, block D, 2026-12-10)
+
+Observations from block D on `e449c55` (Blue Falcon 3.8.2 with R7) that passed M2 but belong to M3's
+multi-link `LinkManager` work (roles, duplicates, backoff). Details: 14-device-results.md, "M2 rerun (V3)".
+The K8 deferred GATT server restart and the F6 duplicate churn are R9, not listed here.
+
+1. **Role switch with no disruption.** While a Pixel-central link was up, the iPhone kept starting connects
+   as central (10-40 s apart) until one completed and won the duplicate rule, so the Pixel became the
+   peripheral. No text was lost. M3: decide whether a neighbor with a healthy link should keep trying the
+   other role at all.
+2. **Slow recoveries with the Pixel as peripheral.** Two informal drops took 16.3 s and 15.9 s
+   (LinkDown to SessionUp), against 0.8-10.7 s in the D matrix. Measure the peripheral-side spread in M3.
+3. **Kill-and-relaunch recoveries over 15 s.** K3 16.5 s, K7 15.2 s, K8 25.0 s from the Pixel's LinkDown.
+   About 10-12 s of K3 and K7 is the kill-and-relaunch harness; the relaunched iPhone needs 3.5-3.9 s to
+   LinkReady. Separate harness time from app time before setting an M3 budget.
+4. **Peripheral hang-ups are always held on the Pixel 6a.** Every peripheral hang-up (11) answered
+   `PeripheralDisconnectTimeoutException` after 5 s; one that takes effect was never seen. Harmless with R7,
+   but the reopen and duplicate logic in M3 must assume the platform connection outlives our hang-up.
+5. **Forced D6 is rarer under R7.** 3 of 6 forced attempts did not count: with our side ended at once, the
+   iPhone's LINK_HELLO often arrives before any mesh frame. Revisit the ADR-031 item 1 fallback and the
+   scenario F harness in M3.
