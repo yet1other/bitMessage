@@ -71,6 +71,9 @@ class PreviewChatComponent(
         LimitOver,
         Replying, ReplySent, QuoteJump, Reactions, ReactionPending, ReactionsMany, Unread, Select, Blocked, Muted,
 
+        /** Search in the chat for "the": 4 matches, the newest current. */
+        Search,
+
         /** The mic is on (after the beta) with a received and a playing voice message. */
         Voice,
         Albums, AlbumTiles, AlbumQueued, QueuedMedia, MediaTransfer, MediaPaused,
@@ -91,6 +94,8 @@ class PreviewChatComponent(
     private var reply: MessageKey? = if (state == State.Replying) BATTERY else null
     private var selection: Set<MessageKey> = if (state == State.Select) setOf(BATTERY, MessageKey("5")) else emptySet()
     private var highlighted: MessageKey? = if (state == State.QuoteJump) BATTERY else null
+    private var searchQuery: String? = if (state == State.Search) "the" else null
+    private var searchCurrent: MessageKey? = searchQuery?.let { searchMatches(it).lastOrNull() }
     private var blocked: Boolean = state == State.Blocked
     private var muted: Boolean = state == State.Muted
     private val voice: Voice = if (state == State.Voice) Voice.Available else Voice.NotAvailable
@@ -234,6 +239,42 @@ class PreviewChatComponent(
         render()
     }
 
+    override fun onSearchQueryChanged(query: String) {
+        if (searchQuery == null) return
+        searchQuery = query
+        searchCurrent = searchMatches(query).lastOrNull()
+        render()
+    }
+
+    override fun onSearchOlderClicked() = stepSearch(-1)
+
+    override fun onSearchNewerClicked() = stepSearch(+1)
+
+    override fun onSearchClosed() {
+        searchQuery = null
+        searchCurrent = null
+        render()
+    }
+
+    private fun stepSearch(step: Int) {
+        val matches = searchMatches(searchQuery ?: return)
+        val index = matches.indexOf(searchCurrent)
+        if (index < 0) return
+        searchCurrent = matches.getOrNull(index + step) ?: return
+        render()
+    }
+
+    /** Text messages that hold [query], oldest first. */
+    private fun searchMatches(query: String): List<MessageKey> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        return entries.mapNotNull { entry ->
+            val message = entry as? PreviewEntry.Message ?: return@mapNotNull null
+            val text = (message.body as? Body.Text)?.text ?: return@mapNotNull null
+            message.key.takeIf { text.contains(needle, ignoreCase = true) }
+        }
+    }
+
     override fun onSelectionCancelled() {
         selection = emptySet()
         render()
@@ -271,6 +312,10 @@ class PreviewChatComponent(
         if (output !is ChatMenuComponent.Output.ItemClicked) return
         when (output.item) {
             ChatMenuComponent.ChatMenuItem.ViewProfile -> onOutput(Output.OpenProfile(CHAT))
+            ChatMenuComponent.ChatMenuItem.Search -> {
+                selection = emptySet()
+                if (searchQuery == null) searchQuery = ""
+            }
             ChatMenuComponent.ChatMenuItem.Mute -> muted = true
             ChatMenuComponent.ChatMenuItem.Unmute -> muted = false
             ChatMenuComponent.ChatMenuItem.ClearHistory -> {
@@ -458,6 +503,17 @@ class PreviewChatComponent(
                     copyText = selected.mapNotNull { (it.body as? Body.Text)?.text }.joinToString("\n"),
                 )
             },
+            search = searchQuery?.let { query ->
+                val matches = searchMatches(query)
+                val index = matches.indexOf(searchCurrent)
+                ChatComponent.Search(
+                    query = query,
+                    count = matches.size,
+                    position = if (index < 0) 0 else matches.size - index,
+                    canGoOlder = index > 0,
+                    canGoNewer = index >= 0 && index < matches.lastIndex,
+                )
+            },
         )
     }
 
@@ -480,7 +536,7 @@ class PreviewChatComponent(
                     },
                     reactions = reactionsOf(entry.peerRx, entry.mineRx, entry.pendingRx),
                     selected = entry.key in selection,
-                    highlighted = entry.key == highlighted,
+                    highlighted = entry.key == highlighted || entry.key == searchCurrent,
                     sendAgain = entry.sendAgain,
                 )
             }
@@ -582,6 +638,7 @@ private fun entriesOf(state: PreviewChatComponent.State): List<PreviewEntry> {
     val more = more()
     return when (state) {
         PreviewChatComponent.State.Normal,
+        PreviewChatComponent.State.Search,
         PreviewChatComponent.State.Typing,
         PreviewChatComponent.State.TypingLong,
         PreviewChatComponent.State.Replying,

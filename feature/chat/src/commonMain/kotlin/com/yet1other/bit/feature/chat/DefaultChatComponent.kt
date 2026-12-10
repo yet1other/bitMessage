@@ -35,8 +35,8 @@ import kotlinx.serialization.Serializable
 import kotlin.time.Instant
 
 /**
- * The chat as M2 can do it: text, the composer, selection with Copy, and the overlays that have a Default (the
- * message menu, the chat menu, message info). [dialogSlot] and [recorderSlot] stay empty: their children are
+ * The chat as M2 can do it: text, the composer, selection with Copy, search in the chat, and the overlays that have
+ * a Default (the message menu, the chat menu, message info). [dialogSlot] and [recorderSlot] stay empty: their children are
  * Preview only. Intents for what the Model does not offer do nothing.
  */
 internal class DefaultChatComponent(
@@ -80,12 +80,20 @@ internal class DefaultChatComponent(
     override val recorderSlot: Value<ChildSlot<*, VoiceRecorderComponent>> =
         MutableValue(ChildSlot<Any, VoiceRecorderComponent>())
 
-    /** Back ends selection mode before it leaves the chat. */
+    /** Back closes the search before it leaves the chat. */
+    private val searchBack = BackCallback(isEnabled = false) { store.accept(ChatStore.Intent.CloseSearch) }
+
+    /** Back ends selection mode first (selection can start while searching). */
     private val selectionBack = BackCallback(isEnabled = false) { store.accept(ChatStore.Intent.ClearSelection) }
 
     init {
+        // Registered after searchBack, so selection mode takes back first.
+        backHandler.register(searchBack)
         backHandler.register(selectionBack)
-        val watch = store.asValue().subscribe { selectionBack.isEnabled = it.selection.isNotEmpty() }
+        val watch = store.asValue().subscribe {
+            searchBack.isEnabled = it.search != null
+            selectionBack.isEnabled = it.selection.isNotEmpty()
+        }
         lifecycle.doOnDestroy(watch::cancel)
     }
 
@@ -126,8 +134,16 @@ internal class DefaultChatComponent(
 
     private fun onChatMenuOutput(output: ChatMenuComponent.Output) {
         menuNavigation.dismiss()
-        if (output is ChatMenuComponent.Output.ItemClicked && output.item == ChatMenuComponent.ChatMenuItem.ViewProfile) {
-            onOutput(Output.OpenProfile(chat))
+        if (output !is ChatMenuComponent.Output.ItemClicked) return
+        when (output.item) {
+            ChatMenuComponent.ChatMenuItem.ViewProfile -> onOutput(Output.OpenProfile(chat))
+            ChatMenuComponent.ChatMenuItem.Search -> store.accept(ChatStore.Intent.OpenSearch)
+            // Not offered by the Default menu.
+            ChatMenuComponent.ChatMenuItem.Mute,
+            ChatMenuComponent.ChatMenuItem.Unmute,
+            ChatMenuComponent.ChatMenuItem.ClearHistory,
+            ChatMenuComponent.ChatMenuItem.Block,
+            -> Unit
         }
     }
 
@@ -182,6 +198,14 @@ internal class DefaultChatComponent(
             SelectionAction.Forward, SelectionAction.Delete -> Unit
         }
     }
+
+    override fun onSearchQueryChanged(query: String) = store.accept(ChatStore.Intent.ChangeQuery(query))
+
+    override fun onSearchOlderClicked() = store.accept(ChatStore.Intent.SearchOlder)
+
+    override fun onSearchNewerClicked() = store.accept(ChatStore.Intent.SearchNewer)
+
+    override fun onSearchClosed() = store.accept(ChatStore.Intent.CloseSearch)
 
     @Serializable
     private sealed interface MenuConfig {

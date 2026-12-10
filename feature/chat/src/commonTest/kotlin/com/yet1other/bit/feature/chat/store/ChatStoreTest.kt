@@ -179,6 +179,45 @@ class ChatStoreTest {
         assertEquals("draft", store.state.text)
     }
 
+    @Test
+    fun aQueryBeforeTheSearchIsOpenIsIgnored() {
+        messages.value = listOf(message("a", "gate"))
+
+        store.accept(ChatStore.Intent.ChangeQuery("gate"))
+
+        assertNull(store.state.search)
+    }
+
+    @Test
+    fun theCurrentMatchStaysWhenMessagesArriveAndMovesWhenItIsGone() {
+        messages.value = listOf(message("a", "north gate"), message("b", "east gate"), message("c", "tent"))
+        store.accept(ChatStore.Intent.OpenSearch)
+        store.accept(ChatStore.Intent.ChangeQuery("GATE"))
+        store.accept(ChatStore.Intent.SearchOlder)
+        assertEquals(MessageKey("a"), store.state.search?.current)
+
+        messages.value = messages.value + message("d", "the gate again")
+        assertEquals(MessageKey("a"), store.state.search?.current, "a new match does not move the view")
+        assertEquals(3, store.state.toModel(TimeZone.UTC, NOW).search?.count)
+        assertEquals(3, store.state.toModel(TimeZone.UTC, NOW).search?.position)
+
+        messages.value = messages.value.filter { it.key != MessageKey("a") }
+        assertEquals(MessageKey("d"), store.state.search?.current, "the newest match takes a gone one's place")
+    }
+
+    @Test
+    fun theSearchKeepsTheDraft() {
+        messages.value = listOf(message("a", "hi"))
+        store.accept(ChatStore.Intent.ChangeText("draft"))
+
+        store.accept(ChatStore.Intent.OpenSearch)
+        store.accept(ChatStore.Intent.ChangeQuery("hi"))
+        store.accept(ChatStore.Intent.CloseSearch)
+
+        assertEquals("draft", store.state.text)
+        assertNull(store.state.search)
+    }
+
     private fun message(key: String, text: String) =
         ChatMessage(MessageKey(key), text, mine = true, status = DeliveryStatus.Sent, at = NOW)
 

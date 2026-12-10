@@ -185,7 +185,10 @@ class ChatComponentTest {
         chat.onTitleClicked()
         chat.onMoreClicked()
         val menu = assertIs<ChatComponent.Menu.Chat>(chat.menuSlot.value.child?.instance).component
-        assertEquals(listOf(ChatMenuComponent.ChatMenuItem.ViewProfile), menu.model.value.items)
+        assertEquals(
+            listOf(ChatMenuComponent.ChatMenuItem.ViewProfile, ChatMenuComponent.ChatMenuItem.Search),
+            menu.model.value.items,
+        )
         menu.onItemClicked(ChatMenuComponent.ChatMenuItem.ViewProfile)
 
         assertNull(chat.menuSlot.value.child)
@@ -212,5 +215,88 @@ class ChatComponentTest {
         assertNull(chat.dialogSlot.value.child)
         assertNull(chat.recorderSlot.value.child)
         assertEquals(ChatComponent.Voice.NotAvailable, chat.model.value.composer.voice)
+    }
+
+    private fun ChatComponent.openSearch() {
+        onMoreClicked()
+        assertIs<ChatComponent.Menu.Chat>(menuSlot.value.child?.instance).component
+            .onItemClicked(ChatMenuComponent.ChatMenuItem.Search)
+    }
+
+    private fun ChatComponent.highlighted(): List<MessageKey> =
+        model.value.items.filterIsInstance<ChatComponent.Item.Message>().filter { it.highlighted }.map { it.key }
+
+    @Test
+    fun searchFromTheMenuStartsEmptyAndMatchesNothing() {
+        val chat = chat()
+
+        chat.openSearch()
+
+        assertNull(chat.menuSlot.value.child)
+        val search = chat.model.value.search
+        assertEquals(ChatComponent.Search(query = "", count = 0, position = 0, canGoOlder = false, canGoNewer = false), search)
+        assertEquals(emptyList(), chat.highlighted())
+    }
+
+    @Test
+    fun aQueryHighlightsTheNewestMatchAndUpGoesOlder() {
+        val chat = chat()
+        chat.openSearch()
+
+        chat.onSearchQueryChanged("  O ")
+
+        // "Are you at the gate?" and "On my way" both hold an "o"; the newest is current, "1 of 2".
+        assertEquals(ChatComponent.Search("  O ", count = 2, position = 1, canGoOlder = true, canGoNewer = false), chat.model.value.search)
+        assertEquals(listOf(MessageKey("b")), chat.highlighted())
+
+        chat.onSearchOlderClicked()
+        assertEquals(2, chat.model.value.search?.position)
+        assertEquals(listOf(MessageKey("a")), chat.highlighted())
+        chat.onSearchOlderClicked()
+        assertEquals(listOf(MessageKey("a")), chat.highlighted(), "nothing older than the oldest match")
+
+        chat.onSearchNewerClicked()
+        assertEquals(listOf(MessageKey("b")), chat.highlighted())
+    }
+
+    @Test
+    fun aQueryThatMatchesNothingShowsZero() {
+        val chat = chat()
+        chat.openSearch()
+
+        chat.onSearchQueryChanged("tent")
+
+        assertEquals(ChatComponent.Search("tent", count = 0, position = 0, canGoOlder = false, canGoNewer = false), chat.model.value.search)
+        assertEquals(emptyList(), chat.highlighted())
+    }
+
+    @Test
+    fun backClosesSelectionThenTheSearchThenLeaves() {
+        val chat = chat()
+        chat.onMessageLongPressed(MessageKey("a"))
+        chat.openSearch()
+        assertNull(chat.model.value.selection, "opening the search ends selection mode")
+
+        chat.onSearchQueryChanged("gate")
+        chat.onMessageLongPressed(MessageKey("b"))
+
+        assertTrue(back.back(), "selection first")
+        assertNull(chat.model.value.selection)
+        assertTrue(back.back(), "then the search")
+        assertNull(chat.model.value.search)
+        assertEquals(emptyList(), chat.highlighted())
+        assertFalse(back.back(), "then back leaves the chat")
+    }
+
+    @Test
+    fun closeEndsTheSearch() {
+        val chat = chat()
+        chat.openSearch()
+        chat.onSearchQueryChanged("way")
+
+        chat.onSearchClosed()
+
+        assertNull(chat.model.value.search)
+        assertEquals(emptyList(), chat.highlighted())
     }
 }
