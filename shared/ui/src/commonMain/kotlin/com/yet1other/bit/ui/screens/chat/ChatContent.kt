@@ -68,6 +68,8 @@ import com.yet1other.bit.feature.chat.ChatComponent.Item
 import com.yet1other.bit.feature.chat.ChatComponent.Menu
 import com.yet1other.bit.feature.chat.ChatComponent.Model
 import com.yet1other.bit.feature.chat.ChatComponent.Reach
+import com.yet1other.bit.feature.chat.ChatComponent.Search
+import com.yet1other.bit.feature.chat.ChatComponent.Selection
 import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
 import com.yet1other.bit.feature.chat.ChatComponent.Sheet
 import com.yet1other.bit.feature.chat.PreviewChatComponent
@@ -79,6 +81,7 @@ import com.yet1other.bit.ui.common.FloatingBarDefaults
 import com.yet1other.bit.ui.common.rememberAppMotion
 import com.yet1other.bit.ui.screens.chat.component.BlockedComposer
 import com.yet1other.bit.ui.screens.chat.component.ChatComposer
+import com.yet1other.bit.ui.screens.chat.component.ChatSearchBar
 import com.yet1other.bit.ui.screens.chat.component.ChatTopBar
 import com.yet1other.bit.ui.screens.chat.component.DaySeparator
 import com.yet1other.bit.ui.screens.chat.component.FloatingDayPill
@@ -156,22 +159,29 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 Column(Modifier.fillMaxWidth().frostedBar(hazeState, barColor)) {
+                    // Selection mode wins over the search, which wins over the top bar.
                     AnimatedContent(
-                        targetState = model.selection,
-                        contentKey = { it != null },
+                        targetState = model.selection ?: model.search,
+                        contentKey = { bar -> bar?.let { it::class } },
                         transitionSpec = { motion.fadeEnter() togetherWith motion.fadeExit() },
-                    ) { selection ->
-                        if (selection != null) {
-                            SelectionBar(
-                                selection = selection,
+                    ) { bar ->
+                        when (bar) {
+                            is Selection -> SelectionBar(
+                                selection = bar,
                                 onCancelClick = component::onSelectionCancelled,
                                 onActionClick = { action ->
-                                    if (action == SelectionAction.Copy) clipboard.setText(AnnotatedString(selection.copyText))
+                                    if (action == SelectionAction.Copy) clipboard.setText(AnnotatedString(bar.copyText))
                                     component.onSelectionActionClicked(action)
                                 },
                             )
-                        } else {
-                            ChatTopBar(
+                            is Search -> ChatSearchBar(
+                                search = bar,
+                                onQueryChange = component::onSearchQueryChanged,
+                                onOlderClick = component::onSearchOlderClicked,
+                                onNewerClick = component::onSearchNewerClicked,
+                                onCloseClick = component::onSearchClosed,
+                            )
+                            else -> ChatTopBar(
                                 peer = model.peer,
                                 reach = model.reach,
                                 transport = model.transport,
@@ -426,6 +436,7 @@ private fun MessageList(
                         onReactionClick = { emoji -> component.onReactionClicked(item.key, emoji) },
                         onMoreReactionsClick = { component.onMoreReactionsClicked(item.key) },
                         onSendAgainClick = { component.onSendAgainClicked(item.key) },
+                        searchQuery = model.search?.query,
                     )
                 }
             }
@@ -590,6 +601,14 @@ private fun ChatLimitNearPreview() = ChatPreview(PreviewChatComponent.State.Limi
 @Preview
 @Composable
 private fun ChatLimitOverPreview() = ChatPreview(PreviewChatComponent.State.LimitOver)
+
+@Preview
+@Composable
+private fun ChatSearchPreview() = ChatPreview(PreviewChatComponent.State.Search)
+
+@Preview
+@Composable
+private fun ChatSearchDarkPreview() = ChatPreview(PreviewChatComponent.State.Search, dark = true)
 
 @Preview
 @Composable

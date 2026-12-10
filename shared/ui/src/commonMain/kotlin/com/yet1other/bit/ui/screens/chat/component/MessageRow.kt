@@ -109,6 +109,7 @@ internal fun MessageRow(
     onMoreReactionsClick: () -> Unit,
     onSendAgainClick: () -> Unit,
     modifier: Modifier = Modifier,
+    searchQuery: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = rememberAppMotion()
@@ -203,6 +204,7 @@ internal fun MessageRow(
                 time = message.time,
                 status = message.status,
                 joined = message.joined,
+                searchQuery = searchQuery,
                 modifier = Modifier
                     // onPlaced, not onGloballyPositioned: the menu only needs the node, and global position callbacks
                     // would run for every visible bubble on every scroll frame.
