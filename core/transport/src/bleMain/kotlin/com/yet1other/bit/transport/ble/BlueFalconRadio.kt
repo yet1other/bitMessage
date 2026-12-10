@@ -56,6 +56,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -129,6 +130,9 @@ class BlueFalconRadio(
 
     private class ServerSession(val session: PeripheralSession) {
         var reportedReady = false
+
+        /** Links reported Ready on this entry so far: a late hang-up answer acts only on the link it was for. */
+        var links = 0
         var watch: Job? = null
     }
 
@@ -177,10 +181,11 @@ class BlueFalconRadio(
     // --- scanning and advertising -----------------------------------------------------------------
 
     /**
-     * Scans for our service. Blue Falcon 3.8.1 scans unfiltered at the Android platform level (it filters in
-     * software, its issue #222) and has no option for a platform filter. So Android may stop the scan with the
-     * screen off and makes it opportunistic after 30 min; [ScanLoop]'s restart covers only the second (review 2026-12-09,
-     * finding 1; the Blue Falcon change is drafted in docs/drafts/blue-falcon-issue-hardware-scan-filter.md).
+     * Scans for our service. Blue Falcon scans unfiltered at the Android platform level and filters in software (its
+     * issue #222). Since 3.8.2 (#349) `ScanConfig.platformServiceFilter` opts in to a platform filter; we leave it
+     * off (the default), so the scan is as in 3.8.1. Android may then stop the scan with the screen off and makes it
+     * opportunistic after 30 min; [ScanLoop]'s restart covers only the second (review 2026-12-09, finding 1).
+     * Turning the filter on is a separate decision with its own device runs.
      * Every start goes through [ScanLoop], never straight to the engine.
      */
     override fun startScan() = scanLoop.start()
@@ -475,7 +480,10 @@ class BlueFalconRadio(
 
     private suspend fun reportReady(entry: ServerSession) {
         val report = stateLock.withLock {
-            !entry.reportedReady && true.also { entry.reportedReady = true }
+            !entry.reportedReady && true.also {
+                entry.reportedReady = true
+                entry.links++
+            }
         }
         if (!report) return
         val max = (entry.session.maximumUpdateValueLength.value ?: DEFAULT_ATT_PAYLOAD).coerceIn(DEFAULT_ATT_PAYLOAD, MAX_SEGMENT)
@@ -700,14 +708,36 @@ class BlueFalconRadio(
             cause.message?.contains("retire the ambiguous native callback lane") == true
 
     /**
-     * Asks the platform to drop [session]'s connection, so the central reconnects, and ends our side. Android can
-     * do it. Apple cannot (Blue Falcon 3.8.1 answers [DisconnectResult.Unsupported]): there the entry and its watch
-     * stay, with only the link ended, so a later subscription on the same session opens a new link.
+     * Ends our side of [session]'s link at once, and asks the platform to drop the connection so the central
+     * reconnects. Blue Falcon 3.8.2 (#351) answers on Android only once the connection closed, or Failed after 5 s
+     * when another GATT server (GMS) holds it; nothing waits for that answer, it runs in the radio scope (returned,
+     * for [restartServer]). Apple cannot hang up (Unsupported): the entry and its watch stay with only the link
+     * ended, so a later subscription on the same session opens a new link. The answer acts only on the link it was
+     * issued for, compared by identity: a newer link on the same session, or a newer session from the same address,
+     * is left alone (review R7; the connection generation in RadioDeviceRef is M3's).
      */
-    private suspend fun hangUp(session: PeripheralSession) {
-        val result = runCatching { session.disconnect() }.getOrElse { DisconnectResult.Failed(it) }
-        val entry = stateLock.withLock { sessions[session.id.value]?.takeIf { it.session === session } } ?: return
-        if (result is DisconnectResult.Unsupported || result is DisconnectResult.Failed) linkEnded(entry) else serverSessionGone(entry)
+    private suspend fun hangUp(session: PeripheralSession): Job {
+        val issued = stateLock.withLock { sessions[session.id.value]?.takeIf { it.session === session }?.let { it to it.links } }
+        val request = scope.launch {
+            val result = try {
+                session.disconnect()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                DisconnectResult.Failed(e)
+            }
+            when (result) {
+                is DisconnectResult.Failed -> Log.w(TAG, "hang-up not confirmed: ${result.cause::class.simpleName}")
+                DisconnectResult.Disconnected, DisconnectResult.AlreadyDisconnected -> {
+                    val (entry, links) = issued ?: return@launch
+                    val same = stateLock.withLock { sessions[entry.session.id.value] === entry && entry.links == links }
+                    if (same) serverSessionGone(entry)
+                }
+                DisconnectResult.Unsupported -> Unit
+            }
+        }
+        issued?.let { linkEnded(it.first) }
+        return request
     }
 
     /**
@@ -755,7 +785,9 @@ class BlueFalconRadio(
     private suspend fun restartServer() = peripheralLock.withLock {
         if (!wantAdvertising) return@withLock
         Log.w(TAG, "restarting the GATT server")
-        peripheral.sessions.value.filter { it.state.value == SessionState.Active }.forEach { hangUp(it) }
+        // In parallel and capped: a held hang-up answers only after 5 s (Blue Falcon 3.8.2, #351).
+        val hangUps = peripheral.sessions.value.filter { it.state.value == SessionState.Active }.map { hangUp(it) }
+        withTimeoutOrNull(HANG_UP_WAIT_MS.milliseconds) { hangUps.joinAll() }
         repeat(RESTART_ATTEMPTS) {
             if (!wantAdvertising) return@withLock
             runCatching { peripheral.stop() }.onFailure { Log.w(TAG, "GATT server stop failed: ${it::class.simpleName}") }
@@ -819,6 +851,9 @@ class BlueFalconRadio(
         const val DEFAULT_ATT_PAYLOAD = 20
         const val MAX_SEGMENT = 512
         const val MIN_RESTART_INTERVAL_MS = 10_000L
+
+        /** How long a GATT server restart waits for its hang-ups, all together (Blue Falcon's own cap is 5 s each). */
+        const val HANG_UP_WAIT_MS = 5_000L
         const val RESTART_ATTEMPTS = 3
         const val RESTART_RETRY_MS = 1_000L
         const val MAX_EARLY_SEGMENTS = 32

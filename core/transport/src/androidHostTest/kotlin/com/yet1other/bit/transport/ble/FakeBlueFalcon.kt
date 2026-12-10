@@ -55,9 +55,9 @@ import kotlinx.coroutines.launch
  *   database lacks our service. Only a running app advertises our service.
  *
  * Known departures from 3.8.1 (review R2, findings 5 and 9); do not take this fake as ground truth:
- * - session.disconnect() ends the session and the central's connection at once. The real one only asks Android
- *   (cancelConnection) and the session ends on Android's callback; and the link may stay up while another GATT
- *   server on the phone (GMS) holds it, so the central may see our hang-up late or only at its hello timeout.
+ * - session.disconnect() ends the session and the central's connection at once, then answers Disconnected, as
+ *   3.8.2 does once Android's callback came (#351); the callback's real delay is not modeled. With
+ *   [FakeServer.cancelConnectionHolds] (GMS holds the link) it answers Failed after 3.8.2's 5 s and the session stays.
  * - A stranded lane is modeled only for a new session of the address. A live session whose own notification
  *   never completes (Busy until the 10 s deadline, then the same exception) is not.
  * - notify checks are ordered like the real backend (connected, subscription, then the stranded lane), but
@@ -104,10 +104,18 @@ internal class FakeServer : BlueFalconPeripheral {
     var canDisconnect = true
 
     /**
-     * True: Android with another GATT server on the link (GMS). cancelConnection() is called and Blue Falcon answers
-     * Disconnected, but the link stays up and the session stays Active (device run V2 D6: 102 s).
+     * True: Android with another GATT server on the link (GMS). cancelConnection() is called but the link stays up
+     * and the session stays Active (device run V2 D6: 102 s); Blue Falcon 3.8.2 (#351) answers Failed after its 5 s
+     * wait for the closure.
      */
     var cancelConnectionHolds = false
+
+    /**
+     * With [cancelConnectionHolds]: the late answer is AlreadyDisconnected instead of Failed, the session still Active.
+     * Blue Falcon 3.8.2 answers so when its session token is no longer current, whatever the session state
+     * (DefaultPeripheralSession.disconnect).
+     */
+    var heldAnswerIsStale = false
 
     /** The session whose notification never completed, per address: later sessions from it cannot notify. */
     private val strandedBy = HashMap<String, Session>()
@@ -158,6 +166,11 @@ internal class FakeServer : BlueFalconPeripheral {
         sessions.value -= session
     }
 
+    companion object {
+        /** Blue Falcon 3.8.2's default `PeripheralConfig.disconnectConfirmationTimeout`. */
+        const val DISCONNECT_CONFIRMATION_MS = 5_000L
+    }
+
     inner class Session(address: String) : PeripheralSession {
         override val id = PeripheralSessionId(address)
         override val state = MutableStateFlow<SessionState>(SessionState.Active)
@@ -194,13 +207,25 @@ internal class FakeServer : BlueFalconPeripheral {
             return NotificationResult.Sent
         }
 
+        /** As Blue Falcon 3.8.2 on Android: Disconnected only once the session closed, else Failed after 5 s. */
         override suspend fun disconnect(): DisconnectResult {
             if (!canDisconnect) return DisconnectResult.Unsupported
-            if (cancelConnectionHolds) return DisconnectResult.Disconnected
             if (!open) return DisconnectResult.AlreadyDisconnected
+            disconnectRequests++
+            if (cancelConnectionHolds) {
+                delay(DISCONNECT_CONFIRMATION_MS)
+                return if (heldAnswerIsStale) {
+                    DisconnectResult.AlreadyDisconnected
+                } else {
+                    DisconnectResult.Failed(IllegalStateException("The connection did not close within 5s"))
+                }
+            }
             drop(this)
             return DisconnectResult.Disconnected
         }
+
+        /** disconnect() calls that reached the platform (Android: cancelConnection). */
+        var disconnectRequests = 0
 
         fun closed() {
             state.value = SessionState.Closed

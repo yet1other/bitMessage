@@ -668,20 +668,148 @@ class RelaunchRecoveryTest {
 
         // We drop the link; the connection stays (another GATT server holds it), the central notices nothing.
         val droppedAt = currentTime
+        val old = pixel.links.links.value.keys.single()
         pixel.links.disconnectAll()
+        var goneAt: Long? = null
         var readyAt: Long? = null
         while (currentTime < droppedAt + 30_000 && readyAt == null) {
             advanceTimeBy(100)
-            if (currentTime > droppedAt + 200 && pixel.links.links.value.isNotEmpty()) readyAt = currentTime
+            if (goneAt == null && old !in pixel.links.links.value) goneAt = currentTime
+            if (goneAt != null && pixel.links.links.value.isNotEmpty()) readyAt = currentTime
         }
         advanceTimeBy(20_000)
 
         // Before: each write opened a link on our side, the central's mesh frames held our reader for 5 s with its
         // LINK_HELLO queued behind them, and our hello timeout ended the link first (V2 D6: 15 times, 102 s).
+        // Review R7: with Blue Falcon 3.8.2 the held hang-up answers only after 5 s; our side must not wait for it.
+        val gone = assertNotNull(goneAt, "the old link stayed")
+        assertTrue(gone - droppedAt <= 200, "the old link went ${gone - droppedAt} ms after the drop")
         val at = assertNotNull(readyAt, "no link in 30 s after the drop: ${pixel.linkUps.count { it.phase == LinkUpPhase.GattReady }} attempts")
         assertTrue(at - droppedAt < 2_000, "Ready ${at - droppedAt} ms after the drop")
         assertEquals(1, pixel.links.links.value.size, "the new link did not stay")
         assertTrue(session.connected)
+    }
+
+    // --- review R7: Blue Falcon 3.8.2 (#351) answers a held hang-up Failed after 5 s ------------------------------
+
+    /** A link that ended in Hello (no LINK_HELLO from the central) while GMS holds the connection; returns when. */
+    private fun TestScope.heldHangUpInHello(pixel: ServerPhone): Pair<FakeServer.Session, Long> {
+        pixel.server.cancelConnectionHolds = true
+        val session = pixel.server.accept(ADDRESS)
+        advanceTimeBy(100)
+        session.subscriptions.value = setOf(txId) // PeripheralReady: our LINK_HELLO goes out, the central stays silent
+        val openedAt = currentTime
+        while (currentTime < openedAt + 10_000 && session.disconnectRequests == 0) advanceTimeBy(50)
+        assertEquals(1, session.disconnectRequests, "no hang-up in 10 s")
+        assertTrue(session.connected)
+        return session to currentTime
+    }
+
+    @Test
+    fun aHeldHangUpDoesNotHoldBackTheNextLink() = runTest {
+        val pixel = ServerPhone(this)
+        val (session, hungUpAt) = heldHangUpInHello(pixel)
+        sendingCentral(pixel.server, session) // mesh frames, and a LINK_HELLO for each new one of ours
+
+        var readyAt: Long? = null
+        while (currentTime < hungUpAt + 12_000 && readyAt == null) {
+            advanceTimeBy(100)
+            if (pixel.links.links.value.isNotEmpty()) readyAt = currentTime
+        }
+        val link = pixel.links.links.value.keys.firstOrNull()
+        advanceTimeBy(hungUpAt + 12_000 - currentTime)
+
+        // Before: our side stayed "open" until Blue Falcon's Failed at 5 s, so the central's writes opened nothing,
+        // and that late answer then ended the link again.
+        val at = assertNotNull(readyAt, "no link in 12 s")
+        assertTrue(at - hungUpAt < 2_000, "Ready ${at - hungUpAt} ms after the hang-up")
+        assertEquals(setOf(link), pixel.links.links.value.keys, "the next link did not stay")
+    }
+
+    @Test
+    fun aFailedNotifyUnderAHeldHangUpReturnsAtOnce() = runTest {
+        val server = FakeServer().apply { cancelConnectionHolds = true }
+        val clock = MonotonicClock { currentTime }
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        val events = ArrayList<RadioEvent>()
+        backgroundScope.launch { radio.events.collect { events += it } }
+        runCurrent()
+        val session = server.accept(ADDRESS)
+        advanceTimeBy(100)
+        session.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+        assertTrue(events.any { it is RadioEvent.PeripheralReady }, "$events")
+
+        server.failNextNotify = IllegalStateException("GATT error")
+        val start = currentTime
+        val result = radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(1, 2, 3))
+        val took = currentTime - start
+        runCurrent()
+
+        // Before: the writer waited for Blue Falcon's answer to the hang-up, 5 s under a hold.
+        assertEquals(WriteResult.Disconnected, result)
+        assertTrue(took < 100, "the write returned after $took ms")
+        assertTrue(events.any { it is RadioEvent.Disconnected }, "our side did not end: $events")
+        assertTrue(session.connected)
+    }
+
+    @Test
+    fun aLateHangUpAnswerLeavesTheNewLinkToTheSameDeviceAlone() = runTest { lateAnswerLeavesTheNewLinkAlone(stale = false) }
+
+    /** The late answer AlreadyDisconnected (a stale Blue Falcon token) must not end the newer link either. */
+    @Test
+    fun aLateStaleHangUpAnswerLeavesTheNewLinkToTheSameDeviceAlone() = runTest { lateAnswerLeavesTheNewLinkAlone(stale = true) }
+
+    private fun TestScope.lateAnswerLeavesTheNewLinkAlone(stale: Boolean) {
+        val pixel = ServerPhone(this)
+        pixel.server.heldAnswerIsStale = stale
+        val inbound = ArrayList<Pair<Long, InboundFrame>>()
+        backgroundScope.launch { pixel.links.inbound.collect { inbound += currentTime to it } }
+        val (session, hungUpAt) = heldHangUpInHello(pixel)
+
+        // The central reopens on the same connection before Blue Falcon's answer: its LINK_HELLO, then mesh frames.
+        advanceTimeBy(500)
+        backgroundScope.launch { centralSends(pixel.server, session, Channel.Control, ControlFrame.encode(hello(IPHONE, 21))) }
+        sendingCentral(pixel.server, session, firstSeq = 1, answerHellos = false)
+        advanceTimeBy(1_000)
+        val link = pixel.links.links.value.keys.singleOrNull()
+        assertNotNull(link, "no new link before the late answer")
+        advanceTimeBy(hungUpAt + 12_000 - currentTime) // the late answer came at 5 s
+
+        // Before: the late answer ended "the session's link", which by then was the new one.
+        assertEquals(setOf(link), pixel.links.links.value.keys, "the new link did not survive the late answer")
+        val late = inbound.count { (at, frame) -> at > hungUpAt + 5_500 && frame.link == link && frame.channel == Channel.Mesh }
+        assertTrue(late > 0, "no mesh frame on the new link after the late answer")
+        assertTrue(session.connected)
+    }
+
+    @Test
+    fun aGattServerRestartWaitsAtMostFiveSecondsForItsHeldHangUps() = runTest {
+        val server = FakeServer().apply { cancelConnectionHolds = true }
+        val clock = MonotonicClock { currentTime }
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        backgroundScope.launch { radio.events.collect { } }
+        runCurrent()
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val first = server.accept(ADDRESS)
+        val second = server.accept(ADDRESS_2)
+        advanceTimeBy(100)
+        first.subscriptions.value = setOf(txId)
+        second.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+
+        // A stranded lane on the first central restarts the server; both centrals are held (GMS).
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(1))
+        advanceTimeBy(5_500)
+
+        // Without the cap the restart waited for each held hang-up in turn: 5 s per central.
+        assertEquals(1, server.stops, "the GATT server did not stop within 5.5 s")
+        advanceTimeBy(1_000)
+        assertEquals(PeripheralManagerState.Running, server.state.value)
     }
 
     @Test
@@ -844,9 +972,9 @@ class RelaunchRecoveryTest {
      * 300 ms. A LINK_HELLO from us with a new nonce reopens its link (its reducer), and it answers with its own
      * LINK_HELLO after the mesh frame of that round.
      */
-    private fun TestScope.sendingCentral(server: FakeServer, session: FakeServer.Session) {
+    private fun TestScope.sendingCentral(server: FakeServer, session: FakeServer.Session, firstSeq: Int = 0, answerHellos: Boolean = true) {
         backgroundScope.launch {
-            var seq = 0
+            var seq = firstSeq
             var answered = hellos(session)
             suspend fun write(channel: Channel, frame: ByteArray) {
                 val segments = Segments.split(channel, frame, 182, seq)
@@ -860,7 +988,7 @@ class RelaunchRecoveryTest {
             while (session.connected) {
                 write(Channel.Mesh, ByteArray(300) { 7 })
                 val seen = hellos(session)
-                if (seen > answered) {
+                if (answerHellos && seen > answered) {
                     answered = seen
                     val hello = ControlFrame.Hello(1, 1, IPHONE, ByteArray(ControlFrame.NONCE_SIZE) { (10 + seen).toByte() }, 0, Segments.MAX_FRAME)
                     write(Channel.Control, ControlFrame.encode(hello))

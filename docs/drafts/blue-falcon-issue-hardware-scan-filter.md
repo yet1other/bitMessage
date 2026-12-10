@@ -1,5 +1,7 @@
 <!-- Draft for https://github.com/Reedyuk/blue-falcon/issues (and the PR below). Not posted. BLE review 2026-12-09, finding 1. -->
 
+> **Answered upstream (2026-12-10):** Blue Falcon 3.8.2 adds this as `ScanConfig.platformServiceFilter` (#349), off by default. BitMessage is on 3.8.2 and leaves it off, so its scan is as in 3.8.1; turning it on is a separate decision with its own device runs. Do not post this draft.
+
 # [android] Let a scan use a platform `ScanFilter` on the service UUID (opt-in)
 
 ## Summary
