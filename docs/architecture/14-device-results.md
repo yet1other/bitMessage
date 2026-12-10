@@ -391,6 +391,8 @@ Driven by `scripts/device-test/manual.sh` (trigger texts "go0".."go5" typed on t
 | R4 | Pixel install without granted permissions, granted in the app's prompt | not run yet: waits for Ruslan |
 | R5 | Pixel restart while the iPhone is peripheral | not run yet: waits for Ruslan |
 
+Not run on the V2 build; run on `e449c55` in V3 block M (below).
+
 ## M2 rerun (V3): 2026-12-10, block 1 and block D
 
 | | |
@@ -616,3 +618,77 @@ C1-C6 had no early close and C6's 5 min idle was clean. 2 640 texts in the autom
 FATAL EXCEPTION. `duplicateMessagesReceived` (texts the receiver saw again and did not store) rose on the Pixel to 3 (F3, D4,
 B5 one each) and on the iPhone to 2 before the K kills (D2, D3) and 16 after its last restart (13 in K8, 2 in
 B1, 1 in B3); none was stored twice. **M2 is not done**: blocks M, R and E have not run.
+
+### Block M: manual runs (A1, R1-R5), 2026-12-10 18:19-19:09
+
+| | |
+|---|---|
+| Build | **debug at `e449c55`**, Blue Falcon 3.8.2, for every row (R4 reinstalled the same build from the worktree at `e449c55`; `git diff e449c55 -- '*.kt'` empty). Scripts from `1701d98` |
+| Distance | about 3 m in every row; both apps in the foreground |
+| Driver | `scripts/device-test/manual.sh 3m` (trigger texts "go0".."go5" typed by Ruslan on the iPhone); the R3 redo from a copy of its R3 step with trigger "go3b" and tag R3b (see R3b). Logs `build/device-test/runs/manual-blockM-1.log`, `manual-r3b.log`, Pixel logcat `manual-logcat-a-blockM-1.txt`, `manual-logcat-a-r3b.txt` (not committed) |
+| Screens | iPhone Auto-Lock Never. Pixel screen timeout 30 min (as found at 18:17; not changed by us). `scripts/device-test/keepawake.sh`: a wake key every 10 s, every tick logged; no input event into the app except a Shift key per tick from 18:18:51 to 18:19:51, before A1 (marked in `wake.log`) |
+
+Clocks: recovery on the Pixel's Timeline. "First sign" is the Pixel's GATT server log line for the iPhone's
+reconnect, lined up with the Timeline's LinkDown on the GATT disconnect line (one phone, two time bases:
+approximate, ±0.5 s). Latency (send to ack): the sender's database. iPhone figures on its own clock, never mixed.
+
+| Run | Scenario | Sender | Pixel role after | LinkDown to Session | First sign to Session | Latency p50 / p95 / max | Delivered / dup / lost |
+|---|---|---|---|---|---|---|---|
+| A1 | back swipes over open More menus on the Pixel (5 times, chat list and chat) | - | - | - | - | - | same process (PID before and after), 0 FATAL EXCEPTION: **pass** |
+| R1 | iPhone Bluetooth off 10 s in Settings (the iPhone app goes to the background) | Pixel | Peripheral | 21.7 s | ~3.8 s (GATT reconnect 17.9 s after the disconnect) | 24 984 / 26 895 / 27 112 ms | 100 / 0 / 0 |
+| R2 | as R1 | iPhone | Peripheral | 16.0 s | ~4.7 s (GATT reconnect 11.3 s after) | 2 661 / 16 794 / 17 177 ms | 100 / 0 / 0 |
+| R3 | metal box only, lid closed | Pixel | Peripheral | no LinkDown | - | 394 / 428 / 452 ms | 100 / 0 / 0, **invalid: no link loss** |
+| R3b | foil 3-4 layers + metal box, lid closed, 3 m; shield check passed | Pixel | Peripheral | 62.1 s | ~3.4 s (GATT reconnect 58.7 s after) | 51 374 / 63 054 / 64 263 ms | 100 / 0 / 0 |
+| R4 | Pixel reinstall without permissions; Allow in the app's prompt | Pixel | Peripheral | from its Mark (after the grant): 13.8 s | - | 379 / 505 / 505 ms | 20 / 0 / 0; SCAN, CONNECT, ADVERTISE false before launch, all true 12 s after it |
+| R5 | Pixel `adb reboot` and PIN unlock, **while the Pixel was the peripheral** (see Not run) | iPhone | Peripheral | from the app's start: 11.7 s | GATT reconnect 10 s after the app's start | 292 / 433 / 433 ms | 20 / 0 / 0 |
+
+- The plan's rule for R1-R3: 100 / 0 / 0 and recovery under 30 s, R3 counted from when the box is opened. R1
+  21.7 s and R2 16.0 s count from the LinkDown and include the 10 s off. R3b counts from the box opening: the
+  Pixel's first sign of the iPhone (19:08:14 Pixel clock; Ruslan's "done with 19:08" agrees) to the session,
+  about 3.4 s. The iPhone was shielded about 55-59 s, not the planned 20 s; the 62.1 s from the LinkDown includes it.
+- From the Pixel's Mark (set at the trigger), R1 is 42.2 s and R2 33.0 s: Bluetooth went off 20.6 s and 17.1 s
+  after the Mark (the relay to Ruslan), not about 3 s. The pass rule counts from the LinkDown.
+- The iPhone's own clock (central in every row): R1 4.5 s and R2 5.4 s from a LinkDown it records only after
+  Bluetooth is back; R3b 62.9 s (5 connect attempts); R4 41.5 s and R5 53.0 s cover the Pixel being reinstalled or
+  rebooted. None is a recovery figure.
+- Latency in R1 and R3b: most of the burst waited out the outage (Bluetooth off late in R1; 55-59 s shielded in R3b).
+- R3 shield check (no burst, 19:01): with the iPhone in foil and the box, the Pixel logged the GATT disconnect,
+  LinkDown and SessionDown at 19:01:29 and no reconnect for at least 25 s; after unwrapping it reconnected at 19:03:57.
+- R3b ran with trigger "go3b" and tag R3b: "go3".."go5" and the R3 texts from the first session were already
+  stored, and `manual.sh 3m 3` would have fired R3, the R4 reinstall and the R5 reboot at once.
+- The iPhone was unreachable from the Mac (devicectl "unavailable") for a few minutes after R3b; its stats and
+  database were pulled once it was back. The counts above come from both databases.
+- Delivery stats (P3), every row, both phones: `noHopAckTimeoutsOpen/Max` 0/0, `noHopAckLinksEnded` 0,
+  `hopAckTimeoutsInARowOpen/Max` 0/0, `5to10s`, `Over10s`, `Unmeasured` 0. `hopAckLatency1to5s`: Pixel 4 (R1),
+  iPhone 1. `hopAckLatencyMaxMs` Pixel / iPhone: R1-R3 1 077 / 1 106 ms, R3b 637 / 1 106, R4 212 / 1 106 (a new
+  Pixel process after the reinstall), R5 156 / 1 106 (new after the reboot). Pixel counters count from 17:58 (see
+  operator events), the R4 reinstall and the R5 reboot.
+- `duplicateMessagesReceived` (seen again, not stored): Pixel 3 by R2; iPhone 16 to 17 in R3b. Nothing was stored
+  twice. `linkUnexpectedEvents`: Pixel 1 already at the end of R1 (cause not identified, between 17:58 and R1),
+  0 after R4 and after R5; iPhone 0.
+- Pixel log in every row: 0 FATAL EXCEPTION, 0 "hang-up not confirmed", 0 lane stuck, 0 GATT server restart,
+  0 write failed, 0 priority request. One `close link: Duplicate` at 18:23:27, before R1, with no text in flight.
+
+**Operator events (not failures):**
+
+| Time | Event |
+|---|---|
+| 17:58:18 | Ruslan force-stopped the Pixel app (planned); it started again at 17:58:21. The Pixel's counters restart here |
+| 18:12:12, 18:12:25 | The Pixel's screen was turned off by a user action twice (event log reason 2, the power button), and the keyguard showed. Ruslan unlocked it at 18:13:03. The wake loop had missed no tick |
+| about 18:16 | The Pixel dropped off USB (no adb device); the first block M start at 18:16:15 was stopped (logs kept as `manual-aborted-1816.*`) and restarted from A1 at 18:19:15 |
+| 18:37-18:47 | "go4" was not sent from the iPhone the first time; R4 started on the second go4 at 18:47:40 |
+| 18:54:14-18:54:21 | R5: after the reboot Ruslan unlocked the Pixel with the PIN (keyguard after a reboot: planned) |
+
+### Not run (block M)
+
+| Item | Reason |
+|---|---|
+| R5 as planned: the Pixel restarts while it is the central (the iPhone peripheral) | Three drops each ended with the iPhone as the central again (the same role race as in P and flag 1); `manual.sh` rebooted anyway, so R5 ran with the Pixel as the peripheral. A way to make the Pixel the central first is needed |
+| R3 with the metal box alone | Run, but no link loss: invalid; replaced by R3b |
+| Blocks R (release: S1, T1-T6, I1) and E | Next |
+
+### Verdict for block M
+
+A1, R1, R2, R3b and R4 meet their pass rules on `e449c55`, debug, Blue Falcon 3.8.2, 3 m; R5 delivered 20 / 0 / 0
+after the reboot but not in the planned role. 440 texts, 0 stored twice, 0 lost, no FATAL EXCEPTION. **M2 is not
+done**: R5 as planned and blocks R and E have not run.

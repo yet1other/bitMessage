@@ -105,6 +105,31 @@
   In V3K8, r7watch first counted 0 hang-ups and 0 stalls next to 3 "not confirmed" lines. It now counts
   cancelConnection lines and treats "notification lane stuck" as a stall.
 
+- KEYCODE_WAKEUP turns a dark Pixel screen on but is NOT user activity: `lastUserActivityTime` (dumpsys power)
+  stayed put across 8 wake keys (2026-12-10). A wake-key loop does not hold off the screen timeout; the phone's
+  own timeout does. A non-wake key (Shift) does count, but it is an input event into the app under test: not in
+  matrix runs (lead). Use `scripts/device-test/keepawake.sh` (wake keys only, every 10 s, one line per tick with
+  the adb exit code, "!!!" lines on failure, self-restart).
+- A loop that greps adb output must check the adb exit code. `grep -c` on empty output gives 0, so the old loop
+  logged keyguard=0 while the Pixel was off USB (18:16). When the lock screen shows, read `logcat -b events`
+  (screen_toggled, power_screen_state, wm_set_keyguard_shown): it tells a user screen-off (reason 2) from a
+  timeout (3).
+- The system's own GATT log lines carry half-masked addresses (four masked bytes, the last two in clear). Mask the whole `device=`
+  field in any filter, not only full MAC addresses.
+- manual.sh triggers ("go0".."go5") match any stored text, and the app keeps its database across a reinstall. A
+  second session with `manual.sh <dist> <step>` fires every stored trigger at once (R3, then the R4 reinstall and
+  the R5 reboot). For a redo, use a new trigger and tag (V3: `go3b`, R3b).
+- A metal box alone did not break the link at 3 m (V3 R3: every hop ack under 1 s). Foil (3-4 layers) plus the
+  box with the lid closed did. Always run a shield check without a burst first (`shieldwatch.sh`): the Pixel
+  must log a GATT disconnect and stay disconnected.
+- Shielding the iPhone also cuts its connection to the Mac: devicectl reports it "unavailable" and the
+  stats/pull steps fail. Retry after it is back; the delivery counts need the receiver's database.
+- The R5 precondition (the Pixel as the central) could not be reached: three drops each ended with the iPhone
+  as the central again. manual.sh reboots anyway; check the role in `R5/stats-a-before.txt` before calling R5
+  "as planned".
+- A pulled SQLite copy can be torn when the app writes during the copy ("database disk image is malformed").
+  The next pull is fine. Do not read a single failed poll as a missing trigger: pull again.
+
 ## Open items
 - 2026-12-08 (V1, superseded): matrix at `6c6fee7`; K3 failed (36 s).
 - 2026-12-08 (V2): matrix at `9fc76c1`; D6 failed (105 s, Pixel peripheral, cancelConnection had no effect).
