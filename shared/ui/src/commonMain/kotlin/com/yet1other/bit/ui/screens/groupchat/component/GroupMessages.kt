@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import com.yet1other.bit.feature.groupchat.GroupComponent
 import com.yet1other.bit.feature.groupchat.GroupComponent.Delivery
@@ -162,7 +163,10 @@ private fun AlbumMessage(album: Message.Album, component: GroupComponent, modifi
     }
 }
 
-/** Long press (with a haptic) opens the message actions; screen readers get [description], Reply and the actions. */
+/**
+ * Tap opens the message actions, as in the 1:1 chat and Telegram; long press (with a haptic) does too, since group
+ * chats have no selection mode yet. Screen readers get [description], Reply and the actions.
+ */
 private fun Modifier.messageGestures(
     message: Message,
     component: GroupComponent,
@@ -173,6 +177,7 @@ private fun Modifier.messageGestures(
 ): Modifier = this
     .pointerInput(message.key) {
         detectTapGestures(
+            onTap = { component.onMessageLongPressed(message.key) },
             onLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 component.onMessageLongPressed(message.key)
@@ -182,6 +187,10 @@ private fun Modifier.messageGestures(
     .clearAndSetSemantics {
         contentDescription = description
         customActions = listOf(CustomAccessibilityAction(replyLabel) { component.onSwipedToReply(message.key); true })
+        onClick(label = actionsLabel) {
+            component.onMessageLongPressed(message.key)
+            true
+        }
         onLongClick(label = actionsLabel) {
             component.onMessageLongPressed(message.key)
             true
