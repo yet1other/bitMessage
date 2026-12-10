@@ -398,6 +398,20 @@ class LinkLivenessTest {
         assertEquals(3, pair.air.connects, "one connection per reconnect of the central, none from a hang-up")
     }
 
+    @Test
+    fun theCloseLinkLineNamesTheLocalLinkId() = runTest {
+        // Review R9, finding 1: a device run must show which of two links to a neighbor a duplicate close ended. The
+        // local link id is a counter, never on the wire and not a device identifier (same `L<id>` as the timeline).
+        val pair = linkedPair()
+        val link = assertNotNull(pair.central.ready())
+        val log = CapturedLog()
+        log.capture {
+            pair.central.links.stop()
+            advanceTimeBy(1_000)
+        }
+        assertTrue("close link: Shutdown on L${link.value}" in log.lines, "logged: ${log.lines.filter { "close link" in it }}")
+    }
+
     private companion object {
         val IPHONE = PeerId(0x1000_0000_0000_0001)
         val PIXEL = PeerId(0x7000_0000_0000_0002)

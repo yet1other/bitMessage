@@ -179,7 +179,8 @@ class DefaultLinkManager(
                 writer.enqueue(Channel.Control, ControlFrame.encode(hello()))
             }
             is LinkEffect.CloseLink -> {
-                Log.d(TAG, "close link: ${effect.reason}")
+                // The local link id (a counter, as `L<id>` in the timeline), never a device identifier.
+                Log.d(TAG, "close link: ${effect.reason} on L${effect.link.value}")
                 val writer = writers.value[effect.link]
                 if (writer == null) {
                     radio.disconnect(effect.ref)

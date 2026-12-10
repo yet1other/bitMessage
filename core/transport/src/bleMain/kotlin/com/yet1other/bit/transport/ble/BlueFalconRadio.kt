@@ -110,8 +110,11 @@ class BlueFalconRadio(
     private var lastServerRestartMs: Long? = null // guarded by restartGuard
     private var restartDeferred = false // guarded by restartGuard
 
-    /** GATT server stops so far, and their count at the latest stuck lane (review R9, K8); guarded by restartGuard. */
-    private var serverStops = 0
+    /**
+     * GATT server stops so far, and their count at the latest stuck lane (review R9, K8). Written under restartGuard;
+     * read without it when a notify starts (review R9 finding 2), hence volatile.
+     */
+    @Volatile private var serverStops = 0
     private var stopsAtLastStuck = 0
 
     /** Orders a central's CentralReady before its notifications; taken before stateLock, never inside it. */
@@ -640,6 +643,7 @@ class BlueFalconRadio(
      */
     private suspend fun notifySession(ref: RadioDeviceRef.Session, segment: ByteArray): WriteResult {
         val session = stateLock.withLock { sessions[ref.id]?.session } ?: return WriteResult.Disconnected
+        val stopsAtStart = serverStops // a stop after this retires the lane this notify may strand (review R9, finding 2)
         var waitedForSubscription = false
         val deadline = clock.nowMs() + NOTIFY_WAIT_BUDGET_MS
         var timeouts = 0
@@ -686,7 +690,7 @@ class BlueFalconRadio(
                     hangUp(session)
                     if (strandedNotification(result.cause)) {
                         Log.w(TAG, "notification lane stuck")
-                        restartServerSoon()
+                        restartServerSoon(stopsAtStart)
                     } else {
                         Log.w(TAG, "notify failed, hung up: ${result.cause::class.simpleName}")
                     }
@@ -752,9 +756,11 @@ class BlueFalconRadio(
      * previous restart was still hanging up is gone with that restart's stop, and the restart would only end the
      * links that recovered through it (device run V3 K8: two ends of a healthy session at +25.8 s and +30.8 s).
      */
-    private suspend fun restartServerSoon() {
+    private suspend fun restartServerSoon(stopsAtStart: Int) {
         val now = clock.nowMs()
         val waitMs = restartGuard.withLock {
+            // The lane got stuck on a server that has been stopped since: that stop retired it (review R9, finding 2).
+            if (serverStops != stopsAtStart) return@withLock -1L
             stopsAtLastStuck = serverStops
             val last = lastServerRestartMs
             when {
@@ -764,6 +770,7 @@ class BlueFalconRadio(
             }
         }
         when (waitMs) {
+            -1L -> Log.w(TAG, "notification lane stuck on a server stopped since, hung up only")
             null -> Log.w(TAG, "GATT server restart already planned, hung up only")
             0L -> scope.launch { restartServer() }
             else -> {

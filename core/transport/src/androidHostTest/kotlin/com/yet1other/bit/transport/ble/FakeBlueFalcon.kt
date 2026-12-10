@@ -190,6 +190,12 @@ internal class FakeServer : BlueFalconPeripheral {
         /** How long a notify stays in flight before it returns (a cancellable wait, as Blue Falcon's own). */
         var notifyInFlightMs = 0L
 
+        /**
+         * With [notifyInFlightMs]: the notify in flight answers Failed with this cause once its wait ends, whatever
+         * happened to the session or the server meanwhile (Blue Falcon's notification deadline firing late).
+         */
+        var failAfterInFlight: Throwable? = null
+
         /** Thrown by the next notify, then cleared (a library error instead of a result). */
         var notifyThrows: Throwable? = null
 
@@ -203,6 +209,7 @@ internal class FakeServer : BlueFalconPeripheral {
             failNextNotify?.let { failNextNotify = null; return NotificationResult.Failed(it) }
             if (busy) return NotificationResult.Busy
             if (notifyInFlightMs > 0) delay(notifyInFlightMs)
+            failAfterInFlight?.let { failAfterInFlight = null; return NotificationResult.Failed(it) }
             received += value.copyOf()
             return NotificationResult.Sent
         }

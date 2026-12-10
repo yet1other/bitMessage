@@ -890,6 +890,48 @@ class RelaunchRecoveryTest {
     }
 
     @Test
+    fun aLaneReportedStuckOnlyAfterTheRestartsStopPlansNoSecondRestart() = runTest {
+        // Review R9, finding 2: a notify that began before the restart's stop and fails with the stranded cause only
+        // after it. That stop already retired its lane; before, the report set the baseline anew and planned a restart.
+        val server = FakeServer().apply { cancelConnectionHolds = true }
+        val clock = MonotonicClock { currentTime }
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        val events = ArrayList<Pair<Long, RadioEvent>>()
+        backgroundScope.launch { radio.events.collect { events += currentTime to it } }
+        runCurrent()
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val stuck = server.accept(ADDRESS)
+        val late = server.accept(ADDRESS_2)
+        advanceTimeBy(100)
+        stuck.subscriptions.value = setOf(txId)
+        late.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+
+        // The late lane's notify is in flight for 8 s and then fails stranded: after the restart's stop at about 5 s.
+        late.notifyInFlightMs = 8_000
+        late.failAfterInFlight = strandedLaneFailure()
+        backgroundScope.launch { radio.write(RadioDeviceRef.Session(ADDRESS_2), byteArrayOf(9)) }
+        runCurrent()
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(1))
+        advanceTimeBy(5_500)
+        assertEquals(1, server.stops, "the first restart did not stop the server")
+
+        val recovered = server.accept(ADDRESS)
+        advanceTimeBy(100)
+        recovered.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+        val recoveredAt = currentTime
+        advanceTimeBy(20_000)
+
+        assertEquals(1, server.stops, "a second restart ran for a lane the first one retired")
+        assertTrue(recovered.open, "the recovered session was ended")
+        assertTrue(events.none { (at, e) -> at > recoveredAt && e is RadioEvent.Disconnected && e.ref == RadioDeviceRef.Session(ADDRESS) }, "$events")
+    }
+
+    @Test
     fun aMeshFrameRightBehindThePeersHelloIsDelivered() = runTest {
         val pixel = ServerPhone(this)
         val inbound = ArrayList<InboundFrame>()
