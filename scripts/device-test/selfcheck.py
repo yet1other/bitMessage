@@ -377,6 +377,62 @@ def main():
     check("install --release: refused when the keystore is not a file, values not printed", r.returncode == 2
           and "not a file" in r.stderr and "/nonexistent" not in r.stderr, r.stderr)
 
+    # r7watch.py: Ruslan's R7 watch rules (V-RUN2), on planted run directories.
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location("r7", os.path.join(HERE, "r7watch.py"))
+    r7 = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(r7)
+    mac = "4A:1B:2C:3D:4E:5F"
+    gs = lambda t, up, pid=100: (f"12-10 10:00:{t}  {pid}  101 D BluetoothGattServer: onConnectionState(): status=0, "
+                                 f"connected={'true' if up else 'false'}, device={mac}")
+    lm7 = lambda t, tag, msg: f"12-10 10:00:{t}  4242  4300 {'W' if tag == 'BleRadio' else 'D'} {tag}: {msg}"
+
+    def r7run(timeline, logcat, events="+0.0 s 10:00:00 drop a\n"):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "stats-a.txt"), "w") as f:
+            f.write(f"stats Diagnostics(timeline=[{timeline}])\n")
+        with open(os.path.join(d, "logcat-a.txt"), "w") as f:
+            f.write("\n".join(logcat) + "\n")
+        with open(os.path.join(d, "events.txt"), "w") as f:
+            f.write(events)
+        r = r7.watch(d)
+        return r, r7.fmt(r)
+
+    clean_tl = ("0:Mark, 30:LinkDown, 2000:GattReady/Peripheral/L4, 2100:LinkReady/Peripheral/L4, "
+                "2200:LinkUp, 2600:SessionUp")
+    r, out = r7run(clean_tl, [gs("01.000", True), gs("09.000", False)])
+    check("r7: a clean hang-up has no flags, next Ready from the hang-up",
+          r["readyAfterHangUpMs"] == 2100 and r["hangUps"] == 1 and "flags: none" in out, out)
+    r, out = r7run("0:Mark, 30:LinkDown, 40:GattReady/Peripheral/L4, 90:LinkDown, 2000:GattReady/Peripheral/L5, "
+                   "2100:LinkReady/Peripheral/L5", [gs("01.000", True), gs("01.060", False)])
+    check("r7: a short link (Timeline and GATT server) is flagged",
+          [s["link"] for s in r["shortLinks"]] == ["L4"] and r["shortGatt"] == 1 and "SHORT-LINK" in out, out)
+    r, out = r7run("0:Mark, 30:LinkDown, 30:GattReady/Central/L4, 2100:LinkReady/Central/L4",
+                   [lm7("01.000", "LinkManager", "close link: Reopened")])
+    check("r7: a reopen in the same ms is not a short link", r["shortLinks"] == [] and "SHORT-LINK" not in out, out)
+    r, out = r7run(clean_tl, [lm7(f"0{k}.000", "BleRadio", "hang-up not confirmed: AndroidGattHeld") for k in (1, 2, 3)])
+    check("r7: more than 2 not-confirmed lines per hang-up", "NOT-CONFIRMED>2/hang-up" in out
+          and "NOT-CONFIRMED+STALL" not in out, out)
+    r, out = r7run(clean_tl, [lm7("01.000", "BleRadio", "hang-up not confirmed: AndroidGattHeld"),
+                              lm7("02.000", "BleRadio", "write not ready after 8000 ms, link given up")])
+    check("r7: a not-confirmed line with a stall", "NOT-CONFIRMED+STALL" in out
+          and "NOT-CONFIRMED>2/hang-up" not in out, out)
+    r, out = r7run(clean_tl[:-len(", 2200:LinkUp, 2600:SessionUp")] + ", 5200:LinkDown, 7000:LinkReady/Peripheral/L4", [])
+    check("r7: a LinkDown about 5 s after the hang-up is DROP~5s", r["downs4to7s"] == [5200] and "DROP~5s" in out, out)
+    # V3K8: the radio's own hang-ups (a stuck lane) log only the system's cancelConnection(); the lane is a stall.
+    cc = lambda t: f"12-10 10:00:{t}  4242  4301 D BluetoothGattServer: cancelConnection(): device={mac}"
+    r, out = r7run(clean_tl, [lm7("01.000", "BleRadio", "notification lane stuck"), cc("01.001"), cc("01.002"),
+                              lm7("06.000", "BleRadio", "hang-up not confirmed: PeripheralDisconnectTimeoutException"),
+                              lm7("06.000", "BleRadio", "hang-up not confirmed: PeripheralDisconnectTimeoutException")],
+                   events="")
+    check("r7: radio hang-ups counted from cancelConnection, a stuck lane is a stall",
+          (r["hangUps"], r["stalls"]) == (2, 1) and "NOT-CONFIRMED+STALL" in out
+          and "NOT-CONFIRMED>2/hang-up" not in out and mac not in out, out)
+    r, out = r7run(clean_tl, [gs("01.000", True), gs("01.050", False),
+                              lm7("01.000", "BleRadio", f"hang-up not confirmed: X peer={mac}")])
+    check("r7: no address in the output", mac not in out and mac not in json.dumps(r) and "XX:" not in out
+          and sc.scan(out + json.dumps(r), extra=[]) == [], out)
+
     with tempfile.TemporaryDirectory() as d:
         calls = os.path.join(d, "calls")
         adb = os.path.join(d, "adb")

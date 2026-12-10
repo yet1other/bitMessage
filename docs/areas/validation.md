@@ -82,6 +82,29 @@
   looked better than the run. Measure each check from the start point of its scenario's pass rule (K and B: the
   Pixel's LinkDown, not its Mark), and keep the roles apart wherever the Timeline cannot tell two events apart.
 
+- Before block D, check that both phones stay unlocked through an install. 2026-12-10 (e449c55): after the ~15 min
+  debug install the iPhone launch failed with `BSErrorCodeDescription = Locked`. The Pixel's screen timeout is 60 s
+  (`screen_off_timeout` 60000, `stay_on_while_plugged_in` 0), so it dozed into a PIN keyguard within a minute of
+  the app start. A 100-text run takes minutes, so the Pixel needs Ruslan's "stay awake while charging" or a longer
+  timeout. That is a system setting: ask Ruslan, and don't change it yourself.
+- When you mask device ids in your own shell output, use the scrub-check patterns (the iOS UDID is the 8-16 form
+  `XXXXXXXX-XXXXXXXXXXXXXXXX`, not an 8-4-4-4-12 UUID). Resolve the ids into shell variables at run time and never
+  print `devicectl list devices` lines unmasked.
+- The worktree hook refuses `source <file>` in a command that also runs other tools: run adb and devicectl
+  directly, or put `source` first in a command that runs only dt.sh.
+
+- Forced D6 (scenario F) on R7 (e449c55): the iPhone's burst must still be running when the Pixel drops. With the
+  default 100 ms interval the burst ends before run.sh's poll (a pull takes ~13 s) reaches 20 texts, and the run is
+  idle (V3F1). Use `INTERVAL=300` (a 30 s burst). Even then, 2 of 5 attempts were idle (V3F2, V3F3): after our
+  held hang-up the iPhone sent its LINK_HELLO 77 ms later, before any mesh frame. Plan for up to 6 attempts.
+- The delivery stats (hopAckLatency…) are counted since the app started, not per run. A row gives the value after
+  that run; take the difference from the row before it to get the run's own figures.
+
+- Count hang-ups from every source. The radio's own hang-ups (a stuck notification lane, a GATT server restart)
+  write no LinkManager line; only the system's `BluetoothGattServer: cancelConnection()` in our process shows them.
+  In V3K8, r7watch first counted 0 hang-ups and 0 stalls next to 3 "not confirmed" lines. It now counts
+  cancelConnection lines and treats "notification lane stuck" as a stall.
+
 ## Open items
 - 2026-12-08 (V1, superseded): matrix at `6c6fee7`; K3 failed (36 s).
 - 2026-12-08 (V2): matrix at `9fc76c1`; D6 failed (105 s, Pixel peripheral, cancelConnection had no effect).
