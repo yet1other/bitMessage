@@ -7,13 +7,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.stack.Children
-import com.arkivanov.decompose.extensions.compose.stack.animation.fade
-import com.arkivanov.decompose.extensions.compose.stack.animation.stackAnimation
+import com.arkivanov.decompose.extensions.compose.stack.animation.predictiveback.materialPredictiveBackAnimatable
+import com.arkivanov.decompose.extensions.compose.stack.animation.predictiveback.predictiveBackAnimation
+import com.arkivanov.decompose.extensions.compose.subscribeAsState
 import com.yet1other.bit.feature.root.RootComponent
 import com.yet1other.bit.resources.Res
 import com.yet1other.bit.resources.waiting_blocked
@@ -23,10 +25,20 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
+    val childStack by component.stack.subscribeAsState()
+
     Children(
-        stack = component.stack,
+        stack = childStack,
         modifier = modifier.fillMaxSize(),
-        animation = stackAnimation(fade()),
+        animation = predictiveBackAnimation(
+            backHandler = component.backHandler,
+            selector = { backEvent, _, _ ->
+                materialPredictiveBackAnimatable(
+                    initialBackEvent = backEvent,
+                )
+            },
+            onBack = component::onBackClicked,
+        ),
     ) { child ->
         when (val instance = child.instance) {
             is RootComponent.Child.Waiting -> Waiting(instance.blocked)

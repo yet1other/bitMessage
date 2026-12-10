@@ -4,6 +4,7 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.router.stack.StackNavigation
 import com.arkivanov.decompose.router.stack.childStack
+import com.arkivanov.decompose.router.stack.pop
 import com.arkivanov.decompose.router.stack.replaceAll
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
@@ -36,6 +37,8 @@ internal class DefaultRootComponent(
     )
 
     override val theme: Value<ThemeMode> = mutableTheme
+
+    override fun onBackClicked() = navigation.pop()
 
     init {
         val scope = coroutineScope()
