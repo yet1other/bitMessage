@@ -110,6 +110,10 @@ class BlueFalconRadio(
     private var lastServerRestartMs: Long? = null // guarded by restartGuard
     private var restartDeferred = false // guarded by restartGuard
 
+    /** GATT server stops so far, and their count at the latest stuck lane (review R9, K8); guarded by restartGuard. */
+    private var serverStops = 0
+    private var stopsAtLastStuck = 0
+
     /** Orders a central's CentralReady before its notifications; taken before stateLock, never inside it. */
     private val centralEmitLock = Mutex()
 
@@ -743,11 +747,15 @@ class BlueFalconRadio(
     /**
      * Restarts the GATT server, the only way Blue Falcon retires a stuck lane: at most one restart at a time and
      * one per [MIN_RESTART_INTERVAL_MS] (every restart ends every link). A stuck lane inside that window is hung up
-     * now and gets one restart at the end of the window, so its central does not depend on its own backoff.
+     * now and gets one restart at the end of the window, so its central does not depend on its own backoff. That
+     * planned restart is dropped when a stop since the latest stuck lane retired it: a lane that got stuck while the
+     * previous restart was still hanging up is gone with that restart's stop, and the restart would only end the
+     * links that recovered through it (device run V3 K8: two ends of a healthy session at +25.8 s and +30.8 s).
      */
     private suspend fun restartServerSoon() {
         val now = clock.nowMs()
         val waitMs = restartGuard.withLock {
+            stopsAtLastStuck = serverStops
             val last = lastServerRestartMs
             when {
                 last == null || now - last >= MIN_RESTART_INTERVAL_MS -> 0L.also { lastServerRestartMs = now }
@@ -762,12 +770,14 @@ class BlueFalconRadio(
                 Log.w(TAG, "GATT server restarted less than ${MIN_RESTART_INTERVAL_MS / 1_000} s ago, restart in $waitMs ms")
                 scope.launch {
                     delay(waitMs.milliseconds)
-                    restartGuard.withLock {
+                    val retired = restartGuard.withLock {
                         restartDeferred = false
-                        lastServerRestartMs = clock.nowMs()
+                        (serverStops != stopsAtLastStuck).also { if (!it) lastServerRestartMs = clock.nowMs() }
                     }
-                    // Bluetooth went off meanwhile: the restart would fail, and Bluetooth on starts the server anew.
-                    if (engine.managerState.value != BluetoothManagerState.Ready) {
+                    if (retired) {
+                        Log.w(TAG, "planned GATT server restart dropped: a stop since the last stuck lane retired it")
+                    } else if (engine.managerState.value != BluetoothManagerState.Ready) {
+                        // Bluetooth went off meanwhile: the restart would fail, and Bluetooth on starts the server anew.
                         Log.w(TAG, "Bluetooth is off, planned GATT server restart skipped")
                     } else {
                         restartServer()
@@ -792,6 +802,7 @@ class BlueFalconRadio(
             if (!wantAdvertising) return@withLock
             runCatching { peripheral.stop() }.onFailure { Log.w(TAG, "GATT server stop failed: ${it::class.simpleName}") }
             if (peripheral.state.value == PeripheralManagerState.Stopped) {
+                restartGuard.withLock { serverStops++ } // every stuck lane so far is retired
                 runCatching { peripheral.start(PeripheralConfig(advertiseConfig = advertiseConfig())) }
                     .onSuccess { return@withLock }
                     .onFailure { Log.w(TAG, "GATT server start failed: ${it::class.simpleName}") }

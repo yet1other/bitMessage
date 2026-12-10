@@ -812,6 +812,83 @@ class RelaunchRecoveryTest {
         assertEquals(PeripheralManagerState.Running, server.state.value)
     }
 
+    // --- review R9 (device run V3 K8): a planned restart fired on a session that had recovered ----------------
+
+    @Test
+    fun aRestartPlannedDuringARestartDoesNotEndTheSessionThatRecoveredThroughIt() = runTest {
+        val server = FakeServer().apply { cancelConnectionHolds = true }
+        val clock = MonotonicClock { currentTime }
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        val events = ArrayList<Pair<Long, RadioEvent>>()
+        backgroundScope.launch { radio.events.collect { events += currentTime to it } }
+        runCurrent()
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val stuck = server.accept(ADDRESS)
+        advanceTimeBy(100)
+        stuck.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+
+        // The lane is stuck: a restart now, which first waits 5 s for its held hang-up. A second notify on the same
+        // lane fails 50 ms later, inside the 10 s spacing: before, a second restart was planned for the window's end.
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(1))
+        advanceTimeBy(50)
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(2))
+        advanceTimeBy(5_500)
+        assertEquals(1, server.stops, "the first restart did not stop the server")
+
+        // The central reconnects to the new server and its link recovers.
+        val recovered = server.accept(ADDRESS)
+        advanceTimeBy(100)
+        recovered.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+        val recoveredAt = currentTime
+        assertTrue(events.any { (at, e) -> at >= recoveredAt - 100 && e is RadioEvent.PeripheralReady }, "$events")
+        advanceTimeBy(20_000)
+
+        // Before: the planned restart fired at the window's end, hung up the recovered session and stopped the server.
+        assertEquals(1, server.stops, "a second restart ran")
+        assertTrue(recovered.open, "the recovered session was ended")
+        assertTrue(events.none { (at, e) -> at > recoveredAt && e is RadioEvent.Disconnected }, "$events")
+    }
+
+    @Test
+    fun aLaneStuckAgainOnTheNewServerStillGetsThePlannedRestart() = runTest {
+        val server = FakeServer().apply { cancelConnectionHolds = true }
+        val clock = MonotonicClock { currentTime }
+        val engine = FakeEngine(backgroundScope, clock::nowMs).apply { peripherals.value = emptySet() }
+        val radio = BlueFalconRadio(engine, server, backgroundScope, engineDiscoversOnConnect = true, clock = clock)
+        backgroundScope.launch { radio.events.collect { } }
+        runCurrent()
+        radio.startAdvertising()
+        advanceTimeBy(100)
+        val first = server.accept(ADDRESS)
+        advanceTimeBy(100)
+        first.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(1))
+        advanceTimeBy(50)
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(2)) // planned for the window's end
+        advanceTimeBy(5_500)
+        assertEquals(1, server.stops)
+
+        // On the new server the lane is stuck again before the window ends: the planned restart must still run.
+        val again = server.accept(ADDRESS)
+        advanceTimeBy(100)
+        again.subscriptions.value = setOf(txId)
+        advanceTimeBy(100)
+        server.failNextNotify = strandedLaneFailure()
+        radio.write(RadioDeviceRef.Session(ADDRESS), byteArrayOf(3))
+        advanceTimeBy(12_000)
+
+        assertEquals(2, server.stops, "the lane stuck on the new server got no restart")
+    }
+
     @Test
     fun aMeshFrameRightBehindThePeersHelloIsDelivered() = runTest {
         val pixel = ServerPhone(this)
