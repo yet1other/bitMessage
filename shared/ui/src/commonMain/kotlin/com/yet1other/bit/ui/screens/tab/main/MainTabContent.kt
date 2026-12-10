@@ -1,5 +1,9 @@
 package com.yet1other.bit.ui.screens.tab.main
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -10,12 +14,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
 import com.arkivanov.decompose.extensions.compose.stack.Children
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
@@ -110,15 +121,37 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
         modifier = modifier,
         state = navigation,
     ) {
-        Children(stack = component.childStack) { child ->
-            when (val instance = child.instance) {
-                is MainChild.ChatsChild -> ChatsPanelContent(instance.component)
-                is MainChild.PeopleChild -> PeoplePanelContent(instance.component)
-                is MainChild.OutboxChild -> OutboxContent(instance.component)
-                is MainChild.SettingsChild -> SettingsPanelContent(instance.component)
+        Box(Modifier.fillMaxSize().consumeInsetsBelow()) {
+            Children(stack = component.childStack) { child ->
+                when (val instance = child.instance) {
+                    is MainChild.ChatsChild -> ChatsPanelContent(instance.component)
+                    is MainChild.PeopleChild -> PeoplePanelContent(instance.component)
+                    is MainChild.OutboxChild -> OutboxContent(instance.component)
+                    is MainChild.SettingsChild -> SettingsPanelContent(instance.component)
+                }
             }
         }
     }
+}
+
+/**
+ * The tabs pad themselves with `WindowInsets.safeDrawing`, keyboard included. Under the bottom navigation bar the
+ * keyboard's height counts from the window's bottom, while the tab ends above the bar, so a tab with the keyboard
+ * open (searching chats) padded the bar's height too much. Everything between this content's bottom edge and the
+ * window's bottom is marked consumed, so the keyboard only pads what it really covers. Zero with the rail or with
+ * the navigation hidden.
+ */
+@Composable
+private fun Modifier.consumeInsetsBelow(): Modifier {
+    val density = LocalDensity.current
+    var below by remember { mutableStateOf(0.dp) }
+    return this
+        .onGloballyPositioned { coordinates ->
+            val window = coordinates.findRootCoordinates().size.height
+            val bottom = coordinates.positionInRoot().y + coordinates.size.height
+            below = with(density) { (window - bottom).coerceAtLeast(0f).toDp() }
+        }
+        .consumeWindowInsets(PaddingValues(bottom = below))
 }
 
 /** Android caps navigation labels at 150 % (design: Nav); the icons and the bar keep their size. */
