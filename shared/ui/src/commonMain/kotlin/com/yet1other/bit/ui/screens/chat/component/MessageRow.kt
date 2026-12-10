@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -125,6 +126,10 @@ internal fun MessageRow(
     val actionsLabel = stringResource(Res.string.chat_message_actions)
     val selectLabel = stringResource(Res.string.chat_action_select)
     val replyLabel = stringResource(Res.string.chat_action_reply)
+    // Screen readers can't reach the links inside the bubble's text, so each one is an action on the bubble.
+    val uriHandler = LocalUriHandler.current
+    val links = remember(message.body) { (message.body as? Body.Text)?.let { findLinks(it.text) }.orEmpty() }
+    val linkLabels = links.map { stringResource(Res.string.chat_action_open_link, it.url) }
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val highlight = rememberHighlightAlpha(message.highlighted)
@@ -205,6 +210,7 @@ internal fun MessageRow(
                 status = message.status,
                 joined = message.joined,
                 searchQuery = searchQuery,
+                linksEnabled = !selecting,
                 modifier = Modifier
                     // onPlaced, not onGloballyPositioned: the menu only needs the node, and global position callbacks
                     // would run for every visible bubble on every scroll frame.
@@ -226,9 +232,15 @@ internal fun MessageRow(
                     .semantics {
                         contentDescription = label
                         if (selecting) selected = message.selected
-                        if (swipeEnabled) {
-                            customActions = listOf(CustomAccessibilityAction(replyLabel) { onReply(); true })
+                        val actions = buildList {
+                            if (swipeEnabled) add(CustomAccessibilityAction(replyLabel) { onReply(); true })
+                            if (!selecting) {
+                                links.forEachIndexed { i, link ->
+                                    add(CustomAccessibilityAction(linkLabels[i]) { uriHandler.openUri(link.url); true })
+                                }
+                            }
                         }
+                        if (actions.isNotEmpty()) customActions = actions
                     },
             )
             message.reactions?.let { reactions ->

@@ -190,4 +190,5 @@
         <item quantity="one">Scroll to the latest message, %1$d new</item>
         <item quantity="other">Scroll to the latest message, %1$d new</item>
     </plurals>
+    <string name="chat_action_open_link">Open %1$s</string>
 </resources>

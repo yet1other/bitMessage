@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -82,7 +84,8 @@ internal object BubbleDefaults {
  * One chat bubble as the list and the message menu draw it: [body] with the time and, for own messages, the
  * [status] icon. Draws only; the caller adds clicks, the screen reader label and the selection. Albums fill
  * the bubble shape edge to edge with the time on a pill. Hidden from screen readers: the caller labels it.
- * [searchQuery]: while searching the chat, its occurrences in a text are marked.
+ * [searchQuery]: while searching the chat, its occurrences in a text are marked. Web addresses in a text open on
+ * tap (their tap wins over the caller's bubble tap) unless [linksEnabled] is false, as while selecting.
  */
 @Composable
 internal fun MessageBubble(
@@ -93,6 +96,7 @@ internal fun MessageBubble(
     modifier: Modifier = Modifier,
     joined: Boolean = false,
     searchQuery: String? = null,
+    linksEnabled: Boolean = true,
 ) {
     val shape = BubbleDefaults.shape(mine, joined)
     when (body) {
@@ -112,7 +116,10 @@ internal fun MessageBubble(
                             background = MaterialTheme.colorScheme.tertiaryContainer,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
-                        val text = remember(body.text, searchQuery, match) { searchHighlighted(body.text, searchQuery, match) }
+                        val links = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+                        val text = remember(body.text, searchQuery, match, linksEnabled) {
+                            searchHighlighted(body.text, searchQuery, match).let { if (linksEnabled) it.withLinks(links) else it }
+                        }
                         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.clearAndSetSemantics { })
                         BubbleTimeRow(time, status, Modifier.align(Alignment.End))
                     }

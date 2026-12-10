@@ -208,4 +208,5 @@
         <item quantity="many">К последнему сообщению, %1$d новых</item>
         <item quantity="other">К последнему сообщению, %1$d нового</item>
     </plurals>
+    <string name="chat_action_open_link">Открыть %1$s</string>
 </resources>
