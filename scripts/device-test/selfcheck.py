@@ -7,7 +7,11 @@
 2. `report.py phases` on that text: the recovery link's AdvertisementSeen comes EARLIER than the LinkDown
    (the address rotated), so discovery is 0; and a second timeline where it comes later.
    Links after the drop: a GattReady with no LinkReady is a hello or reopen timeout, never a connect attempt.
-3. `report.py logs`: the forced-D6 verdict, write give-ups and connection priority; `dt.sh stuck a on|off`.
+   Reopens by role and their spacing (REOPEN<2s), the recovery flags (SLOW>15s, OVER30s).
+3. `report.py logs`: the forced-D6 verdict, write give-ups, link ends, connection priority; `dt.sh stuck a on|off`;
+   `report.py dstats` (P3 delivery stats); `report.py throughput` on a synthetic pair of databases; the 30 + 2
+   throughput texts; `scrub-check.py` on a planted sample and on report.py's own output; `dt.sh install --release`
+   refusing without the signing variables.
 4. `report.py delivered` on a synthetic database.
 5. `wait-for.sh` holds and times out.
 Exit 0 when every check passes.
@@ -200,6 +204,178 @@ def main():
     text = report.fmt_logs(c) + json.dumps(c)
     check("logs: the peer address is never printed or kept", mac not in text and "peer" not in text, text)
     check("logs: call=ok is labelled as not applied", "not that Android applied it" in report.fmt_logs(c))
+    ends = report.log_counts([lm("close link: Duplicate"), lm("close link: Silent"),
+                              f"12-10 10:00:00.000  4242  4300 D LinkManager: disconnect (link state machine)"])
+    check("logs: link ends by the link layer", (ends["closeLink"], ends["disconnectByLink"]) == (2, 1)
+          and "close link: 2; disconnect (link state machine): 1" in report.fmt_logs(ends), report.fmt_logs(ends))
+
+    # Reopens and their spacing; the recovery flags (plan §3, Ruslan's change 2).
+    check("reopens by role, spacing per role (none across roles)", (o["reopensCentral"], o["reopensPeripheral"],
+          o["reopenGapsCentralMs"], o["reopenGapsPeripheralMs"], o["reopenGapsUnder2s"]) == (1, 1, [], [], 0)
+          and "spacing none" in report.fmt(o), report.fmt(o))
+    fresh = report.phases(report.timeline("Diagnostics(timeline=[10:Mark, 20:LinkDown, 1000:GattReady/Peripheral/L5, "
+                                          "2500:GattReady/Peripheral/L6, 2700:LinkReady/Peripheral/L6, 2900:SessionUp])"))
+    check("peripheral fresh sessions 1.5 s apart are not REOPEN<2s (review finding 2)",
+          fresh["reopenGapsPeripheralMs"] == [1500] and fresh["reopenGapsUnder2s"] == 0
+          and "REOPEN<2s" not in report.fmt(fresh), report.fmt(fresh))
+    close = report.phases(report.timeline("Diagnostics(timeline=[10:Mark, 20:LinkDown, 1000:GattReady/Central/L5, "
+                                          "2500:GattReady/Central/L6, 2700:LinkReady/Central/L6, 2900:SessionUp])"))
+    check("central reopens under 2 s apart are flagged", close["reopenGapsCentralMs"] == [1500] and close["reopenGapsUnder2s"] == 1
+          and "REOPEN<2s x1" in report.fmt(close), report.fmt(close))
+    check("recovery flags", [report.recovery_flag(v) for v in (2900, 15000, 15001, 29999, 30000, None)]
+          == ["", "", "SLOW>15s", "SLOW>15s", "OVER30s", "NO-SESSION"])
+    slow = report.phases(report.timeline("Diagnostics(timeline=[10:Mark, 20:LinkDown, 16010:SessionUp])"))
+    check("a slow recovery is flagged in the phases line", "Session +16.0 s SLOW>15s" in report.fmt(slow), report.fmt(slow))
+    # Review finding 4: K and B are judged from the Pixel's LinkDown. Mark at 0, LinkDown at 5 s, SessionUp at 21 s:
+    # from the Mark 21 s (SLOW), from the LinkDown 16 s (also SLOW); LinkDown at 7 s gives 14 s (fast).
+    kb = "Diagnostics(timeline=[0:Mark, 7000:LinkDown, 21000:SessionUp])"
+    flags = [subprocess.run([sys.executable, os.path.join(HERE, "report.py"), "phases", "-", "--from", f, "--flag"],
+                            input=kb, capture_output=True, text=True).stdout.strip() for f in ("mark", "linkdown")]
+    check("phases --flag follows the start point", flags == ["SLOW>15s", "ok"], str(flags))
+    run_sh = open(os.path.join(HERE, "run.sh"), encoding="utf-8").read()
+    check("run.sh: K and B flag from the LinkDown, the rest from the Mark, named in the summary",
+          "case \"$SCN\" in K|B) FROM=linkdown ;; *) FROM=mark ;; esac" in run_sh
+          and "--from \"$FROM\" --flag" in run_sh and "recovery from its $FROM" in run_sh)
+
+    # Delivery stats for every debug row (Ruslan's change 3), in the order the stats print them.
+    ds = report.delivery_stats("Diagnostics(hopAckTimeouts=3, noHopAckTimeoutsOpen=0, noHopAckTimeoutsMax=2, "
+                               "noHopAckLinksEnded=1, hopAckTimeoutsInARowOpen=0, hopAckTimeoutsInARowMax=4, "
+                               "hopAckLatencyMaxMs=5300, hopAckLatencyUnder1s=90, hopAckLatency1to5s=8, "
+                               "hopAckLatency5to10s=2, hopAckLatencyOver10s=0, hopAckLatencyUnmeasured=0, openDeliveries=0)")
+    check("delivery stats: the P3 fields only, in order", list(ds) == [
+        "noHopAckTimeoutsOpen", "noHopAckTimeoutsMax", "noHopAckLinksEnded", "hopAckTimeoutsInARowOpen",
+        "hopAckTimeoutsInARowMax", "hopAckLatencyMaxMs", "hopAckLatencyUnder1s", "hopAckLatency1to5s",
+        "hopAckLatency5to10s", "hopAckLatencyOver10s", "hopAckLatencyUnmeasured"] and ds["hopAckLatencyMaxMs"] == 5300, str(ds))
+    check("delivery stats: absent says so", "no delivery stats" in report.fmt_dstats(report.delivery_stats("mode=Running")))
+
+    # Throughput on a synthetic database: TPa1 complete, TPa2 with one text not delivered, TPa3 complete.
+    with tempfile.TemporaryDirectory() as d:
+        snd, rcv = os.path.join(d, "a.db"), os.path.join(d, "i.db")
+        schema = "CREATE TABLE message (body TEXT, status TEXT, sender BLOB, sent_at INT, delivered_at INT, received_at INT)"
+        body = lambda tag: (tag + " " + "x" * 4096)[:4096]
+        s, r = sqlite3.connect(snd), sqlite3.connect(rcv)
+        s.execute(schema)
+        r.execute(schema)
+        rows = []
+        for b, t0 in ((1, 1_000), (2, 60_000), (3, 120_000)):
+            for k in range(1, 6):
+                sent = t0 + (k - 1) * 100                      # spread 400 ms
+                acked = t0 + 2_000 + (k - 1) * 50              # last delivered 2 200 ms after the first send
+                if b == 3:
+                    acked = t0 + 4_000 + (k - 1) * 50
+                undelivered = b == 2 and k == 5
+                rows.append((body(f"TPa{b}-{k}"), "SENT" if undelivered else "DELIVERED", sent,
+                             None if undelivered else acked))
+        s.executemany("INSERT INTO message VALUES (?, ?, NULL, ?, ?, NULL)", rows)
+        s.execute("INSERT INTO message VALUES (?, 'DELIVERED', NULL, 1, 2, NULL)", (body("R1 1/100"),))  # not a TP text
+        got = [body(f"TPa{b}-{k}") for b in (1, 2, 3) for k in range(1, 6) if (b, k) != (2, 5)] + [body("TPa1-3")]
+        r.executemany("INSERT INTO message VALUES (?, 'RECEIVED', x'01', NULL, NULL, 5)", [(g,) for g in got])
+        s.commit()
+        r.commit()
+        s.close()
+        r.close()
+        t = report.throughput(snd, "TPa", 5, rcv)
+        b1, b2, b3 = t["bursts"]
+        check("throughput: burst kB/s = 5 x 4096 / (last delivered - first sent)",
+              (b1["bytes"], b1["spanMs"], b1["kBps"], b1["spreadMs"]) == (20480, 2200, 9.31, 400), str(b1))
+        check("throughput: a burst with an undelivered text has no rate", b2["delivered"] == 4 and b2["kBps"] is None
+              and b2["lost"] == 1 and b2["duplicated"] == 0, str(b2))
+        check("throughput: receiver duplicates per burst", b1["duplicated"] == 1 and b1["lost"] == 0 and b3["lost"] == 0, str(b1))
+        acks = sorted(b1["sendToAckMs"] + b2["sendToAckMs"] + b3["sendToAckMs"])
+        check("throughput: an undelivered message voids the p95 (review finding 3)", (t["messages"], t["delivered"],
+              t["p95SendToAckMs"]) == (15, 14, None) and "p95 over 15 messages: n/a (14 of 15 delivered)"
+              in report.fmt_throughput(t), report.fmt_throughput(t))
+        check("throughput: the receiver's dedup is explained", "dup is expected 0" in report.fmt_throughput(t))
+        out = subprocess.run([sys.executable, os.path.join(HERE, "report.py"), "throughput", snd, "TPa", "--receiver", rcv],
+                             capture_output=True, text=True)
+        check("throughput: the command runs", out.returncode == 0 and "TPa1: sent 5, delivered 5, 20480 B, 9.31 kB/s"
+              in out.stdout, out.stdout + out.stderr)
+        print("    " + out.stdout.strip().replace("\n", "\n    "))
+        s = sqlite3.connect(snd)
+        s.execute("UPDATE message SET status = 'DELIVERED', delivered_at = 62200 WHERE body LIKE 'TPa2-5 %'")
+        s.commit()
+        s.close()
+        full = report.throughput(snd, "TPa", 5)
+        acks = sorted(a for b in full["bursts"] for a in b["sendToAckMs"])
+        check("throughput: p95 is the nearest rank over all 15 messages", len(acks) == 15
+              and full["p95SendToAckMs"] == acks[14] == 4000 and report.p95(list(range(1, 21))) == 19
+              and "dup is expected" not in report.fmt_throughput(full), f"{full['p95SendToAckMs']} {acks}")
+
+    # The throughput texts: 30 + 2, each exactly as the chat takes it.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tt", os.path.join(HERE, "throughput-texts.py"))
+    tt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tt)
+    with tempfile.TemporaryDirectory() as d:
+        files = tt.write_all(d)
+        texts = {os.path.basename(f)[:-4]: open(f, "rb").read() for f in files}
+        burst_tags = [k for k in texts if k not in ("TPa0", "TPover")]
+        check("throughput texts: 30 burst texts, TPa1-1..TPa3-5 and TPi1-1..TPi3-5", len(burst_tags) == 30
+              and {"TPa1-1", "TPa3-5", "TPi1-1", "TPi3-5"} <= set(burst_tags))
+        check("throughput texts: each exactly 4 096 bytes, ASCII, trimmed, tag first",
+              all(len(v) == 4096 and v.isascii() and v == v.strip() and v.decode().split(" ", 1)[0] == k
+                  and b"\n" not in v and b"  " not in v for k, v in texts.items() if k != "TPover"))
+        check("throughput texts: the refusal case is 4 097 bytes", len(texts["TPover"]) == 4097)
+
+    # scrub-check on a planted sample: every kind found, nothing echoed in full, clean text passes.
+    spec = importlib.util.spec_from_file_location("sc", os.path.join(HERE, "scrub-check.py"))
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    planted = "\n".join([
+        "| D1 | Pixel | 3 m | ok |",                                          # clean
+        "BluetoothGattServer: onConnectionState() - device=4A:1B:2C:3D:4E:5F connected",   # mac
+        "adapter 00-1A-2B-3C-4D-5E",                                          # mac with dashes
+        "session 1f0e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",                       # uuid
+        "service 9c3e1a70-4b2f-4f6e-9d1a-3b7e5c2a0001 (our GATT profile: allowed)",
+        "devicectl --device 00008140-001A2B3C0E12801E",                       # udid
+        "BleRadio: priority request HIGH peer=4A:1B:2C:3D:4E:5F call=ok",     # peer (and mac)
+        "Alex's iPhone and Pixel 6a and iPhone 16 Pro",                       # name (model names fine)
+        "build 4989366, commit 4989366f0e2d3c4b5a69788796a5b4c3d2e1f00a",      # hashes are fine
+        "serial PLANTEDSERIAL42 in a log",                                    # env
+        # Review 2026-12-10, finding 1: the four probe lines, one hit each.
+        "BluetoothGattServer: device:42:2C:2E:34:23:6A connected",            # mac right after ':'
+        "link id=uuid-8F1C2A3B-1234-4ABC-9DEF-0123456789AB",                  # uuid right after '-'
+        "ruslan's iPhone joined",                                             # name, lowercase
+        "onClientConnectionState device=XX:XX:XX:XX:23:6A",                   # partly masked MAC
+        "masked XX:XX:XX:XX:XX:XX at 12-10 10:00:00.000, 7 octets 0A:1B:2C:3D:4E:5F:60",  # clean, then a long run
+    ])
+    hits = sc.scan(planted, extra=["PLANTEDSERIAL42"])
+    kinds = [(n, k) for n, k, _ in hits]
+    check("scrub: each planted identifier is found, and nothing else", kinds == [
+        (2, "mac"), (3, "mac"), (4, "uuid"), (6, "udid"), (7, "mac"), (7, "peer"), (8, "name"), (10, "env"),
+        (11, "mac"), (12, "uuid"), (13, "name"), (14, "maskedmac"), (15, "mac")], str(kinds))
+    probe = {11: "42:2C:2E:34:23:6A", 12: "8F1C2A3B-1234-4ABC-9DEF-0123456789AB", 13: "ruslan's iPhone",
+             14: "XX:XX:XX:XX:23:6A"}
+    check("scrub: each probe line gives exactly its identifier", all(
+        [m for n, _, m in hits if n == line] == [want] for line, want in probe.items()), str(hits[-5:]))
+    with tempfile.TemporaryDirectory() as d:
+        sample = os.path.join(d, "planted.md")
+        with open(sample, "w") as f:
+            f.write(planted)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "scrub-check.py"), sample], capture_output=True, text=True,
+                           env=dict(os.environ, SCRUB_EXTRA="PLANTEDSERIAL42", IOS_UDID="", ANDROID_SERIAL=""))
+        check("scrub: exit 1 and 13 hits on the planted sample", r.returncode == 1 and len(r.stdout.splitlines()) == 13,
+              r.stdout + r.stderr)
+        leaked = [s for s in ("4A:1B:2C:3D:4E:5F", "42:2C:2E:34:23:6A", "8F1C2A3B-1234", "ruslan's iPhone", "XX:XX:XX:XX:23:6A", "00008140-001A2B3C0E12801E", "1f0e2d3c-4b5a", "PLANTEDSERIAL42",
+                              "Alex's iPhone") if s in r.stdout]
+        check("scrub: the report masks every match", not leaked, str(leaked))
+        print("    " + r.stdout.strip().replace("\n", "\n    "))
+        clean = os.path.join(d, "clean.md")
+        with open(clean, "w") as f:
+            f.write(report.fmt_logs(c) + "\n" + report.fmt(o) + "\n" + report.fmt_throughput(t) + "\n")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "scrub-check.py"), clean], capture_output=True, text=True,
+                           env=dict(os.environ, SCRUB_EXTRA="", IOS_UDID="", ANDROID_SERIAL=""))
+        check("scrub: report.py output (logs, phases, throughput) is clean", r.returncode == 0, r.stdout)
+
+    # dt.sh install --release refuses before any build when a signing variable is missing.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("KEY")}
+    r = subprocess.run([os.path.join(HERE, "dt.sh"), "install", "a", "--release"], env=env, capture_output=True, text=True)
+    check("install --release: refused without the signing variables", r.returncode == 2
+          and "KEYSTORE_PATH KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD" in r.stderr, r.stderr)
+    env.update(KEYSTORE_PATH="/nonexistent/x.keystore", KEYSTORE_PASSWORD="p", KEY_ALIAS="a", KEY_PASSWORD="p")
+    r = subprocess.run([os.path.join(HERE, "dt.sh"), "install", "a", "--release"], env=env, capture_output=True, text=True)
+    check("install --release: refused when the keystore is not a file, values not printed", r.returncode == 2
+          and "not a file" in r.stderr and "/nonexistent" not in r.stderr, r.stderr)
 
     with tempfile.TemporaryDirectory() as d:
         calls = os.path.join(d, "calls")

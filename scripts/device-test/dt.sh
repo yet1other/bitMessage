@@ -6,9 +6,14 @@
 #   ANDROID_SERIAL=<adb serial> IOS_UDID=<udid> TEAM_ID=<team> scripts/device-test/dt.sh <command> [args]
 #
 # Commands:
-#   install [a|i] [--no-grant]  build and install the debug app (default both phones). Android permissions are
-#                           pre-granted; --no-grant revokes them and clears their user flags instead (app data
-#                           kept), so the app asks again as after a fresh install without -g
+#   install [a|i] [--no-grant] [--release]  build and install the app (default: debug, both phones). Android
+#                           permissions are pre-granted; --no-grant revokes them and clears their user flags instead
+#                           (app data kept), so the app asks again as after a fresh install without -g.
+#                           --release: the release build, installed OVER the debug one (same id, same key: the data
+#                           and the identity stay). Android signs it with the keystore named only by the environment
+#                           (KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD; the local debug keystore, so
+#                           it updates the debug app); refused when one is missing. Never put these in a file.
+#                           A release build has no debug deep links (burst, mark, drop, stuck, stats)
 #   launch  <a|i>           start the app (no-op if it runs)
 #   pid     i               print the app's process id on the iPhone (listing processes takes seconds)
 #   kill    <a|i>           kill the app process (iPhone: PID=<pid> skips the listing)
@@ -61,16 +66,36 @@ pull_i() {
 
 case "${1:-}" in
   install)
-    WHICH=both GRANT=1
+    WHICH=both GRANT=1 CONF=Debug
     for arg in "${@:2}"; do
       case "$arg" in
         a|i) WHICH="$arg" ;;
         --no-grant) GRANT=0 ;;
+        --release) CONF=Release ;;
         *) echo "install: unknown argument $arg" >&2; exit 2 ;;
       esac
     done
+    if [ "$CONF" = Release ] && [ "$WHICH" != i ]; then
+      # Checked before any build. The values are only read from the environment (Gradle reads them too); they
+      # are never printed, passed as arguments or written anywhere.
+      missing=""
+      for v in KEYSTORE_PATH KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do [ -n "${!v:-}" ] || missing="$missing $v"; done
+      if [ -n "$missing" ]; then
+        echo "install --release: set$missing in the environment (the local debug keystore, so the release build updates the debug app)" >&2
+        exit 2
+      fi
+      [ -f "$KEYSTORE_PATH" ] || { echo "install --release: KEYSTORE_PATH is not a file" >&2; exit 2; }
+    fi
     if [ "$WHICH" != i ]; then
-      (cd "$ROOT" && ./gradlew :androidApp:installDebug --console=plain -q)
+      if [ "$CONF" = Release ]; then
+        (cd "$ROOT" && ./gradlew :androidApp:assembleRelease --console=plain -q)
+        APK="$(find "$ROOT/app/androidApp/build/outputs/apk/release" -maxdepth 1 -name '*-release.apk' | head -1)"
+        [ -n "$APK" ] || { echo "install --release: no signed release APK (check the keystore variables)" >&2; exit 1; }
+        # -r: an update over the debug app (same id, same key), so the database and the identity stay.
+        "$ADB" install -r "$APK" >/dev/null
+      else
+        (cd "$ROOT" && ./gradlew :androidApp:installDebug --console=plain -q)
+      fi
       for p in $PERMS; do
         if [ "$GRANT" = 1 ]; then
           "$ADB" shell pm grant "$PKG" "android.permission.$p"
@@ -85,10 +110,11 @@ case "${1:-}" in
     [ "$WHICH" != a ] || exit 0
     : "${TEAM_ID:?set TEAM_ID}"
     : "${IOS_UDID:?set IOS_UDID}"
-    xcodebuild -project "$ROOT/app/iosApp/iosApp.xcodeproj" -scheme iosApp -configuration Debug \
+    # Release: the same team and bundle id as Debug, so the install is an update (data and keychain kept).
+    xcodebuild -project "$ROOT/app/iosApp/iosApp.xcodeproj" -scheme iosApp -configuration "$CONF" \
       -destination "id=$IOS_UDID" -derivedDataPath "$DERIVED" -allowProvisioningUpdates \
       TEAM_ID="$TEAM_ID" DEVELOPMENT_TEAM="$TEAM_ID" -quiet build
-    APP="$(find "$DERIVED/Build/Products/Debug-iphoneos" -maxdepth 1 -name '*.app' | head -1)"
+    APP="$(find "$DERIVED/Build/Products/$CONF-iphoneos" -maxdepth 1 -name '*.app' | head -1)"
     xcrun devicectl device install app --device "$IOS_UDID" "$APP" --quiet
     ;;
   launch)
@@ -167,5 +193,5 @@ case "${1:-}" in
     "$ADB" uninstall "$PKG" >/dev/null || true
     xcrun devicectl device uninstall app --device "$IOS_UDID" "$PKG" --quiet || true
     ;;
-  *) sed -n '2,27p' "$0"; exit 1 ;;
+  *) sed -n '2,32p' "$0"; exit 1 ;;
 esac

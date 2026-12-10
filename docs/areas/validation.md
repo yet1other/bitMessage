@@ -62,6 +62,25 @@
   loaded (3c4abe4: two LinkLivenessTest cases took 44-78 s and failed once at load average 12-19, passed on the
   rerun). An iOS failure that is `UncompletedCoroutinesError: After waiting for 1m` is a timing failure: rerun
   before reporting it as a regression, and report both runs.
+- Release installs (`dt.sh install [a|i] --release`): the signing values come only from the shell environment
+  (KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD = the local debug keystore, so it installs over the
+  debug app and keeps the identity; TEAM_ID for iOS). The script refuses before building when one is missing and
+  never prints them. A release build has no deep links: burst, mark, drop, stuck and stats do nothing there, so the
+  release block uses typed texts (`throughput-texts.py`) and the databases only.
+- Throughput (`report.py throughput <db> TPa|TPi`): one clock, the sender's. p95 is the nearest rank; over the 15
+  messages of a direction it is the largest value, so one slow message sets it. A burst with any text undelivered
+  gets no kB/s (n/a), not a partial rate.
+- Recovery flags: SLOW>15s goes to the radio engineer even when the run passes the 30 s bar; OVER30s is an M2
+  failure. REOPEN<2s marks reopens closer than ADR-031's damping window.
+- Before anything goes into a tracked file (results doc, committed logs): `scrub-check.py <file>` must exit 0. It
+  masks what it finds, so its own output is safe to paste. Set SCRUB_EXTRA to the phones' own names for the run.
+  Our GATT profile UUIDs are allowed; commit hashes are not UUIDs and pass.
+- A pattern's boundary is a test case of its own (review 2026-12-10). My first scrub regex refused any match right
+  after `:` or `-`, so `device:42:...` and `uuid-<UUID>` slipped through, and the planted sample had only
+  space- and `=`-prefixed forms. Plant each identifier after `:`, `-`, `=` and a space, and in lowercase.
+- Measure a statistic over everything that was planned, not over what arrived: the p95 over the 14 delivered of 15
+  looked better than the run. Measure each check from the start point of its scenario's pass rule (K and B: the
+  Pixel's LinkDown, not its Mark), and keep the roles apart wherever the Timeline cannot tell two events apart.
 
 ## Open items
 - 2026-12-08 (V1, superseded): matrix at `6c6fee7`; K3 failed (36 s).

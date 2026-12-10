@@ -61,6 +61,8 @@ finish() {
     for p in a i; do echo "== counters $p"
       grep -oE '(acksResentOnLinkDrop|acksNotSent[A-Za-z]+|duplicateMessagesReceived|messagesReceived|requeuedOnLinkDrop|hopAckTimeouts|noHopAck[A-Za-z]+|hopAck(TimeoutsInARow|Latency)[A-Za-z0-9]+|handshake[A-Za-z]*)=[0-9]+' "$out/stats-$p.txt" | tr '\n' ' '; echo
     done
+    echo "== delivery stats (for the results row)"
+    for p in a i; do echo "$p: $(python3 "$RP" dstats "$out/stats-$p.txt")"; done
     echo "== Pixel log of the whole session so far (manual-logcat-a.txt)"; python3 "$RP" logs "$LOGCAT_FILE" || true
   } > "$out/report.txt" 2>&1
   cat "$out/report.txt" >> "$LOG"

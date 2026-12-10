@@ -35,6 +35,8 @@ EOF2
 }
 if [ "${1:-}" = __got ]; then pixel_got "$2"; exit 0; fi
 TAG="$1" SCN="$2" SND="$3" DIST="${4:-not given}"
+# The start of the recovery the pass rule measures on the Pixel (plan §3): its LinkDown for K and B, else its Mark.
+case "$SCN" in K|B) FROM=linkdown ;; *) FROM=mark ;; esac
 if [ "$SCN" = F ] && [ "$SND" != i ]; then echo "scenario F needs the iPhone as sender (the neighbor's mesh frames)" >&2; exit 2; fi
 N="${COUNT:-100}"  # INTERVAL (ms between texts, default 100) also from the environment
 OUT="$ROOT/build/device-test/runs/$TAG"
@@ -116,10 +118,17 @@ if [ "$SCN" = F ]; then "$DT" stuck a off; ev "F: stuck a off"; fi
     echo "== sender (iPhone) phases from its LinkDown"; python3 "$RP" phases "$OUT/stats-i.txt" --from linkdown || true
     echo "== Pixel phases from its Mark"; python3 "$RP" phases "$OUT/stats-a.txt" || true
   fi
+  # K and B are judged from the Pixel's LinkDown (plan §3 K and B), not from its Mark.
+  if [ "$FROM" = linkdown ]; then
+    echo "== Pixel phases from its LinkDown (the $SCN pass rule)"; python3 "$RP" phases "$OUT/stats-a.txt" --from linkdown || true
+  fi
   for p in a i; do
     echo "== counters $p"
     grep -oE '(acksResentOnLinkDrop|acksNotSent[A-Za-z]+|duplicateMessagesReceived|messagesReceived|requeuedOnLinkDrop|hopAckTimeouts|noHopAck[A-Za-z]+|hopAck(TimeoutsInARow|Latency)[A-Za-z0-9]+|openDeliveries|linkUnexpectedEvents|deliveryUnexpectedEvents|established|handshake[A-Za-z]*)=[0-9]+' "$OUT/stats-$p.txt" | tr '\n' ' '; echo
   done
+  # Every debug results row records these for each phone (plan §7, Ruslan's change 3).
+  echo "== delivery stats (for the results row)"
+  for p in a i; do echo "$p: $(python3 "$RP" dstats "$OUT/stats-$p.txt")"; done
   echo "== Pixel log (logcat-a.txt)"
   for line in "notification lane stuck" "restarting the GATT server" "central setup failed: service missing" \
       "restart in" "planned GATT server restart skipped" "notify unsupported" "notify failed" "write failed" \
@@ -131,3 +140,7 @@ if [ "$SCN" = F ]; then "$DT" stuck a off; ev "F: stuck a off"; fi
   grep -oE '[0-9]+:(LinkReady/[A-Za-z]+/L[0-9]+|SessionUp)' "$OUT/stats-i.txt" | head -2 | tr '\n' ' '; echo
 } > "$OUT/report.txt" 2>&1
 cat "$OUT/report.txt"
+# The run summary in events.txt: the Pixel's recovery flag and both phones' delivery stats.
+# The start point follows the scenario's pass rule (FROM, set at the top) and is named in the line.
+FLAG="$(python3 "$RP" phases "$OUT/stats-a.txt" --from "$FROM" --flag 2>/dev/null || echo "n/a (no Pixel $FROM)")"
+ev "summary: Pixel recovery from its $FROM: $FLAG; delivery a: $(python3 "$RP" dstats "$OUT/stats-a.txt"); delivery i: $(python3 "$RP" dstats "$OUT/stats-i.txt")"
