@@ -89,14 +89,14 @@ class DeliveryEngine(
     }
 
     /**
-     * An event entry (a reaction set): its stored payload, sent only to a peer that announced the feature in its
-     * handshake. To any other peer it waits as if there were no session, and goes at the next session that does.
+     * An event entry (a reaction set, a delete, a read mark): its stored payload, sent only to a peer that announced
+     * the feature in its handshake. For any other peer it is parked until the peer's next session.
      */
     private suspend fun encodeEvent(effect: DeliveryEffect.Transmit): ByteArray? {
         val payload = messages.eventToSend(effect.id.toBytes())?.payload ?: return null
         val feature = InnerPayload.featureOf(payload) ?: return null
         if (session.capabilities.value[effect.to]?.has(feature) != true) {
-            offer(DeliveryEvent.Transmitted(effect.id, SessionSendResult.NoSession))
+            offer(DeliveryEvent.Parked(effect.id))
             return NOT_NOW
         }
         return payload

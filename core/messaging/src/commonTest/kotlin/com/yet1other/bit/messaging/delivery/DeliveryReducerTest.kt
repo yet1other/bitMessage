@@ -284,6 +284,36 @@ class DeliveryReducerTest {
     }
 
     @Test
+    fun anEventThePeerDoesNotTakeWaitsForItsNextSessionWithNoTimerOrWrite() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam)).also { it.take() }
+
+        r.on(DeliveryEvent.Parked(id(1)))
+        assertEquals(emptyList(), r.take(), "no retry timer, no Persist")
+        assertEquals(false, r.state.entries.getValue(id(1)).transmitting)
+
+        r.on(DeliveryEvent.Reachable(emptySet()), DeliveryEvent.Reachable(setOf(sam)))
+        assertEquals(emptyList(), r.take(), "a reachability change is not a new handshake")
+
+        r.on(DeliveryEvent.Enqueued(id(2), sam))
+        assertTrue(DeliveryEffect.Transmit(id(2), sam) in r.take(), "it holds no window slot")
+
+        r.on(DeliveryEvent.SessionEstablished(sam, epoch = 1))
+        assertEquals(listOf(DeliveryEffect.Transmit(id(1), sam)), r.take(), "the next session may announce the feature")
+    }
+
+    @Test
+    fun aParkedEventGoesWhenThePeersNewSessionComesBeforeItsPath() {
+        val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam), DeliveryEvent.Parked(id(1)))
+        r.on(DeliveryEvent.Reachable(emptySet())).also { it.take() }
+
+        r.on(DeliveryEvent.SessionEstablished(sam, epoch = 1))
+        assertTrue(r.take().none { it is DeliveryEffect.Transmit }, "no path yet")
+
+        r.on(DeliveryEvent.Reachable(setOf(sam)))
+        assertTrue(DeliveryEffect.Transmit(id(1), sam) in r.take())
+    }
+
+    @Test
     fun backpressureKeepsSendingAndRetriesAfterASecond() {
         val r = run().on(DeliveryEvent.Reachable(setOf(sam)), DeliveryEvent.Enqueued(id(1), sam)).also { it.take() }
 

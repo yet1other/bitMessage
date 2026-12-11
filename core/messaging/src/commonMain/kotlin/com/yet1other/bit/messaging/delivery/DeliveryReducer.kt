@@ -28,6 +28,8 @@ data class Delivery(
     val transmitting: Boolean = false,
     /** It just failed: wait for the retry timer (or a reachability change) before the next transmit. */
     val held: Boolean = false,
+    /** An event the peer's session does not take ([DeliveryEvent.Parked]): it waits for the peer's next session. */
+    val parked: Boolean = false,
     val attempts: Int = 0,
     /** The written attempt: the link it went out on and its packets still without a hop ack. */
     val link: LinkId? = null,
@@ -220,6 +222,13 @@ sealed interface DeliveryEvent {
     data class Transmitted(val id: MessageId, val result: SessionSendResult) : DeliveryEvent
 
     /**
+     * The transmit of an event entry did not go: the peer's handshake did not announce its feature. Nothing can
+     * change that before the peer's next session, so the entry waits for [SessionEstablished] with no retry
+     * timer and no write to the database.
+     */
+    data class Parked(val id: MessageId) : DeliveryEvent
+
+    /**
      * LINK_ACK: the next hop opened these packets in the session [epoch] (ADR-028). [link] and [atMs] (monotonic)
      * feed the counters of ADR-031 item 3 only, whatever the packets.
      */
@@ -290,6 +299,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
             is DeliveryEvent.Enqueued -> enqueued(state, event, effects)
             is DeliveryEvent.Reachable -> reachable(state, event, effects)
             is DeliveryEvent.Transmitted -> transmitted(state, event, effects)
+            is DeliveryEvent.Parked -> parked(state, event, effects)
             is DeliveryEvent.HopAcked -> hopAcked(state, event, effects)
             is DeliveryEvent.Written -> written(state, event, effects)
             is DeliveryEvent.LinkDropped -> linkDropped(state, event, effects)
@@ -366,6 +376,14 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         return settle(next, entry.to, effects)
     }
 
+    private fun parked(state: DeliveryState, event: DeliveryEvent.Parked, effects: MutableList<DeliveryEffect>): DeliveryState? {
+        val entry = state.entries[event.id] ?: return state // cancelled while the transmit was out
+        if (!entry.transmitting) return null
+        // It keeps its status (Sending, as the Outbox has it): nothing is written and no timer runs for it.
+        val next = state.put(entry.copy(transmitting = false, parked = true))
+        return settle(next, entry.to, effects)
+    }
+
     private fun hopAcked(state: DeliveryState, event: DeliveryEvent.HopAcked, effects: MutableList<DeliveryEffect>): DeliveryState {
         val acked = event.packetIds.toSet()
         var next = event.link?.let { state.copy(linkAcks = state.linkAcks.hopAcked(it)) } ?: state
@@ -418,6 +436,8 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         var next = state
         for (entry in state.entries.values) {
             if (entry.to == event.peer && entry.written && entry.epoch != event.epoch) next = requeue(next, entry, effects)
+            // The new handshake may announce the feature: parked events go with the other entries from here on.
+            if (entry.to == event.peer && entry.parked) next = next.put(entry.copy(parked = false))
         }
         return settle(next, event.peer, effects, releaseHeld = true)
     }
@@ -501,6 +521,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
         }
         for (entry in state.entries.values) {
             if (entry.to != peer || entry.transmitting || entry.written || entry.status == DeliveryStatus.Sent) continue
+            if (entry.parked) continue
             if (!path) {
                 if (entry.status == DeliveryStatus.Sending) {
                     effects += DeliveryEffect.Persist(entry.id, DeliveryStatus.Queued)
