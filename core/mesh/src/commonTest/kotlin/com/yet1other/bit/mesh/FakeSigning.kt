@@ -1,6 +1,7 @@
 package com.yet1other.bit.mesh
 
 import com.yet1other.bit.common.bytes.readLongAt
+import com.yet1other.bit.mesh.wire.PacketCodec
 import com.yet1other.bit.transport.PeerId
 
 /**
@@ -29,5 +30,9 @@ class FakeIdentity(seed: Int) : PacketSigner {
     val noiseStaticKey = ByteArray(32) { (seed * 7 + it).toByte() }
     val signingKey = ByteArray(32) { (seed * 13 + it * 3).toByte() }
     override val self: PeerId = FakeCrypto.peerIdOf(noiseStaticKey, signingKey)
-    override fun sign(bytes: ByteArray): ByteArray = FakeCrypto.signature(signingKey, bytes)
+    override fun sign(bytes: ByteArray): ByteArray {
+        val label = PacketCodec.SIGNATURE_LABEL
+        require(bytes.size >= label.size && bytes.copyOf(label.size).contentEquals(label)) { "ADR-032: packet label only" }
+        return FakeCrypto.signature(signingKey, bytes)
+    }
 }

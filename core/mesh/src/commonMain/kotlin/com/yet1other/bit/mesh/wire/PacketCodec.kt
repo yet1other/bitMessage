@@ -28,18 +28,22 @@ object PacketCodec {
     }
 
     /**
-     * The bytes a signed packet's signature covers (architecture §5.3): every byte of the encoded packet before the
-     * signature except `ttl`, that is `version type flags timestamp packetId sender [recipient] payloadLength
-     * payload`, with SIGNED set in `flags` whether or not [packet] carries its signature yet. So the signer calls
-     * it on the packet before signing and the verifier on the packet as received, and both get the same bytes.
-     * `ttl` is left out because relays change its hops nibble. The codec is canonical (reserved flags are zero,
-     * lengths fixed), so these are exactly the received bytes minus `ttl` and the signature.
+     * The message a packet signature covers (architecture §5.3, ADR-032): the label [SIGNATURE_LABEL]
+     * (`"bitmessage/pkt/1"`, 16 ASCII bytes, never sent), then every byte of the encoded packet before the signature
+     * except `ttl`, that is `version type flags timestamp packetId sender [recipient] payloadLength payload`, with
+     * SIGNED set in `flags` whether or not [packet] carries its signature yet. So the signer calls it on the packet
+     * before signing and the verifier on the packet as received, and both get the same bytes. `ttl` is left out
+     * because relays change its hops nibble. The codec is canonical (reserved flags are zero, lengths fixed), so
+     * after the label these are exactly the received bytes minus `ttl` and the signature.
      */
     fun signedBytes(packet: MeshPacket): ByteArray {
         require(packet.headerSize + packet.payload.size + MeshPacket.SIGNATURE_SIZE <= MeshPacket.MAX_SIZE) {
             "signed packet over ${MeshPacket.MAX_SIZE} B"
         }
-        return Buffer().apply { writeHeaderAndPayload(packet, withTtl = false, signed = true) }.readByteArray()
+        return Buffer().apply {
+            write(SIGNATURE_LABEL)
+            writeHeaderAndPayload(packet, withTtl = false, signed = true)
+        }.readByteArray()
     }
 
     private fun Buffer.writeHeaderAndPayload(packet: MeshPacket, withTtl: Boolean, signed: Boolean) {
@@ -101,4 +105,7 @@ object PacketCodec {
     }
 
     const val VERSION_MISMATCH = "version"
+
+    /** ADR-032: the label every packet signature starts with. A [com.yet1other.bit.mesh.PacketSigner] signs nothing else. */
+    val SIGNATURE_LABEL: ByteArray get() = "bitmessage/pkt/1".encodeToByteArray()
 }

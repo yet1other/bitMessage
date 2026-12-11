@@ -11,7 +11,11 @@ interface PacketSigner {
     /** Our `PeerId`: the first 8 bytes of our fingerprint (ADR-018). Every packet we sign names it as sender. */
     val self: PeerId
 
-    /** A 64-byte Ed25519 signature over [bytes] ([com.yet1other.bit.mesh.wire.PacketCodec.signedBytes]). */
+    /**
+     * A 64-byte Ed25519 signature over [bytes] ([com.yet1other.bit.mesh.wire.PacketCodec.signedBytes]). ADR-032:
+     * [bytes] always start with `"bitmessage/pkt/1"`; the implementation refuses (throws) anything else, so this is
+     * not a general signing oracle on the identity key.
+     */
     fun sign(bytes: ByteArray): ByteArray
 }
 
