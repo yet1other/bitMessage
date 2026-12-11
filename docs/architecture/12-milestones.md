@@ -22,6 +22,19 @@ test. A module, table or packet type appears only in the milestone that needs it
 
 M10 may ship after the first beta: the design already handles "Needs fast transfer".
 
+## M3 decisions (Ruslan, 2026-12-11)
+
+Plan: phase 1 the Live area over direct links, phase 2 link roles and the duplicate close (with the items below
+and R5 as planned, moved here from M2), phase 3 relay over hops.
+
+1. **Deviation: the 3-hop device corridor moves to before the beta gate.** The project allows two phones (iPhone
+   16 Pro, Pixel 6a); a corridor needs four. M3's device criterion is one hop on the two phones plus the 7-hop and
+   16-node sims; the corridor is run before the beta gate.
+2. **Debug-only role override.** The duplicate rule keeps the link whose central has the lower `PeerId`, so with
+   these two identities the iPhone is always the central. A switch in `core:debugtools` that stops one phone
+   connecting as central lets the other-role paths (R5 as planned, priority on send with the Pixel central, the
+   Pixel's scan while locked) be tested. Release builds cannot use it (the release checks guard debugtools).
+
 ## M3 notes from the M2 rerun (V3, block D, 2026-12-10)
 
 Observations from block D on `e449c55` (Blue Falcon 3.8.2 with R7) that passed M2 but belong to M3's
