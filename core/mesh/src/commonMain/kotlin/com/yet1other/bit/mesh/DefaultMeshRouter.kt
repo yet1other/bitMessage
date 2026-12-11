@@ -120,11 +120,13 @@ class DefaultMeshRouter(
         scope.launch { links.inbound.collect { onFrame(it) } }
         scope.launch {
             // A link change re-evaluates the pinned announces. A neighbour whose link just went down was in range
-            // until now, so its 24 h start here.
+            // until now, so its 24 h start here, and its broadcast entries move to the shared pool (review 1.2, S2).
             var before = emptySet<PeerId>()
             links.links.collect { ready ->
                 val now = ready.values.mapTo(HashSet()) { it.neighborHint }
-                announced.refresh(clock.nowMs(), ::inRange, wasInRange = before - now)
+                val left = before - now
+                announced.refresh(clock.nowMs(), ::inRange, wasInRange = left)
+                broadcastSeen.leftRange(left.filterTo(HashSet()) { !inRange(it) })
                 before = now
                 lastAnswer.keys.retainAll(ready.keys)
             }
@@ -314,10 +316,10 @@ class DefaultMeshRouter(
             return
         }
         if (packet.type == PacketType.Announce) {
-            onAnnounce(packet, signature, ingress, now, verifier, gate)
+            onAnnounce(packet, signature, ingress, now, near, verifier, gate)
         } else {
             val author = announced[packet.sender]
-            if (author == null) hold(packet, ingress) else deliverLive(packet, signature, ingress, author, now, verifier)
+            if (author == null) hold(packet, ingress) else deliverLive(packet, signature, ingress, author, now, near, verifier)
         }
     }
 
@@ -326,6 +328,7 @@ class DefaultMeshRouter(
         signature: ByteArray,
         ingress: LinkId,
         now: Long,
+        near: Boolean,
         verifier: PacketVerifier,
         gate: AnnounceGate,
     ) {
@@ -345,7 +348,7 @@ class DefaultMeshRouter(
         }
         if (known != null && announce.announceSeq <= known.announceSeq) {
             // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
-            broadcastSeen.record(packet.sender, packet.packetId, inRange(packet.sender), now)
+            broadcastSeen.record(packet.sender, packet.packetId, near, now)
             return if (announce.announceSeq == known.announceSeq) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             } else {
@@ -356,18 +359,19 @@ class DefaultMeshRouter(
             return count { copy(badSignatureDrops = badSignatureDrops + 1) }
         }
         // Pinned here when the sender is in range now; the full re-evaluation runs on link changes only (review R7).
-        announced.put(packet.sender, announce, inRange(packet.sender), now, ::inRange)
-        deliver(packet, now, ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce))
+        announced.put(packet.sender, announce, near, now, ::inRange)
+        deliver(packet, now, near, ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce))
         // ADR-033 §6: live messages held for this sender are checked with the key just accepted.
         val waiting = held.remove(packet.sender) ?: return
         heldCount -= waiting.size
         for (h in waiting) {
+            // Same sender as the announce: the range the announce was received in holds for each held packet.
             if (broadcastSeen.contains(h.packet.sender, h.packet.packetId, now)) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
-            } else if (!broadcastSeen.hasRoom(h.packet.sender, inRange(h.packet.sender), now)) {
-                budgetDrop(inRange(h.packet.sender))
+            } else if (!broadcastSeen.hasRoom(h.packet.sender, near, now)) {
+                budgetDrop(near)
             } else {
-                deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, verifier)
+                deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, near, verifier)
             }
         }
     }
@@ -378,6 +382,7 @@ class DefaultMeshRouter(
         ingress: LinkId,
         author: Announce,
         now: Long,
+        near: Boolean,
         verifier: PacketVerifier,
     ) {
         if (!verifier.verify(author.signingKey, PacketCodec.signedBytes(packet), signature)) {
@@ -387,7 +392,7 @@ class DefaultMeshRouter(
             is Decoded.Ok -> decoded.value
             is Decoded.Malformed -> return count { copy(malformedDrops = malformedDrops + 1) }
         }
-        deliver(packet, now, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
+        deliver(packet, now, near, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
     }
 
     private fun budgetDrop(inRange: Boolean) = count {
@@ -395,8 +400,9 @@ class DefaultMeshRouter(
         else copy(broadcastBudgetDrops = broadcastBudgetDrops + 1)
     }
 
-    private suspend fun deliver(packet: MeshPacket, now: Long, received: ReceivedBroadcast) {
-        broadcastSeen.record(packet.sender, packet.packetId, inRange(packet.sender), now)
+    /** [near]: the sender was in range when the packet was received, computed once per packet (review 1.2, S2). */
+    private suspend fun deliver(packet: MeshPacket, now: Long, near: Boolean, received: ReceivedBroadcast) {
+        broadcastSeen.record(packet.sender, packet.packetId, near, now)
         count { copy(packetsIn = packetsIn + 1) }
         // M3 phase 1: no relay. A verified broadcast is delivered here and goes no further; this is the one place
         // phase 3 forwards it (hops + 1 while hops < initial TTL, ADR-020 suppression and TTL clamp).

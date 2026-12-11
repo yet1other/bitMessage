@@ -62,4 +62,31 @@ class BroadcastSeenSetTest {
         assertFalse(seen.hasRoom(PeerId(1), inRange = true, nowMs = 1))
         assertTrue(seen.hasRoom(PeerId(2), inRange = true, nowMs = 1))
     }
+
+    @Test
+    fun aSenderThatLeftRangeMovesToTheSharedPoolAndIsStillKept() {
+        val seen = BroadcastSeenSet(capacity = 2, perSender = 4)
+        seen.record(PeerId(1), PacketId(1), inRange = true, nowMs = 0)
+        seen.record(PeerId(1), PacketId(2), inRange = true, nowMs = 0)
+        assertFalse(seen.hasRoom(PeerId(2), inRange = true, nowMs = 1))
+
+        seen.leftRange(setOf(PeerId(1)))
+
+        assertTrue(seen.hasRoom(PeerId(2), inRange = true, nowMs = 1), "the in-range pool is free")
+        assertFalse(seen.hasRoom(PeerId(2), inRange = false, nowMs = 1), "the shared pool took the entries")
+        assertTrue(seen.contains(PeerId(1), PacketId(1), nowMs = 1), "still kept: a replay is a duplicate")
+    }
+
+    @Test
+    fun aSenderBackInRangeRecordsIntoTheInRangePoolAgain() {
+        val seen = BroadcastSeenSet(capacity = 2, perSender = 4)
+        seen.record(PeerId(1), PacketId(1), inRange = true, nowMs = 0)
+        seen.leftRange(setOf(PeerId(1)))
+        seen.record(PeerId(1), PacketId(2), inRange = true, nowMs = 1)
+        seen.record(PeerId(1), PacketId(3), inRange = true, nowMs = 1)
+
+        assertFalse(seen.hasRoom(PeerId(2), inRange = true, nowMs = 2), "two new entries in the in-range pool")
+        assertTrue(seen.hasRoom(PeerId(2), inRange = false, nowMs = 2), "one moved entry in the shared pool")
+        assertTrue(seen.hasRoom(PeerId(2), inRange = true, nowMs = 30 * 60_000L + 2), "the count drops on expiry")
+    }
 }

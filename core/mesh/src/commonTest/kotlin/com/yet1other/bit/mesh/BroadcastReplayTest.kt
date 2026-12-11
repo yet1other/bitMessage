@@ -116,4 +116,37 @@ class BroadcastReplayTest {
         assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived }, "Alex's text after the flood")
         assertEquals(1, router.counters.value.broadcastBudgetDrops, "only the 17th throwaway identity")
     }
+
+    @Test
+    fun shortLinksWithThrowawayHintsCannotFillTheInRangePool() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, S2: one link at a time, each named for a throwaway identity, then closed.
+        val (alexAnnounce, alexLive) = frames(alex, NOW, announce(alex), live(1))
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
+        val got = mutableListOf<ReceivedBroadcast>()
+        backgroundScope.launch { router.broadcasts.collect { if (it.sender == alex.self) got += it } }
+        links.deliver(link, alexAnnounce)
+
+        var firstThrowawayLive: ByteArray? = null
+        for (t in 0 until 16) {
+            val throwaway = FakeIdentity(500 + t)
+            val short = links.ready(10L + t, throwaway.self) // in range while this link is Ready
+            val sent = frames(throwaway, NOW, announce(throwaway), *Array(1_023) { live(100_000 * (t + 1) + it) })
+            for (frame in sent) links.deliver(short, frame)
+            if (t == 0) firstThrowawayLive = sent[1]
+            links.gone(short)
+        }
+        links.deliver(link, alexLive)
+
+        assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived }, "Alex's text after 16 short links")
+        assertEquals(0, router.counters.value.broadcastBudgetDropsInRange)
+
+        // The moved entries are still kept: a replay is a duplicate, and the shared pool is full.
+        links.deliver(link, firstThrowawayLive!!)
+        assertEquals(1, router.counters.value.broadcastDedupDrops)
+        val oneMore = FakeIdentity(600)
+        links.deliver(link, frames(oneMore, NOW, announce(oneMore)).single())
+        assertEquals(1, router.counters.value.broadcastBudgetDrops, "the drop is in the shared pool now")
+    }
 }

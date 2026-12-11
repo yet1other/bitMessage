@@ -17,7 +17,9 @@ import com.yet1other.bit.transport.PeerId
  * - **Two pools** of [capacity] each (review 1.2, R2): one for senders in range (a Ready link or a session, decided
  *   by the caller), one shared by everyone else. Throwaway identities are not in range, so they can fill only the
  *   shared pool (a jam of strangers' broadcasts, never a replay), and a real neighbour keeps its Live messages.
- *   An entry stays in the pool it was recorded in until it expires.
+ *   When a sender leaves range, [leftRange] moves its entries to the shared pool (review 1.2, S2), still kept, so
+ *   short links with throwaway hints cannot fill the in-range pool one after another: filling it takes 16 Ready
+ *   links at once. The shared pool may then hold more than [capacity]; it refuses until enough entries expire.
  *
  * Time is the monotonic clock. Not thread-safe: the router's coroutine owns it.
  */
@@ -31,7 +33,7 @@ class BroadcastSeenSet(
         override fun hashCode() = sender.hashCode() * 31 + packetId.hashCode()
     }
 
-    private class Seen(val atMs: Long, val inRange: Boolean)
+    private class Seen(val atMs: Long, var inRange: Boolean)
 
     private val seenAt = LinkedHashMap<Key, Seen>() // insertion order = age = expiry order (one lifetime)
     private val bySender = HashMap<Long, Int>()
@@ -61,6 +63,18 @@ class BroadcastSeenSet(
         seenAt[key] = Seen(nowMs, inRange)
         if (inRange) inRangeCount++
         bySender[sender.value] = (bySender[sender.value] ?: 0) + 1
+    }
+
+    /** Moves every entry of [senders] (no longer in range) to the shared pool. One pass over the set. */
+    fun leftRange(senders: Set<PeerId>) {
+        if (senders.isEmpty() || inRangeCount == 0) return
+        val values = senders.mapTo(HashSet()) { it.value }
+        for ((key, seen) in seenAt) {
+            if (seen.inRange && key.sender in values) {
+                seen.inRange = false
+                inRangeCount--
+            }
+        }
     }
 
     private fun expire(nowMs: Long) {
