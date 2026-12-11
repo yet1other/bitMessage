@@ -33,6 +33,7 @@ Control frames (channel 0):
 | 0x03 | LINK_CREDIT | bulkBytes(4) |
 | 0x04 | LINK_CLOSE | reason(1) |
 | 0x05 | LINK_ACK | epoch(4) count(1, 1..32) packetId(8) × count: hop ack of mesh packets received on this link; epoch = the session that opened them, 0 = relay custody (ADR-028) |
+| 0x06 | ANNOUNCE_REQUEST | peerId(8): send the announce of this peer; answered at most once per 2 s per link ([ADR-033](adr/033-announce-rules.md)) |
 
 LINK_ACK: a recipient acknowledges a packet once its session layer opened it (all fragments of a fragmented
 message, once the whole opened), with that session's epoch; a relay (M3) on custody, with epoch 0. A duplicate
@@ -66,7 +67,7 @@ are critical: unknown → reject the payload. Duplicate types → reject. This i
 
 | Type | Name | Routing | Signed | Payload |
 |---|---|---|---|---|
-| 0x01 | ANNOUNCE | broadcast, TTL 7 (clamped, ADR-020) | yes | TLV: 0x01 nickname (≤ 32 B UTF-8), 0x82 noiseStaticKey(32), 0x83 signingKey(32), 0x04 announceSeq(4) |
+| 0x01 | ANNOUNCE | broadcast, TTL 7 (clamped, ADR-020) | yes | TLV: 0x01 nickname (1..32 B UTF-8), 0x82 noiseStaticKey(32), 0x83 signingKey(32), 0x04 announceSeq(4); nickname and announceSeq required, highest sequence kept per sender ([ADR-033](adr/033-announce-rules.md)) |
 | 0x02 | LEAVE | broadcast, TTL 3 | yes | — |
 | 0x03 | LIVE_MESSAGE | broadcast, TTL 7 | yes ([ADR-011](adr/011-signed-live-messages.md)) | TLV: 0x81 messageId(16), 0x82 text (≤ 500 B), 0x03 replyTo(16) |
 | 0x10 | NOISE_HANDSHAKE | directed | no | stage(1) + Noise message; payload of messages 2 and 3: protocolVersion, signingKey, bindSignature, capabilities ([ADR-029](adr/029-identity-in-handshake.md)) |
@@ -78,7 +79,7 @@ are critical: unknown → reject the payload. Duplicate types → reject. This i
 
 **Reserved for M3 (2026-12-11).** Packet types 0x01 ANNOUNCE, 0x02 LEAVE and 0x03 LIVE_MESSAGE are taken, with
 the TLV numbers in their rows: ANNOUNCE 0x01 nickname, 0x82 noiseStaticKey, 0x83 signingKey, 0x04 announceSeq;
-LIVE_MESSAGE 0x81 messageId, 0x82 text, 0x03 replyTo. No other change may use them. New private-message payloads
+LIVE_MESSAGE 0x81 messageId, 0x82 text (1..500 B), 0x03 replyTo. Control frame 0x06 ANNOUNCE_REQUEST is taken too. No other change may use them. New private-message payloads
 (between two peers, inside Noise) take inner payload codes below, never a packet type: 0x01-0x08, 0x10-0x12,
 0x20-0x25 and 0x30-0x33 are assigned; 0x09-0x0F is free for them. A new number needs an ADR that names it.
 
