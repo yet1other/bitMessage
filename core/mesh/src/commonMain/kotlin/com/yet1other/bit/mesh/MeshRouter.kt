@@ -192,6 +192,16 @@ data class MeshCounters(
      */
     val broadcastSetFullDrops: Long = 0,
     /**
+     * Senders evicted whole from the broadcast seen-set to make room (newest first-seen first, never a known peer).
+     * Above zero means a pool or the set was full: a flood, or limits too tight for real traffic.
+     */
+    val broadcastSendersEvicted: Long = 0,
+    /**
+     * Broadcasts refused because their sender was evicted within 30 min and they are stamped no later than the last
+     * packet we had from it: a replay of an evicted entry, or a stale copy.
+     */
+    val evictedReplayDrops: Long = 0,
+    /**
      * `bad_signature_drops`: a broadcast that is unsigned, whose signature fails, or an ANNOUNCE whose keys do not
      * name its sender (ADR-011, ADR-018).
      */

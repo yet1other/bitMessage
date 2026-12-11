@@ -288,9 +288,10 @@ class DefaultMeshRouter(
     }
 
     /**
-     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, room in the broadcast seen-set, signature,
-     * then the record ([BroadcastSeenSet]: kept 30 min, never evicted early, a budget per sender). The pair
-     * enters the seen-set only once the packet verified, so a forged copy that arrives first (a tampered relay copy,
+     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, evicted-sender mark, room in the broadcast
+     * seen-set (or someone to evict), signature, then the record ([BroadcastSeenSet]: kept 30 min, a budget per
+     * sender, whole senders evicted only with a mark that keeps their replays out). The pair enters the seen-set,
+     * and anyone is evicted for it, only once the packet verified, so a forged copy that arrives first (a tampered relay copy,
      * phase 3) cannot make the genuine packet with the same id a duplicate. A duplicate is dropped before any
      * signature check.
      */
@@ -304,9 +305,15 @@ class DefaultMeshRouter(
             count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             return
         }
+        if (broadcastSeen.evictedReplay(packet.sender, packet.timestampMs, now)) {
+            // Its sender was evicted, and this packet is no newer than the last one we had from it: maybe a replay.
+            count { copy(evictedReplayDrops = evictedReplayDrops + 1) }
+            return
+        }
         val near = inRange(packet.sender)
-        if (!broadcastSeen.hasRoom(packet.sender, near, now)) {
-            // Its pool is full, or this sender used its budget: refusing is safe, evicting would let a replay through.
+        if (!broadcastSeen.canMakeRoom(packet.sender, near, now, ::isKnownPeer)) {
+            // No room and nobody to evict, or this sender used its budget: refused. The eviction itself waits until
+            // the packet verified ([admit]), so a forged packet evicts nobody.
             budgetDrop(near, now)
             return
         }
@@ -354,7 +361,7 @@ class DefaultMeshRouter(
         }
         if (known != null && announce.announceSeq <= known.announceSeq) {
             // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
-            broadcastSeen.record(packet.sender, packet.packetId, near, now)
+            if (!admit(packet, near, now)) return
             return if (announce.announceSeq == known.announceSeq) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             } else {
@@ -376,7 +383,9 @@ class DefaultMeshRouter(
             val nearNow = inRange(packet.sender)
             if (broadcastSeen.contains(h.packet.sender, h.packet.packetId, now)) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
-            } else if (!broadcastSeen.hasRoom(h.packet.sender, nearNow, now)) {
+            } else if (broadcastSeen.evictedReplay(h.packet.sender, h.packet.timestampMs, now)) {
+                count { copy(evictedReplayDrops = evictedReplayDrops + 1) }
+            } else if (!broadcastSeen.canMakeRoom(h.packet.sender, nearNow, now, ::isKnownPeer)) {
                 budgetDrop(nearNow, now)
             } else {
                 deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, nearNow, verifier)
@@ -403,6 +412,24 @@ class DefaultMeshRouter(
         deliver(packet, now, near, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
     }
 
+    /**
+     * Records a verified broadcast, evicting whole senders if a pool or the set is full ([BroadcastSeenSet.makeRoom]):
+     * the newest first-seen first, never [isKnownPeer]. False (counted) when there is still no room.
+     */
+    private fun admit(packet: MeshPacket, near: Boolean, now: Long): Boolean {
+        val evicted = broadcastSeen.makeRoom(packet.sender, near, now, ::isKnownPeer)
+        if (evicted == BroadcastSeenSet.NO_ROOM) {
+            budgetDrop(near, now)
+            return false
+        }
+        if (evicted > 0) count { copy(broadcastSendersEvicted = broadcastSendersEvicted + evicted) }
+        broadcastSeen.record(packet.sender, packet.packetId, near, now, packet.timestampMs)
+        return true
+    }
+
+    /** Never evicted from the broadcast seen-set. Until the hook exists, nobody: first-seen order protects. */
+    private fun isKnownPeer(peer: PeerId): Boolean = false
+
     private fun budgetDrop(inRange: Boolean, now: Long) {
         val full = broadcastSeen.isFull(now)
         count {
@@ -414,7 +441,7 @@ class DefaultMeshRouter(
 
     /** [near]: the sender was in range when the packet was received, computed once per packet (review 1.2, S2). */
     private suspend fun deliver(packet: MeshPacket, now: Long, near: Boolean, received: ReceivedBroadcast) {
-        broadcastSeen.record(packet.sender, packet.packetId, near, now)
+        if (!admit(packet, near, now)) return
         count { copy(packetsIn = packetsIn + 1) }
         // M3 phase 1: no relay. A verified broadcast is delivered here and goes no further; this is the one place
         // phase 3 forwards it (hops + 1 while hops < initial TTL, ADR-020 suppression and TTL clamp).

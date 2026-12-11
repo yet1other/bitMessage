@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * Review 1.2, finding 1: a broadcast has no Noise replay window behind it, so the seen-set alone must refuse a
@@ -116,7 +117,9 @@ class BroadcastReplayTest {
         links.deliver(link, alexLive)
 
         assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived }, "Alex's text after the flood")
-        assertEquals(1, router.counters.value.broadcastBudgetDrops, "only the 17th throwaway identity")
+        // The 17th throwaway identity found the shared pool full and evicted the newest one before it, not Alex.
+        assertEquals(1, router.counters.value.broadcastSendersEvicted)
+        assertEquals(0, router.counters.value.broadcastBudgetDrops)
     }
 
     @Test
@@ -149,7 +152,8 @@ class BroadcastReplayTest {
         assertEquals(1, router.counters.value.broadcastDedupDrops)
         val oneMore = FakeIdentity(600)
         links.deliver(link, frames(oneMore, NOW, announce(oneMore)).single())
-        assertEquals(1, router.counters.value.broadcastBudgetDrops, "the drop is in the shared pool now")
+        assertEquals(1, router.counters.value.broadcastSendersEvicted, "the shared pool was full: the newest stranger went")
+        assertEquals(0, router.counters.value.broadcastBudgetDropsInRange)
     }
 
     @Test
@@ -176,7 +180,8 @@ class BroadcastReplayTest {
         val lateLink = links.ready(30, late.self)
         links.deliver(lateLink, frames(late, NOW, announce(late)).single())
 
-        assertEquals(1, router.counters.value.broadcastBudgetDropsInRange, "Alex's entries still fill the in-range pool")
+        // Alex's entries still fill the in-range pool, so the late neighbour needs an eviction there.
+        assertEquals(1, router.counters.value.broadcastSendersEvicted, "Alex's entries still fill the in-range pool")
     }
 
     @Test
@@ -233,14 +238,14 @@ class BroadcastReplayTest {
         val late = FakeIdentity(600)
         links.deliver(links.ready(30, late.self), frames(late, NOW, announce(late)).single())
 
-        assertEquals(0, router.counters.value.broadcastBudgetDropsInRange, "Alex's 8 held messages are not in the in-range pool")
+        assertEquals(0, router.counters.value.broadcastSendersEvicted, "Alex's 8 held messages are not in the in-range pool")
         assertEquals(16_376 + 1 + 8 + 65 + 1, router.counters.value.packetsIn, "everything delivered")
     }
 
     @Test
     fun shortLinksStopAtTheHardCapOfTheSeenSetAndReplaysStayRefused() = runTest(UnconfinedTestDispatcher()) {
         // Review 1.2, T1, the probe inverted with a small set (capacity 64, 16 per sender, cap 256): short links
-        // with throwaway hints move their entries to the shared pool until the whole set is at its cap.
+        // with throwaway hints move their entries to the shared pool; at the cap the newest sender is evicted whole.
         val (alexAnnounce, alexLive) = frames(alex, NOW, announce(alex), live(1))
         val links = FakeLinks(me.self)
         val link = links.ready(1, alex.self)
@@ -248,22 +253,26 @@ class BroadcastReplayTest {
         val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate(), seen)
         links.deliver(link, alexAnnounce)
 
-        var firstThrowawayLive: ByteArray? = null
-        for (t in 0 until 20) { // 20 x 16 offered, 255 room after Alex's announce
+        val sent = (0 until 20).map { t ->
             val throwaway = FakeIdentity(500 + t)
             val short = links.ready(10L + t, throwaway.self)
-            val sent = frames(throwaway, NOW, announce(throwaway), *Array(15) { live(100_000 * (t + 1) + it) })
-            for (frame in sent) links.deliver(short, frame)
-            if (t == 0) firstThrowawayLive = sent[1]
+            val frames = frames(throwaway, NOW, announce(throwaway), *Array(15) { live(100_000 * (t + 1) + it) })
+            for (frame in frames) {
+                links.deliver(short, frame)
+                assertTrue(seen.size <= 256, "the set stays at or under its cap")
+            }
             links.gone(short)
+            frames
         }
 
-        assertEquals(256, seen.size, "the set stops at its cap")
-        assertEquals(20 * 16 - 255L, router.counters.value.broadcastSetFullDrops)
-        assertEquals(0, router.counters.value.broadcastBudgetDrops + router.counters.value.broadcastBudgetDropsInRange)
-        links.deliver(link, firstThrowawayLive!!)
-        assertEquals(1, router.counters.value.broadcastDedupDrops, "a replay of a moved entry is still a duplicate")
+        val c = router.counters.value
+        assertTrue(c.broadcastSendersEvicted > 0)
+        assertEquals(0, c.broadcastSetFullDrops + c.broadcastBudgetDrops + c.broadcastBudgetDropsInRange)
+        links.deliver(link, sent[0][1])
+        assertEquals(1, router.counters.value.broadcastDedupDrops, "the first throwaway is oldest: kept, a duplicate")
+        links.deliver(link, sent[18][1])
+        assertEquals(1, router.counters.value.evictedReplayDrops, "an evicted throwaway's replay is still refused")
         links.deliver(link, alexLive)
-        assertEquals(20 * 16 - 255L + 1, router.counters.value.broadcastSetFullDrops, "a neighbour waits too, as designed")
+        assertEquals(c.packetsIn + 1, router.counters.value.packetsIn, "Alex, seen first, is never the one evicted")
     }
 }
