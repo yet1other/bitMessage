@@ -13,6 +13,7 @@ import com.yet1other.bit.domain.chat.MessageReactions
 import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.domain.chat.SendResult
 import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 @Inject
@@ -35,10 +36,17 @@ internal class ChatStoreFactory(
 
         private var visible = false
 
+        /**
+         * Composer changes for messaging, one call at a time and only the newest waiting: a coroutine per keystroke
+         * could run a stop after the start that followed it.
+         */
+        private val typingChanges = Channel<Boolean>(Channel.CONFLATED)
+
         override fun executeAction(action: ChatStore.Action) {
             when (action) {
                 ChatStore.Action.Observe -> {
                     scope.launch { chats.chat(chat).collect { dispatch(ChatStore.Msg.HeaderLoaded(it)) } }
+                    scope.launch { for (typing in typingChanges) chats.setTyping(chat, typing) }
                     scope.launch {
                         chats.messages(chat).collect {
                             dispatch(ChatStore.Msg.MessagesLoaded(it))
@@ -73,7 +81,7 @@ internal class ChatStoreFactory(
                 is ChatStore.Intent.Delete -> delete(intent.keys, intent.forEveryone)
                 is ChatStore.Intent.Visible -> {
                     visible = intent.visible
-                    if (visible) markRead() else scope.launch { chats.setTyping(chat, false) }
+                    if (visible) markRead() else typingChanges.trySend(false)
                 }
             }
         }
@@ -106,7 +114,7 @@ internal class ChatStoreFactory(
             drafts[chat] = text
             dispatch(ChatStore.Msg.TextChanged(text))
             // Every change: messaging sends a start at most every 10 s, and a stop only after a start.
-            scope.launch { chats.setTyping(chat, text.isNotBlank()) }
+            typingChanges.trySend(text.isNotBlank())
         }
 
         /** Telegram: the newest match is shown first. */

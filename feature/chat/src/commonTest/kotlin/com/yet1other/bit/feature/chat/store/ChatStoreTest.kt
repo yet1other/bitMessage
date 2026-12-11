@@ -44,6 +44,11 @@ class ChatStoreTest {
     private val deleted = mutableListOf<Pair<List<MessageKey>, Boolean>>()
     private val readMarks = mutableListOf<com.yet1other.bit.domain.chat.ChatId>()
     private val typingSent = mutableListOf<Boolean>()
+
+    /** Holds every setTyping call until completed, as if messaging were busy. */
+    private var typingGate: CompletableDeferred<Unit>? = null
+    private var typingInFlight = 0
+    private var typingMostInFlight = 0
     private val repository = object : ChatRepository {
         override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
         override fun chat(id: ChatId): Flow<ChatHeader?> = MutableStateFlow(ChatHeader(id, "3F2A", nearby = true))
@@ -59,7 +64,13 @@ class ChatStoreTest {
         }
 
         override suspend fun markRead(chat: com.yet1other.bit.domain.chat.ChatId) { readMarks += chat }
-        override suspend fun setTyping(chat: com.yet1other.bit.domain.chat.ChatId, typing: Boolean) { typingSent += typing }
+        override suspend fun setTyping(chat: com.yet1other.bit.domain.chat.ChatId, typing: Boolean) {
+            typingInFlight++
+            typingMostInFlight = maxOf(typingMostInFlight, typingInFlight)
+            typingGate?.await()
+            typingSent += typing
+            typingInFlight--
+        }
         override suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean {
             deleted += keys to forEveryone
             return true
@@ -324,6 +335,21 @@ class ChatStoreTest {
         store.accept(ChatStore.Intent.Visible(false))
 
         assertEquals(listOf(true, true, false, true, false), typingSent, "messaging drops repeats")
+    }
+
+    @Test
+    fun typingChangesGoOneAtATimeAndTheNewestWins() {
+        val gate = CompletableDeferred<Unit>()
+        typingGate = gate
+        store.accept(ChatStore.Intent.ChangeText("h")) // in flight
+        store.accept(ChatStore.Intent.ChangeText(""))
+        store.accept(ChatStore.Intent.ChangeText("hi"))
+        store.accept(ChatStore.Intent.ChangeText("")) // only this one waits
+
+        gate.complete(Unit)
+
+        assertEquals(1, typingMostInFlight, "never two at once")
+        assertEquals(listOf(true, false), typingSent, "the start, then the newest change")
     }
 
     private fun message(key: String, text: String) =
