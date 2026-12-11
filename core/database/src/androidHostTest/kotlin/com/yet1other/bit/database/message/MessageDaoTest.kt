@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class MessageDaoTest {
@@ -135,9 +136,9 @@ class MessageDaoTest {
     }
 
     @Test
-    fun schemaOneMigratesToTwoAndKeepsItsMessages() {
+    fun schemaOneMigratesAndKeepsItsMessagesAndOutbox() = runTest {
         val old = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
-        // The message table as schema 1 created it (M2, before replies).
+        // The message and outbox tables as schema 1 created them (M2, before replies and reactions).
         old.execute(
             null,
             """
@@ -149,7 +150,22 @@ class MessageDaoTest {
             """.trimIndent(),
             0,
         )
+        old.execute(
+            null,
+            """
+            CREATE TABLE outbox (
+                outbox_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                message_id BLOB NOT NULL UNIQUE REFERENCES message(message_id), recipient BLOB NOT NULL,
+                kind TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER,
+                expires_at INTEGER NOT NULL, last_packet_id INTEGER, last_error TEXT
+            )
+            """.trimIndent(),
+            0,
+        )
+        old.execute(null, "CREATE INDEX outbox_state ON outbox(state, next_attempt_at)", 0)
+        old.execute(null, "CREATE INDEX outbox_recipient ON outbox(recipient, state)", 0)
         old.execute(null, "INSERT INTO message VALUES (X'01', 1, NULL, 1, 10, NULL, 10, 'TEXT', 'old', 'SENT', NULL, NULL)", 0)
+        old.execute(null, "INSERT INTO outbox VALUES (7, X'01', X'07', 'PRIVATE_TEXT', 'IN_FLIGHT', 2, NULL, 999, 42, NULL)", 0)
 
         AppDatabase.Schema.synchronous().migrate(old, oldVersion = 1, newVersion = AppDatabase.Schema.version)
 
@@ -163,5 +179,96 @@ class MessageDaoTest {
             0,
         ).value
         assertEquals("old" to null, replyTo)
+        val outbox = old.executeQuery(
+            null,
+            "SELECT outbox_id, state, attempts, last_packet_id, payload FROM outbox",
+            { cursor ->
+                cursor.next()
+                app.cash.sqldelight.db.QueryResult.Value(
+                    listOf(cursor.getLong(0), cursor.getString(1), cursor.getLong(2), cursor.getLong(3), cursor.getBytes(4)),
+                )
+            },
+            0,
+        ).value
+        assertEquals(listOf<Any?>(7L, "IN_FLIGHT", 2L, 42L, null), outbox)
+        // The rebuilt outbox and the new tables take the new queries.
+        val migrated = AppDatabase(old)
+        migrated.outboxQueries.insertEvent(id(9), peer, "REACTION", 999, byteArrayOf(4))
+        migrated.reactionQueries.putSet(id(1), ByteArray(0), 5, id(9))
+        assertEquals(2, migrated.outboxQueries.openEntries().executeAsList().size)
+    }
+
+    @Test
+    fun ownReactionsAreStoredAndQueuedWithAGrowingVersion() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "a", 10, 999, MessageStatus.SENDING))
+        val encoded = mutableListOf<Long>()
+
+        val first = messages.setOwnReactions(OwnReactions(id(20), id(1), listOf("👍", "🔥"), nowMs = 100, expiresAtMs = 999)) {
+            encoded += it
+            byteArrayOf(4, it.toByte())
+        }
+        assertIs<OwnReactionsResult.Committed>(first)
+        assertContentEquals(peer, first.recipient)
+        assertEquals(100, first.version)
+        assertEquals(null, first.replaced)
+        assertContentEquals(byteArrayOf(4, 100), messages.eventToSend(id(20))?.payload)
+        val shown = messages.reactions(chat).first()
+        assertEquals(listOf("👍", "🔥"), shown.map { it.emoji }, "in the order chosen")
+        assertTrue(shown.all { it.mine && it.pending }, "mine, not yet acked")
+
+        // The clock stepped back: the version still grows. The unacked first set is superseded.
+        val second = messages.setOwnReactions(OwnReactions(id(21), id(1), listOf("🔥"), nowMs = 50, expiresAtMs = 999)) {
+            byteArrayOf(4)
+        }
+        assertIs<OwnReactionsResult.Committed>(second)
+        assertEquals(101, second.version)
+        assertContentEquals(id(20), second.replaced)
+        assertEquals(null, messages.eventToSend(id(20)), "the superseded event is not sent")
+        assertEquals("DONE", database.outboxQueries.stateOf(id(20)).executeAsOne())
+
+        assertEquals(OwnReactionsResult.Unchanged, messages.setOwnReactions(OwnReactions(id(22), id(1), listOf("🔥"), 200, 999)) { ByteArray(0) })
+
+        messages.markDelivered(id(21), atMs = 300)
+        assertFalse(messages.reactions(chat).first().single().pending, "acked by the peer")
+        assertEquals(listOf(100L), encoded, "the payload is built with the stored version")
+    }
+
+    @Test
+    fun aReactionToAMessageThatIsNotHereIsNotQueued() = runTest {
+        val (_, messages) = daos()
+        assertEquals(
+            OwnReactionsResult.NoSuchMessage,
+            messages.setOwnReactions(OwnReactions(id(20), id(1), listOf("👍"), 100, 999)) { ByteArray(0) },
+        )
+    }
+
+    @Test
+    fun aPeersReactionsApplyOnlyToItsChatAndANewerVersionButAreAlwaysAcked() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        val stranger = ByteArray(8) { 9 }
+        chats.ensurePrivateChat(stranger, 1)
+        messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "a", 10, 999, MessageStatus.SENDING))
+
+        assertTrue(messages.applyPeerReactions(PeerReactions(id(30), id(1), peer, version = 5, emoji = listOf("❤️"), receivedAtMs = 20)))
+        assertFalse(
+            messages.applyPeerReactions(PeerReactions(id(31), id(1), peer, version = 4, emoji = listOf("😂"), receivedAtMs = 21)),
+            "an older set that arrived late",
+        )
+        assertFalse(
+            messages.applyPeerReactions(PeerReactions(id(32), id(1), stranger, version = 9, emoji = listOf("👎"), receivedAtMs = 22)),
+            "a message outside the stranger's chat",
+        )
+
+        val shown = messages.reactions(chat).first().single()
+        assertEquals("❤️", shown.emoji)
+        assertFalse(shown.mine || shown.pending)
+        assertEquals(listOf(id(30), id(31)).map { it.toList() }, messages.pendingAcks(peer).map { it.toList() })
+        assertEquals(listOf(id(32).toList()), messages.pendingAcks(stranger).map { it.toList() })
+
+        assertTrue(messages.applyPeerReactions(PeerReactions(id(33), id(1), peer, version = 6, emoji = emptyList(), receivedAtMs = 23)))
+        assertEquals(emptyList(), messages.reactions(chat).first(), "an empty set removes them")
     }
 }
