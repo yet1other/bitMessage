@@ -1,9 +1,9 @@
-# ADR-0XX (draft): Replies, reactions, delete for everyone, typing and read receipts in private chats
+# ADR-035 (draft): Replies, reactions, delete for everyone, typing and read receipts in private chats
 
-Status: **Proposed** (draft for Ruslan and the lead, 2026-12-11). The lead gives it its number when it is merged:
-032 and 033 are taken (packet signature label, announce rules) and 034 is reserved for the Wi-Fi Aware draft, so
-**035 or later**. The lead moves it to `docs/architecture/adr/`, then updates 05-wire-format §5.5, 06-storage
-§6.1 and 04-state-machines §4.3 from it. Extends the inner payloads of §5.5, the handshake payload of
+Status: **Proposed** (draft for Ruslan and the lead, 2026-12-11). Number **035**, as the lead's review of PR #5
+gave it (032 and 033 are the packet signature label and the announce rules, 034 is the Wi-Fi Aware draft). The
+lead moves it to `docs/architecture/adr/`, then updates 05-wire-format §5.5 with the rows and the sub-table of
+"Changes to 05-wire-format §5.5" below, and 06-storage §6.1 and 04-state-machines §4.3 from it. Extends the inner payloads of §5.5, the handshake payload of
 [ADR-029](../architecture/adr/029-identity-in-handshake.md) and the Outbox of
 [ADR-009](../architecture/adr/009-transactional-outbox.md). Branch `feat/chat-protocol-extensions`.
 
@@ -32,7 +32,7 @@ with the Live area work (packet types ANNOUNCE 0x01, LEAVE 0x02, LIVE_MESSAGE 0x
 0x06). The reservation in 05-wire-format (2026-12-11) lists inner codes 0x01-0x08 as assigned and 0x09-0x0F as free
 for new private payloads. This ADR keeps 0x03 and 0x04 for the features §5.5 already assigned them to (read
 receipts, reactions), replacing their never-implemented payloads, and takes 0x09 and 0x0A from the free range for
-the two new ones. The lead confirms.
+the two new ones. The lead's review of PR #5 confirmed the four codes.
 
 Why 0x03 and 0x04 sit outside the free range 0x09-0x0F: §5.5 assigned them to read receipts and reactions before
 this ADR, and the reservation lists them as assigned for that reason, not because a build sends them. No released
@@ -57,7 +57,14 @@ who sent them (ADR-029). So the signature domain labels of ADR-032 do not apply 
 
 - **Emoji list (0x84):** `count(1)` then per emoji `length(1) UTF-8`; 0..8 emoji, each 1..32 bytes (one emoji
   with skin tone and ZWJ sequences fits). An empty list removes all your reactions on the target. The list is the
-  **whole set** of the sender's reactions on that message, in the order they were added, never a delta.
+  **whole set** of the sender's reactions on that message, in the order they were added, never a delta. The limit
+  of 8 is one rule, `MessageReactions.MAX_PER_PERSON` in `core:domain`; the codec uses it.
+- **What counts as an emoji:** an allow-list of code points (`ReactionEmoji` in `core:domain`), checked by the
+  sender and by the decoder. An emoji starts with an Extended_Pictographic code point or a regional indicator
+  (flags), and then holds only such code points, U+FE0F, U+200D (ZWJ), skin tones U+1F3FB..U+1F3FF and tag
+  characters U+E0020..U+E007F; or it is a keycap, exactly `0-9 # *`, optional U+FE0F, then U+20E3. Anything else,
+  words ("да"), punctuation, other format characters (U+202E, U+200B) or a lone modifier, makes the whole
+  REACTIONS payload Malformed. The emoji picker's catalogue is a test set: every one of its emoji passes.
 - **version (0x83):** per reactor, strictly increasing: `max(now_ms, last_version + 1)`. The receiver keeps a set
   only if its version is higher than the stored one, so late, repeated and reordered updates converge.
 - **eventId:** random 16 B, like a message id. It is what DELIVERY_ACK names, so reactions and deletes reuse the
@@ -65,26 +72,57 @@ who sent them (ADR-029). So the signature domain labels of ADR-032 do not apply 
 - **readUpTo:** the message id of the newest message from the other side that the reader has seen in this chat.
 - Every new field in an existing payload is optional (type < 0x80): an M2 build skips it.
 
+#### Changes to 05-wire-format §5.5
+
+The inner payload table changes in these rows (the others stay):
+
+| Code | Inner payload | Key fields |
+|---|---|---|
+| 0x01 | PRIVATE_MESSAGE | messageId(16), senderSeq(4), sentAt(8), text, replyTo, readUpTo (optional) |
+| 0x02 | DELIVERY_ACK | messageIds (≤ 32 per ack), readUpTo (optional) |
+| 0x03 | READ | readUpTo(16) |
+| 0x04 | REACTIONS | eventId(16), target(16), version(8), emoji list (0..8 emoji, 1..32 B UTF-8 each) |
+| 0x09 | DELETE | eventId(16), targets (16 B each, 1..32) |
+| 0x0A | TYPING | state(1) |
+
+The old 0x03 READ_RECEIPT (messageIds, readAt) and 0x04 REACTION ("emoji index (0-5), on/off") rows go; nothing
+ever sent them. The reservation note's free range becomes 0x0B-0x0F.
+
+A new sub-table, the one place where the nested fields of the handshake's TLV 0x04 `capabilities` are numbered
+(ADR-029; rule 2 below):
+
+| Nested type | Field | Size | Meaning |
+|---|---|---|---|
+| 0x01 | chatFeatures | 1 | bit 0 reactions, bit 1 delete, bit 2 typing, bit 3 read; bits 4-7 free for chat features |
+| 0x02-0x7F, 0x82-0xFF | free | | taken by an ADR that names them (the Wi-Fi Aware draft, ADR-034, takes its fast-transfer flags here) |
+
+chatFeatures is one byte, so a ninth chat feature needs a new nested field, not a wider chatFeatures.
+
 ### 2. Compatibility: capabilities in the handshake
 
 ADR-029 reserved TLV 0x04 `capabilities` (≤ 64 B) in handshake messages 2 and 3; M2 builds read and ignore it.
-It now carries a nested TLV: **0x01 chatFeatures(1)**, a bit mask: bit 0 reactions, bit 1 delete, bit 2 typing,
-bit 3 read. Absent or unknown bits = not supported. It is inside Noise, so the rule "no capabilities in public
-packets" holds. The session layer keeps each peer's mask in memory for the life of the session
+It now carries a nested TLV (§5.4 rules, the sub-table above): **0x01 chatFeatures(1)**, a bit mask: bit 0
+reactions, bit 1 delete, bit 2 typing, bit 3 read. Absent or unknown bits = not supported; an unknown optional
+nested field is skipped, an unknown critical one reads as no capabilities at all.
+
+This **amends a fixed rule**. §5.5 says capabilities travel "only in PEER_STATE inside Noise (fixed decision)", and
+ADR-004 and ADR-029 call the handshake's 0x04 slot "capabilities (PEER_STATE; empty in M2)". From this ADR on, the
+capabilities a peer needs to talk to us are the handshake's TLV 0x04, a nested TLV of its own, not a PEER_STATE
+payload; PEER_STATE (inner 0x05) keeps its other fields for later. The intent of the rule holds: nothing in a
+public packet, everything inside Noise, and changing or stripping 0x04 breaks the handshake's AEAD tag, so a
+downgrade needs the peer's static key. The session layer keeps each peer's mask in memory for the life of the session
 (`SessionLayer.capabilities`); nothing is stored, because every new session announces it again. A build announces
 a bit only once it handles that feature end to end (this branch announces all four).
 
 A phone sends REACTIONS, DELETE, TYPING and READ only to a peer whose mask has the bit. To an older peer:
 - reply works fully (replyTo is already in its decoder; it shows a plain message);
-- reactions and deletes stay in the Outbox, Queued, without touching the air, and go when the peer's next
-  session announces the bit (an older peer would drop them as malformed and never ack, so sending would only
-  waste airtime every 30 s);
+- reactions, deletes and read marks stay in the Outbox, **parked**: no airtime, no retry timer and no database
+  write, because nothing can change before the peer's next handshake. The peer's next session unparks them and
+  they go if it announces the bit (an older peer would drop them as malformed and never ack, so sending would
+  only waste airtime every 30 s);
 - typing is not sent at all; an owed read mark is kept and goes when the peer's next session announces READ;
 - the delete dialog does not yet say when the other phone's app cannot delete for everyone (to do, see Open
   questions); the DELETE waits in the Outbox like a reaction.
-
-The lead decides whether the capability format should be the nested TLV above or wait for PEER_STATE (inner 0x05,
-whose planned fields include capabilities).
 
 ### 3. Reply with quote
 Stored as `message.reply_to`. The quote shows the original when it is on this phone; when it is not (deleted,
@@ -102,7 +140,7 @@ column after this PR merges):
   to this ADR.
 
 ### 4. Reactions (any emoji, several per person)
-- Limits: 8 emoji per person per message, 32 B each. The UI refuses a 9th.
+- Limits: 8 emoji per person per message, 32 B each, only emoji (the allow-list of rule 1). The UI refuses a 9th.
 - Sender: the new set is written to `reaction` + `reaction_set` and an Outbox entry (kind REACTIONS, payload
   stored) in one transaction (ADR-009). A chip is **pending** (50 %) until that entry is Delivered.
 - Rapid toggles produce several entries; each is idempotent and versioned, so stale ones are harmless. When a
@@ -126,12 +164,19 @@ column after this PR merges):
 - Sender: deletes the rows and their reactions on this phone at once and closes their open Outbox entries in one
   transaction, so a message being resent (its DELIVERY_ACK lost) is never sent again after the delete. A sim test
   keeps the acks from coming back, deletes, lets the receiver's tombstone expire and checks the message does not
-  return. A target never written to a link is only cancelled; the others go in DELETE events (≤ 32 targets each).
+  return. Every deleted own message goes in a DELETE event (≤ 32 targets each), even one with no write recorded:
+  its send may already be under way and reach the peer after the delete. For a message the peer never got, the
+  DELETE costs one small packet and leaves a tombstone there that keeps a late copy out.
 - Receiver: deletes only messages the requester wrote in its own chat, with their reactions, and keeps a
-  **tombstone** per target (`deleted_message(message_id, sender, deleted_at)`, PK (message_id, sender)), so a late
-  retransmit or a copy still on the mesh is acked but not shown again. Tombstones are purged at start after 96 h
-  (the 72 h Outbox period + 24 h, as `received_id` in §6.4). The sender's own resends stop at the delete (above),
-  so only a copy held elsewhere longer than 96 h could bring a message back; see Open questions.
+  **tombstone** for each (`deleted_message(message_id, sender, deleted_at)`, PK (message_id, sender)), so a late
+  retransmit or a copy still on the mesh is acked but not shown again. A target that is this phone's own message
+  or another peer's is left alone and gets no tombstone. A target that is not here gets one only while that
+  sender has fewer than **1024** tombstones, so an authenticated peer cannot grow the table without end.
+- Tombstones are purged at start after 96 h (the 72 h Outbox period + 24 h, as `received_id` in §6.4). **That life
+  depends on the 72 h Outbox expiry, which M4 enforces; before M4 nothing expires.** Until then a peer whose
+  DELIVERY_ACKs keep getting lost can resend a message deleted here after 96 h and it shows again, and DELETE and
+  REACTIONS events to an older peer never expire. The sender's own resends stop at the delete (above), so once
+  M4 enforces expiry only a copy held elsewhere longer than 96 h could bring a message back; see Open questions.
 - Delete on this phone works for any message: an own message's send is cancelled, a peer's message is
   tombstoned so a resend does not bring it back.
 - The UI never promises more than the mesh can do. Built: when every selected message is yours the dialog offers
@@ -157,13 +202,16 @@ column after this PR merges):
   `delivered_at` stays, `read_at` is set. An earlier message whose DELIVERY_ACK arrives after the mark stays
   Delivered until the next mark (no per-chat watermark is kept on the sender side).
 - Setting **Read receipts** (Settings → Privacy, default on) works **both ways**, as in Telegram: off sends no
-  marks and shows the peer's Read as Delivered, in the chat and the chat list. The peer's marks are still stored,
-  so turning it back on shows them. Built.
+  marks and shows the peer's Read as Delivered, in the chat and the chat list. Turning it off also drops the
+  marks still owed (`read_owed` cleared on every chat), so a chat read while it was on does not tell the peer
+  later. The peer's marks are still stored, so turning it back on shows them. Built.
 
 ### 7. Typing (low airtime)
-- Sent only from a chat on screen to a peer that is nearby, has an Established session and announces the TYPING
-  bit. Never stored, queued, retried or relayed: the receiver drops a TYPING with hops > 0, so M3 relays never
-  carry it.
+- **Never sent over a relay.** Sent only from a chat on screen to a peer this phone has a Ready link to (a mesh
+  neighbour, not a peer reached through other phones), with an Established session that announces the TYPING
+  bit. Never stored, queued or retried. The receiver also drops a TYPING with hops > 0.
+- The chat sends composer changes to messaging through one conflated channel: one call at a time, the newest
+  change waiting, so a stop can never overtake the start before it.
 - **Start**, not keystrokes: the composer calls `setTyping` on every change and it costs nothing; one TYPING(1)
   goes when the composer gets text, and while it keeps changing a start goes again at most **every 10 s**. At most
   one packet per 10 s per chat while typing (≈ 26 B/s), nothing while idle.
@@ -200,7 +248,7 @@ entries would break.
 
 ### 9. Over hops (M3)
 Replies, reactions, deletes and read marks are ordinary private payloads and travel over hops like texts. Typing
-never does (rule 7). The 400 ms read coalescing stays; the lead may raise it for hops > 1 once M3 routing exists.
+is never sent over a relay (rule 7): the sender needs a direct link, and the receiver drops one with hops > 0. The 400 ms read coalescing stays; the lead may raise it for hops > 1 once M3 routing exists.
 
 ## Airtime summary (one direct link, 256 B minimum packet)
 
@@ -230,8 +278,9 @@ never does (rule 7). The 400 ms read coalescing stays; the lead may raise it for
   typing start/stop/timeout, read while open and on opening, and an old build (M2 main) against this branch.
 
 ## Open questions for Ruslan and the lead
-1. Inner codes 0x03, 0x04 (new payloads for the features they were assigned to), 0x09, 0x0A (from the free range),
-   and the capability format (nested TLV in handshake 0x04, not PEER_STATE): confirm.
+1. Inner codes 0x03, 0x04, 0x09, 0x0A: confirmed in the lead's review of PR #5. The capability format (nested TLV
+   in handshake 0x04, amending the PEER_STATE-only rule, rule 2): the review asked for the amendment and the
+   sub-table, both above; the lead accepts it with this ADR.
 2. Delete the other side's messages for both, as Telegram does? Recommended: no (own messages only).
 3. Read receipts reciprocal like Telegram (off = you don't see theirs either)? Ruslan: yes. Built (rule 6), and
    the Typing indicator setting works the same way.
@@ -239,8 +288,10 @@ never does (rule 7). The 400 ms read coalescing stays; the lead may raise it for
 5. A reaction to a message this phone does not have yet is held in memory for 5 minutes (rule 4). Confirm the
    hold time and the 64-set cap; if M3 relays show longer gaps, a persisted table can replace it.
 6. Delete for everyone closes the sender's Outbox entry, so the sender never resends a deleted message (tested).
-   What is left is a copy held by another phone for more than the 96 h tombstone life, which needs M3 relays.
-   Recommended: enforce the 72 h packet expiry in M3 relays; nothing more is needed on one hop.
+   What is left is a copy held by another phone for more than the 96 h tombstone life, which needs M3 relays, and,
+   until M4 enforces the 72 h Outbox expiry, a resend from a peer whose acks keep getting lost (rule 5).
+   Recommended: enforce the expiry in M4 and the 72 h packet expiry in M3 relays; nothing more is needed on one
+   hop.
 7. Read is counted when the chat screen is resumed, not by scroll position. Recommended: keep it until the chat
    list reports what is on screen.
 8. The settings, the picker and the who-reacted sheet are built in this PR. Left for later: the delete dialog's
