@@ -1,7 +1,8 @@
 # ADR-0XX (draft): Replies, reactions, delete for everyone, typing and read receipts in private chats
 
-Status: **Proposed** (draft for Ruslan and the lead, 2026-12-11). The lead gives it its number (032 may be taken
-by the Wi-Fi Aware draft) and moves it to `docs/architecture/adr/`, then updates 05-wire-format §5.5, 06-storage
+Status: **Proposed** (draft for Ruslan and the lead, 2026-12-11). The lead gives it its number when it is merged:
+032 and 033 are taken (packet signature label, announce rules) and 034 is reserved for the Wi-Fi Aware draft, so
+**035 or later**. The lead moves it to `docs/architecture/adr/`, then updates 05-wire-format §5.5, 06-storage
 §6.1 and 04-state-machines §4.3 from it. Extends the inner payloads of §5.5, the handshake payload of
 [ADR-029](../architecture/adr/029-identity-in-handshake.md) and the Outbox of
 [ADR-009](../architecture/adr/009-transactional-outbox.md). Branch `feat/chat-protocol-extensions`.
@@ -26,9 +27,15 @@ What makes this mesh different from a server chat:
 
 ### 1. Wire: inner payloads (first byte of the Noise plaintext, then TLV §5.4)
 
-Inner codes are a separate number space from mesh packet types, so they cannot collide with the Live area work
-(ANNOUNCE 0x01, LIVE_MESSAGE 0x03 are **packet** types). The lead must still confirm the codes below against any
-other inner code planned for M3-M6.
+Inner codes are a separate number space from mesh packet types and link control frames, so they cannot collide
+with the Live area work (packet types ANNOUNCE 0x01, LEAVE 0x02, LIVE_MESSAGE 0x03; control frame ANNOUNCE_REQUEST
+0x06). The reservation in 05-wire-format (2026-12-11) lists inner codes 0x01-0x08 as assigned and 0x09-0x0F as free
+for new private payloads. This ADR keeps 0x03 and 0x04 for the features §5.5 already assigned them to (read
+receipts, reactions), replacing their never-implemented payloads, and takes 0x09 and 0x0A from the free range for
+the two new ones. The lead confirms.
+
+None of these payloads is signed with the identity key: they ride inside the Noise session, which already proves
+who sent them (ADR-029). So the signature domain labels of ADR-032 do not apply to them.
 
 | Code | Payload | TLVs | Delivery |
 |---|---|---|---|
@@ -54,7 +61,9 @@ other inner code planned for M3-M6.
 ADR-029 reserved TLV 0x04 `capabilities` (≤ 64 B) in handshake messages 2 and 3; M2 builds read and ignore it.
 It now carries a nested TLV: **0x01 chatFeatures(1)**, a bit mask: bit 0 reactions, bit 1 delete, bit 2 typing,
 bit 3 read. Absent or unknown bits = not supported. It is inside Noise, so the rule "no capabilities in public
-packets" holds. The peer row keeps the last mask seen (`peer.chat_features`).
+packets" holds. The session layer keeps each peer's mask in memory for the life of the session
+(`SessionLayer.capabilities`); nothing is stored, because every new session announces it again. A build announces
+a bit only once it handles that feature end to end (this branch: reactions).
 
 A phone sends REACTIONS, DELETE, TYPING and READ only to a peer whose mask has the bit. To an older peer:
 - reply works fully (replyTo is already in its decoder; it shows a plain message);
@@ -64,7 +73,8 @@ A phone sends REACTIONS, DELETE, TYPING and READ only to a peer whose mask has t
 - read and typing are not sent at all;
 - the delete dialog says the other phone's app cannot delete for everyone yet.
 
-The lead decides whether the capability format should be the nested TLV above or wait for PEER_STATE.
+The lead decides whether the capability format should be the nested TLV above or wait for PEER_STATE (inner 0x05,
+whose planned fields include capabilities).
 
 ### 3. Reply with quote
 Stored as `message.reply_to`. The quote shows the original when it is on this phone; when it is not (deleted,
@@ -74,8 +84,9 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
 - Limits: 8 emoji per person per message, 32 B each. The UI refuses a 9th.
 - Sender: the new set is written to `reaction` + `reaction_set` and an Outbox entry (kind REACTIONS, payload
   stored) in one transaction (ADR-009). A chip is **pending** (50 %) until that entry is Delivered.
-- Rapid toggles produce several entries; each is idempotent and versioned, so stale ones are harmless. Entries
-  for the same target that are still Queued are cancelled when a newer set is written (one packet, not N).
+- Rapid toggles produce several entries; each is idempotent and versioned, so stale ones are harmless. When a
+  newer set is written, the older entry for the same target is marked DONE in the same transaction if it is not
+  acked yet, and the delivery engine drops it (one packet for the final set, not N).
 - Receiver: honours a set only for a message in the chat with that peer; a set for a message it does not have
   yet is acked and dropped (no orphan rows). Duplicates are acked again.
 
@@ -121,7 +132,7 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
   after the last TYPING(1).
 - Setting **Typing indicator** (default on). Off: this phone sends none.
 
-### 8. Storage (schema version 2, migration `1.sqm`)
+### 8. Storage (schema 2 for replies, schema 3 for reactions; later features add their own migration)
 
 | Change | Why |
 |---|---|
@@ -129,13 +140,13 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
 | `reaction(message_id, reactor, emoji, position)`, PK (message_id, reactor, emoji); reactor `X''` = this phone | multi-emoji, several per person |
 | `reaction_set(message_id, reactor, version, event_id)`, PK (message_id, reactor) | last-writer-wins version; pending chip |
 | `deleted_message(message_id PK, chat_id, deleted_at)` | tombstones for delete |
-| `outbox` + `payload BLOB` (REACTIONS, DELETE entries carry their encoded inner payload; `message_id` holds the event id) | reuse the Outbox |
+| `outbox` rebuilt without its reference to `message`, + `payload BLOB` (REACTION, DELETE entries carry their encoded inner payload; `message_id` holds the event id) | reuse the Outbox |
 | `chat` + `peer_read_key INTEGER` | sort key of the peer's read watermark, so a later Delivered turns Read |
-| `peer` + `chat_features INTEGER` | capability mask |
 
-The M1→M2 schema changed in place (test phones were reset). This one keeps the phones' data: SQLDelight runs
-`1.sqm` on the next launch. `outbox.message_id REFERENCES message` is not enforced (SQLite runs without
-`PRAGMA foreign_keys`); event entries rely on that. A later schema may want a separate `event_id` column.
+The M1→M2 schema changed in place (test phones were reset). These keep the phones' data: SQLDelight runs the
+`.sqm` migrations on the next launch (`1.sqm` adds `reply_to`; `2.sqm` rebuilds `outbox` and adds the reaction
+tables). Foreign keys were never switched on, but the outbox is rebuilt rather than keep a reference that event
+entries would break.
 
 ### 9. Over hops (M3)
 Replies, reactions, deletes and read marks are ordinary private payloads and travel over hops like texts. Typing
@@ -169,7 +180,11 @@ never does (rule 7). The 2 s read coalescing stays; the lead may raise it for ho
   typing start/stop/timeout, read while open and on opening, and an old build (M2 main) against this branch.
 
 ## Open questions for Ruslan and the lead
-1. Inner codes 0x03, 0x04, 0x09, 0x0A and the capability format (nested TLV in handshake 0x04): confirm.
+1. Inner codes 0x03, 0x04 (new payloads for the features they were assigned to), 0x09, 0x0A (from the free range),
+   and the capability format (nested TLV in handshake 0x04, not PEER_STATE): confirm.
 2. Delete the other side's messages for both, as Telegram does? Recommended: no (own messages only).
 3. Read receipts reciprocal like Telegram (off = you don't see theirs either)? Recommended: no, simpler.
 4. Edit is not in this ADR (Ruslan did not ask). It would be a seventh code reusing the eventId scheme.
+5. A reaction to a message this phone does not have yet is acked and dropped (no orphan rows). With out-of-order
+   delivery the peer's own message could arrive after its reaction to it, and that reaction is then lost.
+   Recommended: accept it for now (rare on one hop); keep a short-lived orphan table if M3 relays show it.
