@@ -36,6 +36,10 @@ class Announce(
         put(ANNOUNCE_SEQ, ByteArray(4) { i -> (announceSeq ushr (24 - 8 * i)).toByte() })
     }.toByteArray()
 
+    /** The same identity keys (the nickname and the sequence may differ). */
+    fun sameKeys(other: Announce): Boolean =
+        noiseStaticKey.contentEquals(other.noiseStaticKey) && signingKey.contentEquals(other.signingKey)
+
     override fun equals(other: Any?): Boolean =
         other is Announce && nickname == other.nickname && noiseStaticKey.contentEquals(other.noiseStaticKey) &&
             signingKey.contentEquals(other.signingKey) && announceSeq == other.announceSeq

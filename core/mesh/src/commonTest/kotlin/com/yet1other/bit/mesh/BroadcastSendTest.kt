@@ -28,7 +28,7 @@ class BroadcastSendTest {
     private val live = LiveMessage(ByteArray(16) { 1 }, "hello area", replyTo = null)
 
     private fun CoroutineScope.router(signer: PacketSigner? = me) =
-        DefaultMeshRouter(me.self, links, this, { 0L }, { NOW }, counting(), signer, FakeCrypto)
+        DefaultMeshRouter(me.self, links, this, { 0L }, { NOW }, counting(), signer, FakeCrypto, FakeGate())
 
     @Test
     fun aBroadcastGoesOutOnceOnEveryReadyLinkSignedWithTtl7() = runTest(UnconfinedTestDispatcher()) {

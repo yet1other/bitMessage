@@ -58,6 +58,8 @@ class DefaultMeshRouter(
     private val signer: PacketSigner? = null,
     /** Checks received broadcasts; null = every broadcast is dropped unverified. */
     private val verifier: PacketVerifier? = null,
+    /** The protocol side's announce decision (ADR-033 §3); null = every broadcast is dropped unverified. */
+    private val gate: AnnounceGate? = null,
 ) : MeshRouter {
 
     init {
@@ -258,7 +260,8 @@ class DefaultMeshRouter(
             return
         }
         val verifier = verifier
-        if (verifier == null) {
+        val gate = gate
+        if (verifier == null || gate == null) {
             count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
             return
         }
@@ -275,6 +278,10 @@ class DefaultMeshRouter(
                     return count { copy(badSignatureDrops = badSignatureDrops + 1) }
                 }
                 val known = announced[packet.sender]
+                if (known != null && !known.sameKeys(announce)) {
+                    // ADR-033 §3: a key change means a new peer; a known PeerId never takes other keys.
+                    return count { copy(badSignatureDrops = badSignatureDrops + 1) }
+                }
                 if (known != null && announce.announceSeq <= known.announceSeq) {
                     // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
                     broadcastSeen.record(packet.sender, packet.packetId, now)
@@ -283,6 +290,9 @@ class DefaultMeshRouter(
                     } else {
                         count { copy(staleAnnounceDrops = staleAnnounceDrops + 1) }
                     }
+                }
+                if (!gate.accept(packet.sender, announce.noiseStaticKey, announce.signingKey)) {
+                    return count { copy(badSignatureDrops = badSignatureDrops + 1) }
                 }
                 announced.remove(packet.sender)
                 announced[packet.sender] = announce

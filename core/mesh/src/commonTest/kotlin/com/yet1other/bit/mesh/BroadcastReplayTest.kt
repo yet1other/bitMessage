@@ -28,7 +28,7 @@ class BroadcastReplayTest {
     private fun frames(id: FakeIdentity, sentAt: Long, vararg payloads: com.yet1other.bit.mesh.wire.SignedBroadcast): List<ByteArray> {
         val links = FakeLinks(id.self)
         links.ready(1, me.self)
-        val router = DefaultMeshRouter(id.self, links, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), { 0L }, { sentAt }, counting(), id, FakeCrypto)
+        val router = DefaultMeshRouter(id.self, links, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), { 0L }, { sentAt }, counting(), id, FakeCrypto, FakeGate())
         return payloads.map { assertIs<BroadcastResult.Sent>(router.broadcast(it)); links.sent.last().bytes }
     }
 
@@ -41,7 +41,7 @@ class BroadcastReplayTest {
         val (announce, message) = frames(alex, ahead, announce(alex), live(1))
         val links = FakeLinks(me.self)
         val link = links.ready(1, alex.self)
-        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
         val got = mutableListOf<ReceivedBroadcast>()
         backgroundScope.launch { router.broadcasts.collect { got += it } }
 
@@ -63,7 +63,7 @@ class BroadcastReplayTest {
         val (edge) = frames(alex, NOW + window, announce(alex))
         val links = FakeLinks(me.self)
         val link = links.ready(1, alex.self)
-        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
 
         links.deliver(link, late)
         links.deliver(link, early)
@@ -79,7 +79,7 @@ class BroadcastReplayTest {
         val flood = frames(mallory, NOW, announce(mallory), *Array(16_384) { live(it + 2) })
         val links = FakeLinks(me.self)
         val link = links.ready(1, alex.self)
-        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
         val got = mutableListOf<ReceivedBroadcast>()
         backgroundScope.launch { router.broadcasts.collect { if (it.sender == alex.self) got += it } }
 

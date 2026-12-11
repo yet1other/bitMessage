@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** ADR-033: the announce sequence, pinned keys, the two caches, unknown signers. */
 class AnnounceRulesTest {
@@ -29,16 +30,16 @@ class AnnounceRulesTest {
     private fun framesOf(id: FakeIdentity, vararg payloads: SignedBroadcast): List<ByteArray> {
         val links = FakeLinks(id.self)
         links.ready(1, me.self)
-        val router = DefaultMeshRouter(id.self, links, CoroutineScope(Dispatchers.Unconfined), { 0L }, { NOW }, ids, id, FakeCrypto)
+        val router = DefaultMeshRouter(id.self, links, CoroutineScope(Dispatchers.Unconfined), { 0L }, { NOW }, ids, id, FakeCrypto, FakeGate())
         return payloads.map { assertIs<BroadcastResult.Sent>(router.broadcast(it)); links.sent.last().bytes }
     }
 
     private class Receiver(val router: DefaultMeshRouter, val links: FakeLinks, val link: LinkId, val got: List<ReceivedBroadcast>)
 
-    private fun TestScope.receiver(): Receiver {
+    private fun TestScope.receiver(gate: FakeGate = FakeGate()): Receiver {
         val links = FakeLinks(me.self)
         val link = links.ready(1, alex.self)
-        val router = DefaultMeshRouter(me.self, links, backgroundScope, { 0L }, { NOW }, counting(), me, FakeCrypto)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { 0L }, { NOW }, counting(), me, FakeCrypto, gate)
         val got = mutableListOf<ReceivedBroadcast>()
         backgroundScope.launch { router.broadcasts.collect { got += it } }
         return Receiver(router, links, link, got)
@@ -80,5 +81,52 @@ class AnnounceRulesTest {
 
         assertEquals("Alex", assertIs<ReceivedBroadcast.LiveReceived>(r.got.last()).author.nickname)
         assertEquals(1, r.router.counters.value.staleAnnounceDrops)
+    }
+
+    // --- ADR-033 §3: pinned keys, the protocol side decides ------------------------------------------------------
+
+    @Test
+    fun aKnownPeerIdNeverTakesOtherKeys() = runTest(UnconfinedTestDispatcher()) {
+        val r = receiver()
+        val mallory = FakeIdentity.collidingWith(alex, seed = 9)
+        assertEquals(alex.self, mallory.self, "the fixture: Mallory's keys name Alex's PeerId")
+        val (alexAnnounce) = framesOf(alex, announce(alex, "Alex", 1))
+        val (rekey, forged) = framesOf(mallory, Announce("Alex", mallory.noiseStaticKey, mallory.signingKey, 99), live(6))
+
+        r.links.deliver(r.link, alexAnnounce)
+        r.links.deliver(r.link, rekey)
+        r.links.deliver(r.link, forged)
+
+        assertEquals(2, r.router.counters.value.badSignatureDrops, "the re-key and the live message signed with it")
+        assertEquals(1, r.got.size, "only Alex's own announce")
+    }
+
+    @Test
+    fun anAnnounceTheGateRefusesIsABadSignatureAndItsKeysCheckNothing() = runTest(UnconfinedTestDispatcher()) {
+        val gate = FakeGate { false }
+        val r = receiver(gate)
+        val (announce, message) = framesOf(alex, announce(alex, "Alex", 1), live(1))
+
+        r.links.deliver(r.link, announce)
+        r.links.deliver(r.link, message)
+
+        assertEquals(listOf(alex.self), gate.asked)
+        assertEquals(1, r.router.counters.value.badSignatureDrops)
+        assertTrue(r.got.isEmpty(), "no announce, and no live message verified with a refused key")
+    }
+
+    @Test
+    fun theGateIsAskedOnlyAfterTheSignatureAndTheSequencePass() = runTest(UnconfinedTestDispatcher()) {
+        val gate = FakeGate()
+        val r = receiver(gate)
+        val (seq2) = framesOf(alex, announce(alex, "Alex", 2))
+        val (seq1) = framesOf(alex, announce(alex, "Alex", 1))
+        val tampered = seq2.copyOf().also { it[11] = (it[11] + 1).toByte() }
+
+        r.links.deliver(r.link, tampered)
+        r.links.deliver(r.link, seq2)
+        r.links.deliver(r.link, seq1)
+
+        assertEquals(listOf(alex.self), gate.asked)
     }
 }

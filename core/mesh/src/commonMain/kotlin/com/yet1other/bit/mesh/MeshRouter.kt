@@ -178,9 +178,15 @@ fun interface MeshRouterFactory {
 
     /**
      * A router that signs its broadcasts with [signer] (its `self` is [PacketSigner.self]) and delivers only
-     * broadcasts that [verifier] accepts (M3). The default refuses, so a test factory written as a lambda fails
+     * broadcasts that [verifier] checks and whose announce [gate] accepted (M3). The default refuses, so a test factory written as a lambda fails
      * loudly instead of building an unsigned router; the app's factory overrides it.
      */
-    fun createSigned(signer: PacketSigner, verifier: PacketVerifier, links: LinkManager, scope: CoroutineScope): MeshRouter =
+    fun createSigned(
+        signer: PacketSigner,
+        verifier: PacketVerifier,
+        gate: AnnounceGate,
+        links: LinkManager,
+        scope: CoroutineScope,
+    ): MeshRouter =
         throw UnsupportedOperationException("this MeshRouterFactory makes unsigned routers only")
 }

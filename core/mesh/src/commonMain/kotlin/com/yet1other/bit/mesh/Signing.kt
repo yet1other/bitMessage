@@ -34,3 +34,14 @@ interface PacketVerifier {
      */
     fun peerIdOf(noiseStaticKey: ByteArray, signingKey: ByteArray): PeerId
 }
+
+/**
+ * The protocol side's decision on an ANNOUNCE (ADR-033 §3). Mesh asks only after the signature verified, the keys
+ * name the sender, the keys match any already kept for the sender, and the sequence is higher. The protocol side
+ * compares the signing key with the one bound in the handshake (ADR-029) when a session exists, and pins the keys
+ * to the `PeerId`. A refused announce is dropped (`bad_signature_drops`) and the kept one stays; live messages are
+ * verified only with keys this gate accepted. Called on the router's coroutine: fast, thread-safe, no suspension.
+ */
+interface AnnounceGate {
+    fun accept(sender: PeerId, noiseStaticKey: ByteArray, signingKey: ByteArray): Boolean
+}

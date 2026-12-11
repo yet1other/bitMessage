@@ -36,7 +36,7 @@ class BroadcastReceiveTest {
     private class Phone(val router: DefaultMeshRouter, val got: List<ReceivedBroadcast>)
 
     private fun CoroutineScope.phone(id: FakeIdentity, links: FakeLinks): Phone {
-        val router = DefaultMeshRouter(id.self, links, this, { 0L }, { NOW }, counting(), id, FakeCrypto)
+        val router = DefaultMeshRouter(id.self, links, this, { 0L }, { NOW }, counting(), id, FakeCrypto, FakeGate())
         val got = mutableListOf<ReceivedBroadcast>()
         launch { router.broadcasts.collect { got += it } }
         return Phone(router, got)

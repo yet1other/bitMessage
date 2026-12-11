@@ -26,13 +26,37 @@ object FakeCrypto : PacketVerifier {
 }
 
 /** One fake identity: its keys, its `PeerId` (from [FakeCrypto.peerIdOf]) and a signer. */
-class FakeIdentity(seed: Int) : PacketSigner {
-    val noiseStaticKey = ByteArray(32) { (seed * 7 + it).toByte() }
-    val signingKey = ByteArray(32) { (seed * 13 + it * 3).toByte() }
+class FakeIdentity(val noiseStaticKey: ByteArray, val signingKey: ByteArray) : PacketSigner {
+    constructor(seed: Int) : this(ByteArray(32) { (seed * 7 + it).toByte() }, ByteArray(32) { (seed * 13 + it * 3).toByte() })
+
     override val self: PeerId = FakeCrypto.peerIdOf(noiseStaticKey, signingKey)
+
     override fun sign(bytes: ByteArray): ByteArray {
         val label = PacketCodec.SIGNATURE_LABEL
         require(bytes.size >= label.size && bytes.copyOf(label.size).contentEquals(label)) { "ADR-032: packet label only" }
         return FakeCrypto.signature(signingKey, bytes)
+    }
+
+    companion object {
+        /**
+         * Keys of [seed] whose `PeerId` under [FakeCrypto] is [target]'s: the stand-in for a 64-bit second preimage
+         * of the truncated fingerprint (ADR-018), trivial with the fake.
+         */
+        fun collidingWith(target: FakeIdentity, seed: Int): FakeIdentity {
+            val signing = FakeIdentity(seed).signingKey
+            val noise = ByteArray(32) { (seed + it).toByte() }
+            for (i in 0 until 8) noise[i] = (target.self.toBytes()[i].toInt() xor signing[i].toInt()).toByte()
+            return FakeIdentity(noise, signing)
+        }
+    }
+}
+
+/** The protocol side's announce decision (ADR-033 §3), scripted by the test. */
+class FakeGate(var accepts: (PeerId) -> Boolean = { true }) : AnnounceGate {
+    val asked = mutableListOf<PeerId>()
+
+    override fun accept(sender: PeerId, noiseStaticKey: ByteArray, signingKey: ByteArray): Boolean {
+        asked += sender
+        return accepts(sender)
     }
 }
