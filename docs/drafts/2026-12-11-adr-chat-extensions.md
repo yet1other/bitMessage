@@ -90,6 +90,17 @@ whose planned fields include capabilities).
 Stored as `message.reply_to`. The quote shows the original when it is on this phone; when it is not (deleted,
 never arrived) the bubble has no quote block. Nothing is fetched from the other phone.
 
+`message.reply_to` is fixed from this ADR on, so other features can use it (the Live area branch takes the same
+column after this PR merges):
+- `BLOB`, nullable, added by migration `1.sqm` (schema 1 → 2). NULL means the message is not a reply.
+- The value is the 16-byte `message_id` of the quoted message, exactly as TLV 0x05 replyTo carries it on the wire.
+- The quoted message is looked up **in the same chat only** (`q.message_id = m.reply_to AND q.chat_id =
+  m.chat_id`), so a reply can never quote a message from another conversation.
+- It is not a foreign key and is never cleared: the quoted message may never arrive or may be deleted later, and
+  the reply keeps the id. Readers treat a missing original as "no quote".
+- A feature that renames it, changes its type or gives it another meaning needs a new migration and an amendment
+  to this ADR.
+
 ### 4. Reactions (any emoji, several per person)
 - Limits: 8 emoji per person per message, 32 B each. The UI refuses a 9th.
 - Sender: the new set is written to `reaction` + `reaction_set` and an Outbox entry (kind REACTIONS, payload
