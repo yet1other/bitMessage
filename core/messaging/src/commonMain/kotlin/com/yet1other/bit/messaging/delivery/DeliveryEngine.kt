@@ -64,23 +64,42 @@ class DeliveryEngine(
 
     private suspend fun transmit(effect: DeliveryEffect.Transmit) {
         val resend = (state.value.entries[effect.id]?.attempts ?: 0) > 0
-        val row = messages.outgoingForSend(effect.id.toBytes())
-        if (row == null) {
+        val inner = encodeMessage(effect.id) ?: encodeEvent(effect)
+        if (inner === NOT_NOW) return
+        if (inner == null) {
             offer(DeliveryEvent.Transmitted(effect.id, SessionSendResult.NoRoute))
             return
         }
-        val inner = InnerPayload.encode(
+        val result = session.send(effect.to, inner)
+        if (resend && result is SessionSendResult.Sent) onResend()
+        offer(DeliveryEvent.Transmitted(effect.id, result))
+    }
+
+    private suspend fun encodeMessage(id: MessageId): ByteArray? {
+        val row = messages.outgoingForSend(id.toBytes()) ?: return null
+        return InnerPayload.encode(
             InnerPayload.PrivateMessage(
-                messageId = effect.id,
+                messageId = id,
                 senderSeq = row.sender_seq,
                 sentAtMs = row.sent_at,
                 text = row.body,
                 replyTo = row.reply_to?.let(MessageId::of),
             ),
         )
-        val result = session.send(effect.to, inner)
-        if (resend && result is SessionSendResult.Sent) onResend()
-        offer(DeliveryEvent.Transmitted(effect.id, result))
+    }
+
+    /**
+     * An event entry (a reaction set): its stored payload, sent only to a peer that announced the feature in its
+     * handshake. To any other peer it waits as if there were no session, and goes at the next session that does.
+     */
+    private suspend fun encodeEvent(effect: DeliveryEffect.Transmit): ByteArray? {
+        val payload = messages.eventToSend(effect.id.toBytes())?.payload ?: return null
+        val feature = InnerPayload.featureOf(payload) ?: return null
+        if (session.capabilities.value[effect.to]?.has(feature) != true) {
+            offer(DeliveryEvent.Transmitted(effect.id, SessionSendResult.NoSession))
+            return NOT_NOW
+        }
+        return payload
     }
 
     private suspend fun persist(effect: DeliveryEffect.Persist) {
@@ -96,5 +115,8 @@ class DeliveryEngine(
 
     private companion object {
         const val TAG = "Delivery"
+
+        /** [encodeEvent] already answered the transmit (the peer lacks the feature). */
+        val NOT_NOW = ByteArray(0)
     }
 }

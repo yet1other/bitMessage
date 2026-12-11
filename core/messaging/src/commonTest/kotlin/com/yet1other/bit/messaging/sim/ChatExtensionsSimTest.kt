@@ -1,8 +1,10 @@
 package com.yet1other.bit.messaging.sim
 
+import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.testing.SimAir
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -41,5 +43,44 @@ class ChatExtensionsSimTest {
         assertContentEquals(question.toBytes(), reply.reply_to)
         assertEquals("lunch at 1?", reply.reply_body)
         assertEquals(true, reply.reply_mine, "A wrote the quoted message")
+    }
+
+    @Test
+    fun reactionsArriveAndOnlyTheNewestSetCounts() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 102)
+        val lunch = p.a.send(p.a.chatWith(p.b), "lunch at 1?")
+        awaitUntil("the message is delivered") { p.a.sentStatus()["lunch at 1?"] == "DELIVERED" }
+        val atB = p.b.chatWith(p.a)
+
+        p.b.react(lunch, "👍", "🔥")
+        p.b.react(lunch, "🔥") // at once: the first set may be superseded before it goes out
+        awaitUntil("A has B's newest set") { p.a.reactions(p.a.chatWith(p.b)) == listOf("peer:🔥") }
+        awaitUntil("B sees its set acked") { p.b.reactions(atB) == listOf("me:🔥") }
+
+        p.b.react(lunch)
+        awaitUntil("an empty set removes it at A") { p.a.reactions(p.a.chatWith(p.b)).isEmpty() }
+        assertEquals(0, p.a.owedAcks(p.b), "every event acked")
+    }
+
+    @Test
+    fun aPhoneWithoutReactionsIsNotSentThemUntilItUpdates() = runTest(timeout = 10.minutes) {
+        val air = SimAir(backgroundScope, 103) { testScheduler.currentTime }
+        val a = SimNode("A", air, this, 103 * 31 + 1).also { it.start() }
+        val old = SimNode("B", air, this, 103 * 31 + 2, capabilities = PeerCapabilities.NONE).also { it.start() }
+        awaitUntil("a session", maxMs = 60_000) { a.runtime.nearby.value.isNotEmpty() && old.runtime.nearby.value.isNotEmpty() }
+        val hi = old.send(old.chatWith(a), "hi")
+        awaitUntil("the text is delivered") { old.sentStatus()["hi"] == "DELIVERED" }
+
+        a.react(hi, "👋")
+        advanceTimeBy(2.minutes)
+        assertEquals(listOf("me:👋?"), a.reactions(a.chatWith(old)), "held for a phone that does not announce reactions")
+        assertEquals(emptyList(), old.reactions(old.chatWith(a)))
+
+        old.kill()
+        old.capabilities = PeerCapabilities.SUPPORTED
+        old.start()
+        awaitUntil("sent once the updated phone's session announces reactions") {
+            old.reactions(old.chatWith(a)) == listOf("peer:👋") && a.reactions(a.chatWith(old)) == listOf("me:👋")
+        }
     }
 }

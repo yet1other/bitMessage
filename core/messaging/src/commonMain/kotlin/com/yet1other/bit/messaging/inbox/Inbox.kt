@@ -6,6 +6,7 @@ import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.database.chat.ChatDao
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.NewIncoming
+import com.yet1other.bit.database.message.PeerReactions
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.delivery.DeliveryEvent
 import com.yet1other.bit.messaging.inner.InnerPayload
@@ -132,8 +133,7 @@ class Inbox(
                     mutableCounters.update { it.copy(acksReceived = it.acksReceived + 1) }
                     onAck(DeliveryEvent.Acked(inner.messageIds, payload.from))
                 }
-                // Not stored yet: this phone does not announce REACTIONS, so a peer does not send them.
-                is InnerPayload.Reactions -> Log.w(TAG, "reactions before support for them")
+                is InnerPayload.Reactions -> react(payload, inner)
             }
         }
     }
@@ -161,6 +161,21 @@ class Inbox(
         }
         // Committed: now the ack may go (architecture §8.3).
         owed.send(payload.from to message.messageId)
+    }
+
+    /** A peer's reaction set: stored if it is newer, acked either way, so the peer stops resending it. */
+    private suspend fun react(payload: InboundPayload, reactions: InnerPayload.Reactions) {
+        messages.applyPeerReactions(
+            PeerReactions(
+                eventId = reactions.eventId.toBytes(),
+                target = reactions.target.toBytes(),
+                reactor = payload.from.toBytes(),
+                version = reactions.version,
+                emoji = reactions.emoji,
+                receivedAtMs = wall.nowEpochMs(),
+            ),
+        )
+        owed.send(payload.from to reactions.eventId)
     }
 
     private suspend fun batchAcks() {

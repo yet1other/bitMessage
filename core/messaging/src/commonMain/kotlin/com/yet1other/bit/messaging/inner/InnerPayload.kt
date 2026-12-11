@@ -9,6 +9,7 @@ import com.yet1other.bit.common.bytes.u8
 import com.yet1other.bit.mesh.wire.Tlv
 import com.yet1other.bit.mesh.wire.Tlv.readAll
 import com.yet1other.bit.messaging.MessageId
+import com.yet1other.bit.protocol.PeerCapabilities
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 
@@ -77,6 +78,15 @@ sealed interface InnerPayload {
             T_VERSION to 8,
             T_EMOJI to 1 + MAX_REACTIONS * (1 + ReactionEmoji.MAX_BYTES),
         )
+
+        /**
+         * The peer capability (handshake CAPABILITIES) an encoded payload needs before it may be sent, or null for one
+         * every peer understands or this build does not send as an event.
+         */
+        fun featureOf(encoded: ByteArray): Int? = when (encoded.firstOrNull()?.toInt()?.and(0xFF)) {
+            REACTIONS -> PeerCapabilities.REACTIONS
+            else -> null
+        }
 
         fun encode(payload: InnerPayload): ByteArray = when (payload) {
             is PrivateMessage -> {

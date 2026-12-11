@@ -241,6 +241,12 @@ sealed interface DeliveryEvent {
      */
     data class SessionEstablished(val peer: PeerId, val epoch: Int = 0) : DeliveryEvent
     data class Acked(val ids: List<MessageId>, val from: PeerId) : DeliveryEvent
+
+    /**
+     * These entries must not be sent any more (an own reaction set superseded by a newer one before its ack); their
+     * Outbox entries are already DONE. They leave the state with their timers; a transmit still out is ignored.
+     */
+    data class Cancelled(val ids: List<MessageId>) : DeliveryEvent
     data class Timer(val timer: DeliveryTimer) : DeliveryEvent
 }
 
@@ -289,6 +295,7 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
             is DeliveryEvent.LinkDropped -> linkDropped(state, event, effects)
             is DeliveryEvent.SessionEstablished -> sessionEstablished(state, event, effects)
             is DeliveryEvent.Acked -> acked(state, event, effects)
+            is DeliveryEvent.Cancelled -> cancelled(state, event, effects)
             is DeliveryEvent.Timer -> timer(state, event.timer, effects)
         } ?: return Next(state.copy(unexpectedEvents = state.unexpectedEvents + 1))
         return Next(next, effects)
@@ -428,6 +435,19 @@ class DeliveryReducer : Reducer<DeliveryState, DeliveryEvent, DeliveryEffect> {
             next = next.copy(entries = next.entries - id)
         }
         return settle(next, event.from, effects)
+    }
+
+    private fun cancelled(state: DeliveryState, event: DeliveryEvent.Cancelled, effects: MutableList<DeliveryEffect>): DeliveryState {
+        val gone = event.ids.mapNotNull { state.entries[it] }
+        if (gone.isEmpty()) return state
+        for (entry in gone) {
+            effects += DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(entry.id))
+            effects += DeliveryEffect.CancelTimer(DeliveryTimer.AckTimeout(entry.id))
+            effects += DeliveryEffect.CancelTimer(DeliveryTimer.Retry(entry.id))
+        }
+        val next = state.copy(entries = state.entries - gone.map { it.id }.toSet())
+        // A written or Sent entry held a window slot: the next entries for that peer may go now.
+        return gone.map { it.to }.toSet().fold(next) { s, peer -> settle(s, peer, effects) }
     }
 
     private fun timer(state: DeliveryState, timer: DeliveryTimer, effects: MutableList<DeliveryEffect>): DeliveryState {

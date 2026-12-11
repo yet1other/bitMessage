@@ -17,6 +17,8 @@ import com.yet1other.bit.mesh.ReceivedPacket
 import com.yet1other.bit.messaging.RuntimeMode
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.SendTextResult
+import com.yet1other.bit.messaging.SetReactionsResult
+import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.messaging.runtime.DefaultMessaging
 import com.yet1other.bit.protocol.SessionLayerFactory
 import com.yet1other.bit.protocol.SessionManager
@@ -57,6 +59,8 @@ class SimNode(
     private val claimedPeerId: PeerId? = null,
     /** Wraps the real link manager of each run, to record calls the runtime makes to it. */
     private val wrapLinks: (LinkManager) -> LinkManager = { it },
+    /** What this phone's handshake announces; [PeerCapabilities.NONE] is an M2 build. Read at each [start]. */
+    var capabilities: PeerCapabilities = PeerCapabilities.SUPPORTED,
 ) {
     private val dispatcher = StandardTestDispatcher(test.testScheduler)
     private val store = MemorySecretStore()
@@ -109,7 +113,7 @@ class SimNode(
                     override val received = router.received.map { tamper(it) }
                 }
             },
-            sessions = SessionLayerFactory { keys, mesh, s -> SessionManager(keys, mesh, s, clock) },
+            sessions = SessionLayerFactory { keys, mesh, s -> SessionManager(keys, mesh, s, clock, ownCapabilities = capabilities) },
             clock = clock,
             wall = wall,
             random = bytes,
@@ -134,6 +138,15 @@ class SimNode(
         check(result is SendTextResult.Committed)
         return result.id
     }
+
+    suspend fun react(target: MessageId, vararg emoji: String) {
+        val result = runtime.setReactions(target, emoji.toList())
+        check(result is SetReactionsResult.Committed) { "$name: $result" }
+    }
+
+    /** The reactions in [chat] as "who:emoji" ("me" for this phone), with a trailing "?" while unacked. */
+    suspend fun reactions(chat: Long): List<String> = database.reactionQueries.reactionsOfChat(chat).awaitAsList()
+        .map { (if (it.mine) "me" else "peer") + ":" + it.emoji + if (it.pending) "?" else "" }
 
     /** The messages of [chat] as the chat screen reads them. */
     suspend fun chatRows(chat: Long) = database.messageQueries.messagesOfChat(chat).awaitAsList()

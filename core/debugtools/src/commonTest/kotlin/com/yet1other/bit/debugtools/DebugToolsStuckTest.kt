@@ -42,6 +42,8 @@ class DebugToolsStuckTest {
     private object NoMessaging : Messaging {
         override val nearby: StateFlow<Set<PeerId>> = MutableStateFlow(emptySet())
         override suspend fun sendText(chatId: Long, text: String, replyTo: com.yet1other.bit.messaging.MessageId?) = SendTextResult.NoSuchChat
+        override suspend fun setReactions(target: com.yet1other.bit.messaging.MessageId, emoji: List<String>) =
+            com.yet1other.bit.messaging.SetReactionsResult.NoSuchMessage
         override suspend fun chatWith(peer: PeerId) = 0L
     }
 }

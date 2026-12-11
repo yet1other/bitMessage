@@ -373,6 +373,27 @@ class DeliveryReducerTest {
 
     // --- ADR-031 item 3: hop-ack timeouts on a link with no hop ack -----------------------------------------
 
+    @Test
+    fun aCancelledEntryLeavesWithItsTimersAndFreesItsWindowSlot() {
+        val r = written(1)
+        repeat(DeliveryLimits.WINDOW - 1) { r.on(DeliveryEvent.Enqueued(id(10 + it), sam)) }
+        r.on(DeliveryEvent.Enqueued(id(99), sam)).take()
+        assertTrue(DeliveryEffect.Transmit(id(99), sam) !in r.take(), "the window is full")
+
+        r.on(DeliveryEvent.Cancelled(listOf(id(1))))
+
+        assertEquals(null, r.status(id(1)))
+        val effects = r.take()
+        assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.HopAckTimeout(id(1))) in effects)
+        assertTrue(DeliveryEffect.CancelTimer(DeliveryTimer.Retry(id(1))) in effects)
+        assertTrue(DeliveryEffect.Transmit(id(99), sam) in effects, "the freed slot goes to the next entry")
+        assertTrue(effects.none { it is DeliveryEffect.Persist && it.id == id(1) }, "the Outbox entry is already DONE")
+        // The transmit of a cancelled entry that was still out changes nothing.
+        val before = r.state
+        r.on(DeliveryEvent.Transmitted(id(1), sent(500)))
+        assertEquals(before, r.state)
+    }
+
     private fun Run.timeOut(n: Int) = on(DeliveryEvent.Timer(DeliveryTimer.HopAckTimeout(id(n))))
 
     /** After a timeout the entry is requeued and transmitted again: write it again on [link] as [packet]. */

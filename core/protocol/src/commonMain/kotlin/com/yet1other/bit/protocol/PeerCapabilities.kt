@@ -25,7 +25,7 @@ data class PeerCapabilities(val chatFeatures: Int) {
         val NONE = PeerCapabilities(0)
 
         /** What this build sends: only the features it can handle end to end. */
-        val SUPPORTED = PeerCapabilities(0)
+        val SUPPORTED = PeerCapabilities(REACTIONS)
 
         private const val CHAT_FEATURES = 0x01
         private val LIMITS = mapOf(CHAT_FEATURES to 1)

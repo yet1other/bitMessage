@@ -10,6 +10,8 @@ import com.yet1other.bit.database.identity.IdentityDao
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.MessageStatus
 import com.yet1other.bit.database.message.NewOutgoing
+import com.yet1other.bit.database.message.OwnReactions
+import com.yet1other.bit.database.message.OwnReactionsResult
 import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.mesh.MeshCounters
 import com.yet1other.bit.mesh.MeshRouter
@@ -19,10 +21,12 @@ import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.RuntimeMode
 import com.yet1other.bit.messaging.SendTextResult
+import com.yet1other.bit.messaging.SetReactionsResult
 import com.yet1other.bit.messaging.delivery.DeliveryEngine
 import com.yet1other.bit.messaging.delivery.DeliveryEvent
 import com.yet1other.bit.messaging.delivery.RestoredEntry
 import com.yet1other.bit.messaging.inbox.Inbox
+import com.yet1other.bit.messaging.inner.InnerPayload
 import com.yet1other.bit.messaging.inbox.InboxCounters
 import com.yet1other.bit.protocol.SessionCounters
 import com.yet1other.bit.protocol.SessionLayer
@@ -306,6 +310,26 @@ class DefaultMessaging(
         )
         running?.delivery?.offer(DeliveryEvent.Enqueued(id, peer))
         return SendTextResult.Committed(id)
+    }
+
+    override suspend fun setReactions(target: MessageId, emoji: List<String>): SetReactionsResult {
+        val valid = runCatching { InnerPayload.Reactions(target, target, 0, emoji) }.isSuccess
+        if (!valid) return SetReactionsResult.Invalid
+        val eventId = MessageId.of(random.next(MessageId.SIZE))
+        val now = wall.nowEpochMs()
+        val result = messages.setOwnReactions(
+            OwnReactions(eventId.toBytes(), target.toBytes(), emoji, now, expiresAtMs = now + OUTBOX_PERIOD_MS),
+        ) { version -> InnerPayload.encode(InnerPayload.Reactions(eventId, target, version, emoji)) }
+        return when (result) {
+            is OwnReactionsResult.Committed -> {
+                val delivery = stack?.delivery
+                result.replaced?.let { delivery?.offer(DeliveryEvent.Cancelled(listOf(MessageId.of(it)))) }
+                delivery?.offer(DeliveryEvent.Enqueued(eventId, PeerId.of(result.recipient)))
+                SetReactionsResult.Committed(eventId)
+            }
+            OwnReactionsResult.Unchanged -> SetReactionsResult.Unchanged
+            OwnReactionsResult.NoSuchMessage -> SetReactionsResult.NoSuchMessage
+        }
     }
 
     override suspend fun chatWith(peer: PeerId): Long = chats.ensurePrivateChat(peer.toBytes(), wall.nowEpochMs())

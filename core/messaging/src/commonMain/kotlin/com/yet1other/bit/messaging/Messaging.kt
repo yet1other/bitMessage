@@ -18,6 +18,13 @@ interface Messaging {
      */
     suspend fun sendText(chatId: Long, text: String, replyTo: MessageId? = null): SendTextResult
 
+    /**
+     * Replaces this phone's reactions on [target] with [emoji] (empty removes them) and queues the whole set for the
+     * chat's peer, in one transaction. A set not yet acked is superseded and never sent. Only a peer whose handshake
+     * announced reactions is sent it; for any other it waits.
+     */
+    suspend fun setReactions(target: MessageId, emoji: List<String>): SetReactionsResult
+
     /** The private chat with [peer] (created when missing). */
     suspend fun chatWith(peer: PeerId): Long
 }
@@ -26,6 +33,15 @@ sealed interface SendTextResult {
     data class Committed(val id: MessageId) : SendTextResult
     data object NoSuchChat : SendTextResult
     data object Invalid : SendTextResult
+}
+
+sealed interface SetReactionsResult {
+    data class Committed(val eventId: MessageId) : SetReactionsResult
+    /** The same set as stored: nothing sent. */
+    data object Unchanged : SetReactionsResult
+    data object NoSuchMessage : SetReactionsResult
+    /** More than [com.yet1other.bit.messaging.inner.InnerPayload.MAX_REACTIONS], a duplicate, or not an emoji. */
+    data object Invalid : SetReactionsResult
 }
 
 /** Starts and stops the whole stack (architecture §2.5). M1: started once per process, in the foreground. */
