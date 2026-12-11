@@ -77,3 +77,7 @@ SELECT read_up_to FROM chat WHERE peer_id = ? AND read_owed = 1 AND read_up_to I
 -- Only the mark that was sent: a newer one set meanwhile stays owed.
 readMarkSent:
 UPDATE chat SET read_owed = 0 WHERE peer_id = ? AND read_up_to = ?;
+
+-- Read receipts were turned off: no mark set before goes out later.
+dropOwedReadMarks:
+UPDATE chat SET read_owed = 0 WHERE read_owed = 1;

@@ -1,5 +1,6 @@
 package com.yet1other.bit.data.settings
 
+import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.setting.SettingDao
 import com.yet1other.bit.domain.settings.AboutInfo
 import com.yet1other.bit.domain.settings.AppVersion
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.map
 @Inject
 internal class DefaultSettingsRepository(
     private val settings: SettingDao,
+    private val messages: MessageDao,
     version: AppVersion,
 ) : SettingsRepository {
 
@@ -24,7 +26,11 @@ internal class DefaultSettingsRepository(
 
     override val readReceipts: Flow<Boolean> = settings.value(READ_RECEIPTS).map { it != OFF }
 
-    override suspend fun setReadReceipts(on: Boolean) = settings.put(READ_RECEIPTS, if (on) ON else OFF)
+    /** Off also drops the marks still owed: a chat read while it was on must not tell the peer later. */
+    override suspend fun setReadReceipts(on: Boolean) {
+        settings.put(READ_RECEIPTS, if (on) ON else OFF)
+        if (!on) messages.dropOwedReadMarks()
+    }
 
     override val typingIndicator: Flow<Boolean> = settings.value(TYPING_INDICATOR).map { it != OFF }
 

@@ -230,6 +230,9 @@ interface MessageDao {
     /** A packet carrying [mark] to [peer] was hop-acked: the mark is no longer owed, unless a newer one was set. */
     suspend fun readMarkSent(peer: ByteArray, mark: ByteArray)
 
+    /** Read receipts were turned off: no read mark is owed to anyone any more. */
+    suspend fun dropOwedReadMarks()
+
     /**
      * [peer] read up to [mark], an own message in its private chat: it and the delivered own messages sent before
      * it become READ. Returns how many changed; 0 for a mark that is not such a message.
@@ -451,6 +454,11 @@ internal class DefaultMessageDao(
 
     override suspend fun readMarkSent(peer: ByteArray, mark: ByteArray) = withContext(dispatchers.io) {
         chats.readMarkSent(peer, mark)
+        Unit
+    }
+
+    override suspend fun dropOwedReadMarks() = withContext(dispatchers.io) {
+        chats.dropOwedReadMarks()
         Unit
     }
 
