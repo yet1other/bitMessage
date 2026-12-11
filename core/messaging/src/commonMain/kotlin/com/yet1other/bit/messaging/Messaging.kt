@@ -25,6 +25,13 @@ interface Messaging {
      */
     suspend fun setReactions(target: MessageId, emoji: List<String>): SetReactionsResult
 
+    /**
+     * Deletes messages, in one transaction. [forEveryone]: this phone's own messages of one chat only; the chat's
+     * peer is sent a DELETE for those that may have reached it (one never sent is just cancelled), once its handshake
+     * announced delete. Otherwise any messages, on this phone only.
+     */
+    suspend fun deleteMessages(ids: List<MessageId>, forEveryone: Boolean): DeleteMessagesResult
+
     /** The private chat with [peer] (created when missing). */
     suspend fun chatWith(peer: PeerId): Long
 }
@@ -60,3 +67,11 @@ interface MeshRuntime {
  * `identity` row is empty, so onboarding (C1) must run; the runtime never creates an identity (ADR-005).
  */
 enum class RuntimeMode { Stopped, Starting, NoIdentity, Locked, Foreground, Failed }
+
+sealed interface DeleteMessagesResult {
+    /** [deleted] messages were removed from this phone (ids already gone are not counted). */
+    data class Committed(val deleted: Int) : DeleteMessagesResult
+
+    /** Delete for everyone named a message that is not this phone's own, or messages of more than one chat. */
+    data object NotOwn : DeleteMessagesResult
+}

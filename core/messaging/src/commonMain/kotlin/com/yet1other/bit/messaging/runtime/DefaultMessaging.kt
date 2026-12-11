@@ -10,6 +10,8 @@ import com.yet1other.bit.database.identity.IdentityDao
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.MessageStatus
 import com.yet1other.bit.database.message.NewOutgoing
+import com.yet1other.bit.database.message.DeleteResult
+import com.yet1other.bit.database.message.OwnDelete
 import com.yet1other.bit.database.message.OwnReactions
 import com.yet1other.bit.database.message.OwnReactionsResult
 import com.yet1other.bit.domain.chat.MessageText
@@ -20,6 +22,7 @@ import com.yet1other.bit.messaging.MeshRuntime
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.RuntimeMode
+import com.yet1other.bit.messaging.DeleteMessagesResult
 import com.yet1other.bit.messaging.SendTextResult
 import com.yet1other.bit.messaging.SetReactionsResult
 import com.yet1other.bit.messaging.delivery.DeliveryEngine
@@ -217,11 +220,12 @@ class DefaultMessaging(
             messages,
             wall,
             readyLinks = { links.links.value.keys },
-            onAck = delivery::offer,
+            toDelivery = delivery::offer,
         )
         // Visible before the Outbox is read: a message sent from now on is offered to the engine directly;
         // one that is also in the snapshot is skipped by the reducer.
         stack = Stack(self, links, mesh, session, delivery, inbox)
+        messages.purgeDeleted(beforeMs = wall.nowEpochMs() - DELETED_KEPT_MS)
 
         val open = messages.openOutbox().map { row ->
             RestoredEntry(
@@ -332,6 +336,27 @@ class DefaultMessaging(
         }
     }
 
+    override suspend fun deleteMessages(ids: List<MessageId>, forEveryone: Boolean): DeleteMessagesResult {
+        val now = wall.nowEpochMs()
+        val targets = ids.distinct().map(MessageId::toBytes)
+        val result = if (forEveryone) {
+            messages.deleteForEveryone(
+                OwnDelete(targets, now, expiresAtMs = now + OUTBOX_PERIOD_MS) { random.next(MessageId.SIZE) },
+            ) { event, chunk -> InnerPayload.encode(InnerPayload.Delete(MessageId.of(event), chunk.map(MessageId::of))) }
+        } else {
+            messages.deleteOnThisPhone(targets, now)
+        }
+        return when (result) {
+            is DeleteResult.Committed -> {
+                val delivery = stack?.delivery
+                if (result.cancelled.isNotEmpty()) delivery?.offer(DeliveryEvent.Cancelled(result.cancelled.map(MessageId::of)))
+                result.recipient?.let { to -> result.events.forEach { delivery?.offer(DeliveryEvent.Enqueued(MessageId.of(it), PeerId.of(to))) } }
+                DeleteMessagesResult.Committed(result.deleted)
+            }
+            DeleteResult.NotOwn -> DeleteMessagesResult.NotOwn
+        }
+    }
+
     override suspend fun chatWith(peer: PeerId): Long = chats.ensurePrivateChat(peer.toBytes(), wall.nowEpochMs())
 
     private fun fail(reason: String) {
@@ -344,5 +369,8 @@ class DefaultMessaging(
 
         /** ADR-025 default (72 h). Not enforced before M4. */
         const val OUTBOX_PERIOD_MS = 72 * 60 * 60_000L
+
+        /** A deleted message is remembered for the Outbox period and a day more: no resend of it outlives that. */
+        const val DELETED_KEPT_MS = OUTBOX_PERIOD_MS + 24 * 60 * 60_000L
     }
 }

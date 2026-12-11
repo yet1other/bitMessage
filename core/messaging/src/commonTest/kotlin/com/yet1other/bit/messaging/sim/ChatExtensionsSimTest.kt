@@ -83,4 +83,23 @@ class ChatExtensionsSimTest {
             old.reactions(old.chatWith(a)) == listOf("peer:👋") && a.reactions(a.chatWith(old)) == listOf("me:👋")
         }
     }
+
+    @Test
+    fun deleteForEveryoneRemovesTheMessageAndItsReactionsOnBothPhones() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 104)
+        val atA = p.a.chatWith(p.b)
+        val atB = p.b.chatWith(p.a)
+        val oops = p.a.send(atA, "wrong chat, sorry")
+        p.a.send(atA, "see you at 1")
+        awaitUntil("both delivered") { p.a.sentStatus().values.all { it == "DELIVERED" } && p.a.sentStatus().size == 2 }
+        p.b.react(oops, "😂")
+        awaitUntil("A sees the reaction") { p.a.reactions(atA) == listOf("peer:😂") }
+
+        p.a.delete(oops)
+        assertEquals(listOf("see you at 1"), p.a.chatRows(atA).map { it.body }, "gone here at once")
+        awaitUntil("gone at B too") { p.b.chatRows(atB).map { it.body } == listOf("see you at 1") }
+        assertEquals(emptyList(), p.b.reactions(atB), "B's reaction on it went with it")
+        awaitUntil("the DELETE is acked") { p.a.runtime.diagnostics().openDeliveries == 0 }
+        assertEquals(0, p.b.owedAcks(p.a))
+    }
 }

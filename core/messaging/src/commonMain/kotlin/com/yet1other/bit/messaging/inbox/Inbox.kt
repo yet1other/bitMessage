@@ -6,6 +6,7 @@ import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.database.chat.ChatDao
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.NewIncoming
+import com.yet1other.bit.database.message.PeerDelete
 import com.yet1other.bit.database.message.PeerReactions
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.delivery.DeliveryEvent
@@ -62,7 +63,8 @@ class Inbox(
      * counter: once it left this set it never comes back.
      */
     private val readyLinks: () -> Set<LinkId>,
-    private val onAck: (DeliveryEvent.Acked) -> Unit,
+    /** To delivery: an ack received, or this phone's own entries a peer's delete made pointless. */
+    private val toDelivery: (DeliveryEvent) -> Unit,
 ) {
     private val owed = Channel<Pair<PeerId, MessageId>>(Channel.UNLIMITED)
 
@@ -131,11 +133,10 @@ class Inbox(
                 is InnerPayload.PrivateMessage -> store(payload, inner)
                 is InnerPayload.DeliveryAck -> {
                     mutableCounters.update { it.copy(acksReceived = it.acksReceived + 1) }
-                    onAck(DeliveryEvent.Acked(inner.messageIds, payload.from))
+                    toDelivery(DeliveryEvent.Acked(inner.messageIds, payload.from))
                 }
                 is InnerPayload.Reactions -> react(payload, inner)
-                // Acked and dropped until delete for everyone is stored (next commit); not sent before then.
-                is InnerPayload.Delete -> owed.send(payload.from to inner.eventId)
+                is InnerPayload.Delete -> delete(payload, inner)
             }
         }
     }
@@ -178,6 +179,18 @@ class Inbox(
             ),
         )
         owed.send(payload.from to reactions.eventId)
+    }
+
+    /**
+     * A peer's delete for everyone: removes only that peer's own messages, remembers the rest so they are not shown
+     * if they arrive later, drops this phone's reaction events on them, and acks it.
+     */
+    private suspend fun delete(payload: InboundPayload, delete: InnerPayload.Delete) {
+        val result = messages.applyPeerDelete(
+            PeerDelete(delete.eventId.toBytes(), payload.from.toBytes(), delete.targets.map(MessageId::toBytes), wall.nowEpochMs()),
+        )
+        if (result.cancelled.isNotEmpty()) toDelivery(DeliveryEvent.Cancelled(result.cancelled.map(MessageId::of)))
+        owed.send(payload.from to delete.eventId)
     }
 
     private suspend fun batchAcks() {

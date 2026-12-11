@@ -17,6 +17,7 @@ import com.yet1other.bit.mesh.ReceivedPacket
 import com.yet1other.bit.messaging.RuntimeMode
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.SendTextResult
+import com.yet1other.bit.messaging.DeleteMessagesResult
 import com.yet1other.bit.messaging.SetReactionsResult
 import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.messaging.runtime.DefaultMessaging
@@ -142,6 +143,11 @@ class SimNode(
     suspend fun react(target: MessageId, vararg emoji: String) {
         val result = runtime.setReactions(target, emoji.toList())
         check(result is SetReactionsResult.Committed) { "$name: $result" }
+    }
+
+    suspend fun delete(vararg ids: MessageId, forEveryone: Boolean = true) {
+        val result = runtime.deleteMessages(ids.toList(), forEveryone)
+        check(result is DeleteMessagesResult.Committed) { "$name: $result" }
     }
 
     /** The reactions in [chat] as "who:emoji" ("me" for this phone), with a trailing "?" while unacked. */
