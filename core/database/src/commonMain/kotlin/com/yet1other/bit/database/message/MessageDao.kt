@@ -114,6 +114,12 @@ class OwnDelete(
 /** Targets per DELETE event (the inner payload's limit). */
 const val MAX_DELETE_TARGETS = 32
 
+/**
+ * Deleted messages remembered per sender. A DELETE naming an id that is not here adds a row only below this, so a
+ * peer cannot grow the table without end; a real peer names few such ids (a send that crossed its own delete).
+ */
+const val MAX_TOMBSTONES_PER_SENDER = 1_024L
+
 sealed interface DeleteResult {
     /**
      * [deleted] message rows were removed. [cancelled]: Outbox entries closed by the delete (the messages' own
@@ -209,8 +215,10 @@ interface MessageDao {
     suspend fun deleteOnThisPhone(messageIds: List<ByteArray>, nowMs: Long): DeleteResult
 
     /**
-     * A peer's DELETE, atomically with the ack it is owed. Only messages that peer wrote are removed; every target
-     * is remembered as deleted, so one that arrives later is acked and not shown. [DeleteResult.Committed.cancelled]
+     * A peer's DELETE, atomically with the ack it is owed. Only messages that peer wrote in its chat are removed and
+     * remembered as deleted; this phone's own messages and other peers' are left alone. A target that is not here
+     * is remembered too (up to [MAX_TOMBSTONES_PER_SENDER] for that peer), so one that arrives later is acked and not
+     * shown. [DeleteResult.Committed.cancelled]
      * holds this phone's reaction events on them that were still open.
      */
     suspend fun applyPeerDelete(delete: PeerDelete): DeleteResult.Committed
@@ -424,10 +432,17 @@ internal class DefaultMessageDao(
             var count = 0
             val cancelled = mutableListOf<ByteArray>()
             for (target in delete.targets) {
-                deleted.insertTombstone(target, delete.sender, delete.receivedAtMs)
-                val row = messages.messageForDelete(target).awaitAsOneOrNull() ?: continue
+                val row = messages.messageForDelete(target).awaitAsOneOrNull()
+                if (row == null) {
+                    // Not here (yet): remembered so a copy still on its way is not shown, within the sender's cap.
+                    if (deleted.countTombstonesOf(delete.sender).awaitAsOne() < MAX_TOMBSTONES_PER_SENDER) {
+                        deleted.insertTombstone(target, delete.sender, delete.receivedAtMs)
+                    }
+                    continue
+                }
                 // Only the sender's own message, and only in its chat with that sender.
                 if (row.sender?.contentEquals(delete.sender) != true || row.peer_id?.contentEquals(delete.sender) != true) continue
+                deleted.insertTombstone(target, delete.sender, delete.receivedAtMs)
                 cancelled += remove(target)
                 count++
             }

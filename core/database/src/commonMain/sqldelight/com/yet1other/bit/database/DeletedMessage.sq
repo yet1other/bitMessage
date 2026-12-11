@@ -17,5 +17,9 @@ INSERT OR IGNORE INTO deleted_message(message_id, sender, deleted_at) VALUES (?,
 countTombstones:
 SELECT count(*) FROM deleted_message WHERE message_id = ? AND sender = ?;
 
+-- How many deleted messages are remembered for one sender (the cap on ids a peer names that are not here).
+countTombstonesOf:
+SELECT count(*) FROM deleted_message WHERE sender = ?;
+
 purgeTombstones:
 DELETE FROM deleted_message WHERE deleted_at < ?;

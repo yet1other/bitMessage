@@ -1,5 +1,6 @@
 package com.yet1other.bit.database.message
 
+import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.synchronous
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.yet1other.bit.common.AppDispatchers
@@ -413,6 +414,24 @@ class MessageDaoTest {
 
         messages.applyPeerDelete(PeerDelete(id(51), stranger, listOf(id(2)), receivedAtMs = 31))
         assertEquals(listOf("mine"), messages.messages(chat).first().map { it.body })
+    }
+
+    @Test
+    fun aPeersDeleteRemembersNoOwnMessageAndAtMostTheCapOfUnknownIds() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        messages.insertOutgoing(NewOutgoing(id(2), chat, peer, "mine", 10, 999, MessageStatus.SENDING))
+        val unknown = (0 until MAX_TOMBSTONES_PER_SENDER.toInt() + 5).map { n -> ByteArray(16) { i -> if (i < 4) (n shr (8 * i)).toByte() else 7 } }
+
+        unknown.chunked(MAX_DELETE_TARGETS).forEachIndexed { i, chunk ->
+            messages.applyPeerDelete(PeerDelete(id(60 + i), peer, listOf(id(2)) + chunk, receivedAtMs = 30))
+        }
+
+        assertEquals(listOf("mine"), messages.messages(chat).first().map { it.body })
+        assertEquals(MAX_TOMBSTONES_PER_SENDER, database.deletedMessageQueries.countTombstonesOf(peer).awaitAsOne(), "capped")
+        assertEquals(0L, database.deletedMessageQueries.countTombstones(id(2), peer).awaitAsOne(), "no row for this phone's own message")
+        assertFalse(messages.insertIncoming(NewIncoming(unknown.first(), chat, peer, 1, 40, 40, "early", 0)), "remembered")
+        assertTrue(messages.insertIncoming(NewIncoming(unknown.last(), chat, peer, 2, 41, 41, "late", 0)), "past the cap: not remembered")
     }
 
     @Test
