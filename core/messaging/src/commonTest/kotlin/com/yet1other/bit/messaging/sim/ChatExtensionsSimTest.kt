@@ -1,5 +1,6 @@
 package com.yet1other.bit.messaging.sim
 
+import com.yet1other.bit.mesh.wire.PacketType
 import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.testing.SimAir
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -101,6 +103,35 @@ class ChatExtensionsSimTest {
         assertEquals(emptyList(), p.b.reactions(atB), "B's reaction on it went with it")
         awaitUntil("the DELETE is acked") { p.a.runtime.diagnostics().openDeliveries == 0 }
         assertEquals(0, p.b.owedAcks(p.a))
+    }
+
+    @Test
+    fun aMessageDeletedForEveryoneIsNeverSentAgainSoItCannotComeBackAfterTheRecordExpires() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 109)
+        val atB = p.b.chatWith(p.a)
+        // B's acks never open at A: A keeps resending, B keeps getting the same message.
+        p.a.tamper = { packet ->
+            if (packet.type != PacketType.NoiseTransport) packet
+            else packet.copy(payload = packet.payload.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+        }
+        val oops = p.a.send(p.a.chatWith(p.b), "wrong chat")
+        awaitUntil("B has it") { p.b.received() == listOf("wrong chat") }
+        advanceTimeBy(40_000) // past the 30 s ack timeout: A has sent it again
+        assertTrue(p.a.sentStatus()["wrong chat"] != "DELIVERED", "A never heard the ack")
+
+        p.a.delete(oops)
+        p.a.tamper = { it }
+        awaitUntil("gone at B") { p.b.chatRows(atB).isEmpty() }
+        awaitUntil("the DELETE is acked") { p.a.runtime.diagnostics().openDeliveries == 0 }
+
+        // B's record of the delete is forgotten after 96 h; A must not have anything left to send.
+        p.b.kill()
+        advanceTimeBy(97 * 60 * 60_000L)
+        p.b.start()
+        awaitUntil("linked again", maxMs = 60_000) { p.a.runtime.nearby.value.isNotEmpty() && p.b.runtime.nearby.value.isNotEmpty() }
+        advanceTimeBy(10 * 60_000L)
+        assertEquals(emptyList(), p.b.chatRows(atB).map { it.body }, "not shown again")
+        assertEquals(0, p.a.runtime.diagnostics().openDeliveries)
     }
 
     @Test
