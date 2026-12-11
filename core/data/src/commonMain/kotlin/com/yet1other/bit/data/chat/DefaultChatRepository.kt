@@ -1,5 +1,6 @@
 package com.yet1other.bit.data.chat
 
+import com.yet1other.bit.common.bytes.hexToBytes
 import com.yet1other.bit.common.bytes.toHex
 import com.yet1other.bit.database.ChatById
 import com.yet1other.bit.database.ChatSummaries
@@ -15,7 +16,9 @@ import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.LastMessage
 import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.QuotedMessage
 import com.yet1other.bit.domain.chat.SendResult
+import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.SendTextResult
 import com.yet1other.bit.transport.PeerId
@@ -41,8 +44,8 @@ internal class DefaultChatRepository(
     override fun messages(id: ChatId): Flow<List<ChatMessage>> =
         messages.messages(id.value).map { rows -> rows.map { it.toDomain() } }
 
-    override suspend fun sendText(chat: ChatId, text: String): SendResult =
-        when (messaging.sendText(chat.value, text)) {
+    override suspend fun sendText(chat: ChatId, text: String, replyTo: MessageKey?): SendResult =
+        when (messaging.sendText(chat.value, text, replyTo?.toMessageId())) {
             is SendTextResult.Committed -> SendResult.Committed
             SendTextResult.Invalid -> SendResult.Invalid
             SendTextResult.NoSuchChat -> SendResult.NoSuchChat
@@ -84,8 +87,15 @@ internal fun MessagesOfChat.toDomain(): ChatMessage {
         mine = isMine,
         status = if (isMine) status.toDeliveryStatus() else null,
         at = Instant.fromEpochMilliseconds(sort_key),
+        replyTo = reply_to?.let { id ->
+            QuotedMessage(MessageKey(id.toHex()), text = reply_body, mine = reply_mine.takeIf { reply_body != null })
+        },
     )
 }
+
+/** A key of this chat's messages (hex of the 16-byte id); null for anything else. */
+private fun MessageKey.toMessageId(): MessageId? =
+    runCatching { value.hexToBytes() }.getOrNull()?.takeIf { it.size == MessageId.SIZE }?.let(MessageId::of)
 
 internal fun String.toDeliveryStatus(): DeliveryStatus = when (this) {
     MessageStatus.QUEUED -> DeliveryStatus.Queued

@@ -55,6 +55,11 @@ internal class ChatStoreFactory(
                 ChatStore.Intent.SearchOlder -> stepSearch(-1)
                 ChatStore.Intent.SearchNewer -> stepSearch(+1)
                 ChatStore.Intent.CloseSearch -> dispatch(ChatStore.Msg.SearchChanged(null))
+                is ChatStore.Intent.StartReply ->
+                    if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.ReplyChanged(intent.key))
+                ChatStore.Intent.CancelReply -> dispatch(ChatStore.Msg.ReplyChanged(null))
+                is ChatStore.Intent.ShowOriginal ->
+                    if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.OriginalShown(intent.key))
             }
         }
 
@@ -85,15 +90,17 @@ internal class ChatStoreFactory(
             val state = state()
             if (state.committing || MessageText.normalize(state.text) == null) return
             val draft = state.text
+            val replyTo = state.replyTo
             dispatch(ChatStore.Msg.Committing(true))
             // The kept draft goes now: leaving the chat mid-commit cancels this scope, and the sent text must not
             // come back as a draft. A failed commit puts it back below.
             drafts[chat] = ""
             scope.launch {
-                val result = chats.sendText(chat, draft)
+                val result = chats.sendText(chat, draft, replyTo)
                 // The composer clears only after the commit, and only if nobody typed meanwhile.
                 if (result == SendResult.Committed) {
                     if (state().text == draft) dispatch(ChatStore.Msg.TextChanged(""))
+                    if (state().replyTo == replyTo) dispatch(ChatStore.Msg.ReplyChanged(null))
                 } else {
                     drafts[chat] = state().text
                 }
@@ -113,6 +120,9 @@ internal class ChatStoreFactory(
                         messages = msg.messages,
                         selection = selection.filterTo(LinkedHashSet()) { it in keys },
                         search = search?.followed(msg.messages),
+                        // A reply to a message that is gone (deleted) is no reply.
+                        replyTo = replyTo?.takeIf { it in keys },
+                        original = original?.takeIf { it in keys },
                     )
                 }
                 is ChatStore.Msg.TextChanged -> copy(text = msg.text)
@@ -121,6 +131,8 @@ internal class ChatStoreFactory(
                     copy(selection = if (msg.key in selection) selection - msg.key else selection + msg.key)
                 ChatStore.Msg.SelectionCleared -> copy(selection = emptySet())
                 is ChatStore.Msg.SearchChanged -> copy(search = msg.search)
+                is ChatStore.Msg.ReplyChanged -> copy(replyTo = msg.key)
+                is ChatStore.Msg.OriginalShown -> copy(original = msg.key)
             }
 
         /** The current match stays while it still matches; otherwise the newest match takes its place. */

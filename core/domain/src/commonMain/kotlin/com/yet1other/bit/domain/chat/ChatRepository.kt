@@ -11,8 +11,11 @@ interface ChatRepository {
     /** Messages of one chat in display order (architecture §6.3). */
     fun messages(id: ChatId): Flow<List<ChatMessage>>
 
-    /** Returns once the message is committed (it is in [messages] then); delivery goes on in the background. */
-    suspend fun sendText(chat: ChatId, text: String): SendResult
+    /**
+     * Returns once the message is committed (it is in [messages] then); delivery goes on in the background.
+     * [replyTo] quotes a message of the same chat.
+     */
+    suspend fun sendText(chat: ChatId, text: String, replyTo: MessageKey? = null): SendResult
 }
 
 sealed interface SendResult {

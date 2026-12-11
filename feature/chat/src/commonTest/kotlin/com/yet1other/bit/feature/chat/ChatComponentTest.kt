@@ -55,7 +55,7 @@ class ChatComponentTest {
                 ChatMessage(MessageKey("b"), "On my way", mine = true, status = DeliveryStatus.Sent, at = at),
             ),
         )
-        override suspend fun sendText(chat: ChatId, text: String): SendResult = SendResult.Committed
+        override suspend fun sendText(chat: ChatId, text: String, replyTo: com.yet1other.bit.domain.chat.MessageKey?): SendResult = SendResult.Committed
     }
     private val back = BackDispatcher()
     private val lifecycle = LifecycleRegistry()
@@ -101,6 +101,7 @@ class ChatComponentTest {
         assertTrue(menu.bubble.mine)
         assertEquals(
             listOf(
+                MessageMenuComponent.MessageAction.Reply,
                 MessageMenuComponent.MessageAction.Copy,
                 MessageMenuComponent.MessageAction.Info,
                 MessageMenuComponent.MessageAction.Select,

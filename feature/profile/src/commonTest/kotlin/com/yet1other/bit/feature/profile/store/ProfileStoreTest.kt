@@ -34,7 +34,7 @@ class ProfileStoreTest {
         override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
         override fun chat(id: ChatId): Flow<ChatHeader?> = header
         override fun messages(id: ChatId): Flow<List<ChatMessage>> = emptyFlow()
-        override suspend fun sendText(chat: ChatId, text: String): SendResult = SendResult.Committed
+        override suspend fun sendText(chat: ChatId, text: String, replyTo: com.yet1other.bit.domain.chat.MessageKey?): SendResult = SendResult.Committed
     }
     private lateinit var store: ProfileStore
 

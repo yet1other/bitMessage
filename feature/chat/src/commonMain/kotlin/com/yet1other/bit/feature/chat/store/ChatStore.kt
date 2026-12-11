@@ -30,6 +30,14 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
         data object SearchNewer : Intent
 
         data object CloseSearch : Intent
+
+        /** The next message replies to [key] (swipe or Reply in the message menu). Only a message of this chat. */
+        data class StartReply(val key: MessageKey) : Intent
+
+        data object CancelReply : Intent
+
+        /** A tap on a quote: its original is highlighted, if this chat has it. */
+        data class ShowOriginal(val key: MessageKey) : Intent
     }
 
     data class State(
@@ -42,6 +50,10 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
         val selection: Set<MessageKey> = emptySet(),
         /** Searching in this chat; null when the search is closed. */
         val search: Search? = null,
+        /** The message the draft replies to; null when it is not a reply. */
+        val replyTo: MessageKey? = null,
+        /** The original of the last tapped quote. */
+        val original: MessageKey? = null,
     )
 
     /** [current]: the match the list shows; null when nothing matches [query]. */
@@ -59,5 +71,7 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
         data class SelectionToggled(val key: MessageKey) : Msg
         data object SelectionCleared : Msg
         data class SearchChanged(val search: Search?) : Msg
+        data class ReplyChanged(val key: MessageKey?) : Msg
+        data class OriginalShown(val key: MessageKey) : Msg
     }
 }

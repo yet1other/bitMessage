@@ -5,6 +5,7 @@ import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.domain.chat.ChatMessage
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.QuotedMessage
 import com.yet1other.bit.feature.chat.ChatComponent.Body
 import com.yet1other.bit.feature.chat.ChatComponent.Counter
 import com.yet1other.bit.feature.chat.ChatComponent.Item
@@ -168,6 +169,34 @@ class ChatStateMapperTest {
         val reactions = reactionsOf(peer = listOf("👍"), mine = listOf("🙏"), pending = setOf("👍", "🙏"))
 
         assertEquals(listOf(false, true), reactions?.chips?.map { it.pending })
+    }
+
+    @Test
+    fun aReplyShowsItsQuoteOnlyWhenThisPhoneHasTheOriginal() {
+        val original = message("a", mine = false, status = null)
+        val reply = message("b").copy(replyTo = QuotedMessage(MessageKey("a"), text = "text a", mine = false))
+        val orphan = message("c").copy(replyTo = QuotedMessage(MessageKey("zz"), text = null, mine = null))
+
+        val items = state(messages = listOf(original, reply, orphan)).toModel(TimeZone.UTC, NOW)
+            .items.filterIsInstance<Item.Message>().associateBy { it.key.value }
+
+        assertEquals(Quote(MessageKey("a"), mine = false, body = Body.Text("text a")), items.getValue("b").quote)
+        assertNull(items.getValue("c").quote)
+        assertFalse(items.getValue("b").joined, "a bubble with a quote starts a new run")
+    }
+
+    @Test
+    fun aTappedQuoteHighlightsItsOriginalUnlessSearchIsOpen() {
+        val messages = listOf(message("a"), message("b"))
+        val shown = ChatStore.State(messages = messages, original = MessageKey("a")).toModel(TimeZone.UTC, NOW)
+        assertEquals(listOf("a"), shown.items.filterIsInstance<Item.Message>().filter { it.highlighted }.map { it.key.value })
+
+        val searching = ChatStore.State(
+            messages = messages,
+            original = MessageKey("a"),
+            search = ChatStore.Search("x", current = MessageKey("b")),
+        ).toModel(TimeZone.UTC, NOW)
+        assertEquals(listOf("b"), searching.items.filterIsInstance<Item.Message>().filter { it.highlighted }.map { it.key.value })
     }
 
     private fun state(

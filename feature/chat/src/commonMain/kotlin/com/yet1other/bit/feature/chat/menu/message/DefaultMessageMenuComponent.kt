@@ -9,7 +9,7 @@ import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent.MessageA
 import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent.Output
 import dev.zacsweers.metro.Inject
 
-/** What the domain can do today: Copy (text), Info and Select. No reaction row until REACTION (M4). */
+/** What the domain can do today: Reply, Copy (text), Info and Select. No reaction row until REACTION (M4). */
 internal class DefaultMessageMenuComponent(
     componentContext: ComponentContext,
     bubble: MessageMenuComponent.Bubble,
@@ -37,6 +37,7 @@ internal class DefaultMessageMenuComponent(
 
     companion object {
         internal fun actionsOf(bubble: MessageMenuComponent.Bubble): List<MessageAction> = listOfNotNull(
+            MessageAction.Reply,
             MessageAction.Copy.takeIf { bubble.body is ChatComponent.Body.Text },
             MessageAction.Info,
             MessageAction.Select,

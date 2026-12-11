@@ -51,7 +51,12 @@ data class ChatMessage(
     /** Null for a message from the peer. */
     val status: DeliveryStatus?,
     val at: Instant,
+    /** The message this one replies to; null when it is not a reply. */
+    val replyTo: QuotedMessage? = null,
 )
+
+/** The message a reply quotes. [text] and [mine] are null when this phone does not have it (never got it, or deleted). */
+data class QuotedMessage(val key: MessageKey, val text: String?, val mine: Boolean?)
 
 /** Text rules shared by the composer (enable Send) and the sender (reject). Architecture §5.8: 4 096 B UTF-8. */
 object MessageText {

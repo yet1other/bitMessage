@@ -123,9 +123,9 @@ internal class DefaultChatComponent(
         when (output.action) {
             MessageMenuComponent.MessageAction.Info -> sheetNavigation.activate(SheetConfig.Info(key.value))
             MessageMenuComponent.MessageAction.Select -> store.accept(ChatStore.Intent.ToggleSelection(key))
+            MessageMenuComponent.MessageAction.Reply -> store.accept(ChatStore.Intent.StartReply(key))
             // Copy: the UI has put the text on the clipboard. The rest is not offered by the Default menu.
             MessageMenuComponent.MessageAction.Copy,
-            MessageMenuComponent.MessageAction.Reply,
             MessageMenuComponent.MessageAction.Forward,
             MessageMenuComponent.MessageAction.Delete,
             -> Unit
@@ -167,9 +167,15 @@ internal class DefaultChatComponent(
     /** Telegram for Android: a long press selects the message (and toggles it while selecting). */
     override fun onMessageLongPressed(key: MessageKey) = store.accept(ChatStore.Intent.ToggleSelection(key))
 
-    override fun onMessageSwiped(key: MessageKey) = Unit
+    override fun onMessageSwiped(key: MessageKey) {
+        if (!selecting()) store.accept(ChatStore.Intent.StartReply(key))
+    }
 
-    override fun onQuoteClicked(key: MessageKey) = Unit
+    /** [key] is the reply; its quote names the original. */
+    override fun onQuoteClicked(key: MessageKey) {
+        val original = store.state.messages.firstOrNull { it.key == key }?.replyTo?.key ?: return
+        store.accept(ChatStore.Intent.ShowOriginal(original))
+    }
 
     override fun onReactionClicked(key: MessageKey, emoji: String) = Unit
 
@@ -185,7 +191,7 @@ internal class DefaultChatComponent(
 
     override fun onMicPressed() = Unit
 
-    override fun onReplyCancelled() = Unit
+    override fun onReplyCancelled() = store.accept(ChatStore.Intent.CancelReply)
 
     override fun onUnblockClicked() = Unit
 

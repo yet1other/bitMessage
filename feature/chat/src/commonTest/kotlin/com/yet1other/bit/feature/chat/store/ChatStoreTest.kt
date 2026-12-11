@@ -38,12 +38,14 @@ class ChatStoreTest {
     private val messages = MutableStateFlow(emptyList<ChatMessage>())
     private var commit = CompletableDeferred<SendResult>()
     private val sent = mutableListOf<String>()
+    private val sentReplyTo = mutableListOf<MessageKey?>()
     private val repository = object : ChatRepository {
         override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
         override fun chat(id: ChatId): Flow<ChatHeader?> = MutableStateFlow(ChatHeader(id, "3F2A", nearby = true))
         override fun messages(id: ChatId): Flow<List<ChatMessage>> = messages
-        override suspend fun sendText(chat: ChatId, text: String): SendResult {
+        override suspend fun sendText(chat: ChatId, text: String, replyTo: com.yet1other.bit.domain.chat.MessageKey?): SendResult {
             sent += text
+            sentReplyTo += replyTo
             return commit.await()
         }
     }
@@ -271,5 +273,43 @@ class ChatStoreTest {
 
     private companion object {
         val NOW: Instant = Instant.parse("2026-11-27T15:00:00Z")
+    }
+
+    @Test
+    fun aReplyGoesWithTheMessageAndEndsWithTheCommit() {
+        messages.value = listOf(message("a", "lunch?"))
+        store.accept(ChatStore.Intent.StartReply(MessageKey("a")))
+        assertEquals(
+            ChatComponent.Quote(MessageKey("a"), mine = true, body = ChatComponent.Body.Text("lunch?")),
+            store.state.toModel(TimeZone.UTC, NOW).composer.reply,
+        )
+
+        store.accept(ChatStore.Intent.ChangeText("yes"))
+        store.accept(ChatStore.Intent.Send)
+        commit.complete(SendResult.Committed)
+
+        assertEquals(listOf<MessageKey?>(MessageKey("a")), sentReplyTo)
+        assertNull(store.state.replyTo)
+    }
+
+    @Test
+    fun aReplyCanBeCancelledAndOnlyNamesAMessageOfThisChat() {
+        messages.value = listOf(message("a", "lunch?"))
+        store.accept(ChatStore.Intent.StartReply(MessageKey("zz")))
+        assertNull(store.state.replyTo)
+
+        store.accept(ChatStore.Intent.StartReply(MessageKey("a")))
+        store.accept(ChatStore.Intent.CancelReply)
+        assertNull(store.state.replyTo)
+    }
+
+    @Test
+    fun aReplyToAMessageThatIsGoneIsDropped() {
+        messages.value = listOf(message("a", "lunch?"))
+        store.accept(ChatStore.Intent.StartReply(MessageKey("a")))
+
+        messages.value = emptyList()
+
+        assertNull(store.state.replyTo)
     }
 }
