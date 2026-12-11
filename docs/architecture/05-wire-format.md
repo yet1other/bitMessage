@@ -76,6 +76,12 @@ are critical: unknown → reject the payload. Duplicate types → reject. This i
 | 0x30 | FRAGMENT | as the original | inherits | fragmentId(8) index(2) count(2) origType(1) bytes |
 | 0x40 | FILE_CHUNK | direct link only (`hops == 0`); relays drop it (ADR-023) | no | fileId(8) index(4) AEAD(fileKey, nonce=index) |
 
+**Reserved for M3 (2026-12-11).** Packet types 0x01 ANNOUNCE, 0x02 LEAVE and 0x03 LIVE_MESSAGE are taken, with
+the TLV numbers in their rows: ANNOUNCE 0x01 nickname, 0x82 noiseStaticKey, 0x83 signingKey, 0x04 announceSeq;
+LIVE_MESSAGE 0x81 messageId, 0x82 text, 0x03 replyTo. No other change may use them. New private-message payloads
+(between two peers, inside Noise) take inner payload codes below, never a packet type: 0x01-0x08, 0x10-0x12,
+0x20-0x25 and 0x30-0x33 are assigned; 0x09-0x0F is free for them. A new number needs an ADR that names it.
+
 No capabilities, fast-transfer flags or pairing needs in any public packet. They travel only in PEER_STATE
 inside Noise (fixed decision).
 
