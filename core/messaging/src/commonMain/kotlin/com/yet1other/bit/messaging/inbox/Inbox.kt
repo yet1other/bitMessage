@@ -150,6 +150,7 @@ class Inbox(
                 receivedAtMs = now,
                 body = message.text,
                 hops = payload.hops,
+                replyTo = message.replyTo?.toBytes(),
             ),
         )
         mutableCounters.update {

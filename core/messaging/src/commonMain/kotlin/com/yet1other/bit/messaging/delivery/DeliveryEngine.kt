@@ -8,6 +8,7 @@ import com.yet1other.bit.common.state.Timers
 import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.MessageStatus
+import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.inner.InnerPayload
 import com.yet1other.bit.protocol.SessionLayer
 import com.yet1other.bit.protocol.SessionSendResult
@@ -74,6 +75,7 @@ class DeliveryEngine(
                 senderSeq = row.sender_seq,
                 sentAtMs = row.sent_at,
                 text = row.body,
+                replyTo = row.reply_to?.let(MessageId::of),
             ),
         )
         val result = session.send(effect.to, inner)

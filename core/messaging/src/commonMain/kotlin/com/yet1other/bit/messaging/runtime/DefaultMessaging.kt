@@ -284,7 +284,7 @@ class DefaultMessaging(
         links.start()
     }
 
-    override suspend fun sendText(chatId: Long, text: String): SendTextResult {
+    override suspend fun sendText(chatId: Long, text: String, replyTo: MessageId?): SendTextResult {
         val body = MessageText.normalize(text) ?: return SendTextResult.Invalid
         val peerBytes = chats.peerOf(chatId) ?: return SendTextResult.NoSuchChat
         val peer = PeerId.of(peerBytes)
@@ -301,6 +301,7 @@ class DefaultMessaging(
                 nowMs = now,
                 expiresAtMs = now + OUTBOX_PERIOD_MS,
                 status = if (path) MessageStatus.SENDING else MessageStatus.QUEUED,
+                replyTo = replyTo?.toBytes(),
             ),
         )
         running?.delivery?.offer(DeliveryEvent.Enqueued(id, peer))

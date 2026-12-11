@@ -13,9 +13,10 @@ interface Messaging {
 
     /**
      * Commits the message and its Outbox entry in one transaction (ADR-009); the UI shows it only after this
-     * returns. Delivery continues in the background, also across restarts.
+     * returns. Delivery continues in the background, also across restarts. [replyTo] quotes an earlier message
+     * of the chat; the peer shows the quote only if it has that message.
      */
-    suspend fun sendText(chatId: Long, text: String): SendTextResult
+    suspend fun sendText(chatId: Long, text: String, replyTo: MessageId? = null): SendTextResult
 
     /** The private chat with [peer] (created when missing). */
     suspend fun chatWith(peer: PeerId): Long

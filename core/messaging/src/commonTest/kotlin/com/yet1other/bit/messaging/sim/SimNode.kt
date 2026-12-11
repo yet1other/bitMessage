@@ -15,6 +15,7 @@ import com.yet1other.bit.mesh.MeshRouter
 import com.yet1other.bit.mesh.MeshRouterFactory
 import com.yet1other.bit.mesh.ReceivedPacket
 import com.yet1other.bit.messaging.RuntimeMode
+import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.SendTextResult
 import com.yet1other.bit.messaging.runtime.DefaultMessaging
 import com.yet1other.bit.protocol.SessionLayerFactory
@@ -128,9 +129,14 @@ class SimNode(
 
     suspend fun chatWith(other: SimNode): Long = daos.chats.ensurePrivateChat(other.self.toBytes(), 0)
 
-    suspend fun send(chat: Long, text: String) {
-        check(runtime.sendText(chat, text) is SendTextResult.Committed)
+    suspend fun send(chat: Long, text: String, replyTo: MessageId? = null): MessageId {
+        val result = runtime.sendText(chat, text, replyTo)
+        check(result is SendTextResult.Committed)
+        return result.id
     }
+
+    /** The messages of [chat] as the chat screen reads them. */
+    suspend fun chatRows(chat: Long) = database.messageQueries.messagesOfChat(chat).awaitAsList()
 
     /** Bodies of the messages this phone received, in display order. */
     suspend fun received(): List<String> =
