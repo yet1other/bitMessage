@@ -39,9 +39,9 @@ who sent them (ADR-029). So the signature domain labels of ADR-032 do not apply 
 
 | Code | Payload | TLVs | Delivery |
 |---|---|---|---|
-| 0x01 | PRIVATE_MESSAGE (existing) | + 0x05 replyTo(16) (already defined, now stored), + **0x06 readUpTo(16)** (new, optional) | Outbox, DELIVERY_ACK |
+| 0x01 | PRIVATE_MESSAGE (existing) | + 0x05 replyTo(16) (already defined, now stored), + **0x06 readUpTo(16)** (new, optional; decoded, not sent by this build) | Outbox, DELIVERY_ACK |
 | 0x02 | DELIVERY_ACK (existing) | + **0x06 readUpTo(16)** (new, optional) | owed rows, hop ack |
-| 0x03 | READ (replaces the unimplemented READ_RECEIPT) | 0x81 readUpTo(16) | owed row, hop ack, no end-to-end ack |
+| 0x03 | READ (replaces the unimplemented READ_RECEIPT) | 0x81 readUpTo(16) | owed mark, hop ack, no end-to-end ack |
 | 0x04 | REACTIONS (replaces the unimplemented REACTION index 0-5) | 0x81 eventId(16), 0x82 target(16), 0x83 version(8), 0x84 emoji list | Outbox, DELIVERY_ACK(eventId) |
 | 0x09 | DELETE | 0x81 eventId(16), 0x82 targets(16 × 1..32) | Outbox, DELIVERY_ACK(eventId) |
 | 0x0A | TYPING | 0x81 state(1): 1 typing, 0 stopped | fire and forget |
@@ -63,15 +63,16 @@ It now carries a nested TLV: **0x01 chatFeatures(1)**, a bit mask: bit 0 reactio
 bit 3 read. Absent or unknown bits = not supported. It is inside Noise, so the rule "no capabilities in public
 packets" holds. The session layer keeps each peer's mask in memory for the life of the session
 (`SessionLayer.capabilities`); nothing is stored, because every new session announces it again. A build announces
-a bit only once it handles that feature end to end (this branch: reactions).
+a bit only once it handles that feature end to end (this branch announces all four).
 
 A phone sends REACTIONS, DELETE, TYPING and READ only to a peer whose mask has the bit. To an older peer:
 - reply works fully (replyTo is already in its decoder; it shows a plain message);
 - reactions and deletes stay in the Outbox, Queued, without touching the air, and go when the peer's next
   session announces the bit (an older peer would drop them as malformed and never ack, so sending would only
   waste airtime every 30 s);
-- read and typing are not sent at all;
-- the delete dialog says the other phone's app cannot delete for everyone yet.
+- typing is not sent at all; an owed read mark is kept and goes when the peer's next session announces READ;
+- the delete dialog does not yet say when the other phone's app cannot delete for everyone (to do, see Open
+  questions); the DELETE waits in the Outbox like a reaction.
 
 The lead decides whether the capability format should be the nested TLV above or wait for PEER_STATE (inner 0x05,
 whose planned fields include capabilities).
@@ -89,68 +90,82 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
   acked yet, and the delivery engine drops it (one packet for the final set, not N).
 - Receiver: honours a set only for a message in the chat with that peer; a set for a message it does not have
   yet is acked and dropped (no orphan rows). Duplicates are acked again.
+- Built: the menu row toggles the quick six and the chips show the sets. The emoji picker and the who-reacted
+  sheet from PR #4 are not wired to the protocol yet.
 
 ### 5. Delete for everyone
 - Only **your own** messages can be deleted for everyone; the receiver honours a target only when its sender is
   the requester. (Telegram also lets you delete the other side's messages; that is left out on purpose and is a
   decision for Ruslan, see Open questions.)
-- Sender: deletes the rows and their reactions on this phone at once, cancels the Outbox entries of targets not
-  yet delivered, and queues one DELETE (≤ 32 targets per packet).
-- Receiver: deletes the rows and their reactions and keeps a **tombstone** (`deleted_message`), so a late
-  retransmit of a deleted message is acked but not shown again. Tombstones live 96 h (the Outbox period max +
-  24 h, as `received_id` in §6.4).
-- The UI never promises more than the mesh can do. The dialog reads: "Also delete for Sam" (own messages only),
-  and under it "Sam's phone deletes it when it gets this request. A changed or older app can keep it." Nothing is
-  shown in the chat where a message was deleted by the other side (as in Telegram).
+- Sender: deletes the rows and their reactions on this phone at once and closes their open Outbox entries in one
+  transaction. A target never written to a link is only cancelled; the others go in DELETE events (≤ 32 targets
+  each).
+- Receiver: deletes only messages the requester wrote in its own chat, with their reactions, and keeps a
+  **tombstone** per target (`deleted_message(message_id, sender, deleted_at)`, PK (message_id, sender)), so a late
+  retransmit or a copy still on the mesh is acked but not shown again. Tombstones are purged at start after 96 h
+  (the 72 h Outbox period + 24 h, as `received_id` in §6.4). The Outbox period itself is not enforced before M4,
+  so a sender can retry past 96 h; see Open questions.
+- Delete on this phone works for any message: an own message's send is cancelled, a peer's message is
+  tombstoned so a resend does not bring it back.
+- The UI never promises more than the mesh can do. Built: when every selected message is yours the dialog offers
+  "Also delete for Sam" (unticked); ticked, it says "They also go from Sam's phone once that phone is in range."
+  It does not yet say that a changed or older app can keep them. Nothing is shown in the chat where a message was
+  deleted by the other side (as in Telegram).
 
 ### 6. Read receipts (low airtime)
-- Reading: a message counts as read when the chat is on screen with the app in the foreground. The reader keeps
-  one owed row per peer: `pending_ack(kind = READ, message_id = watermark)`, replaced when it advances.
-- **Piggyback first.** The watermark rides as TLV 0x06 on the next DELIVERY_ACK or PRIVATE_MESSAGE to that peer.
-  Reading a message that just arrived while the chat is open therefore costs **zero** extra packets: the
-  DELIVERY_ACK for it carries the read mark (an 18-byte TLV inside the same 256 B packet).
-- **Coalesce otherwise.** If nothing goes to the peer within 2 s, one standalone READ goes. Opening a chat with
-  50 unread messages costs one packet.
-- Kept until the packet carrying it is hop-acked, sent again when the peer is reachable again, like owed
-  DELIVERY_ACKs. No end-to-end ack: a lost read mark is repaired by the next one.
-- Sender side: `readUpTo` X marks Read every own message in that chat with `sort_key ≤ X.sort_key` that is
-  Delivered (a message whose DELIVERY_ACK is still on its way turns Read when it arrives). Read is the last
-  status; `delivered_at` stays, `read_at` is set.
-- Setting **Read receipts** (default on). Off: this phone sends none. It still shows the other side's.
+- Reading: the peer's messages count as read while the chat screen is resumed (Decompose lifecycle) and the list
+  holds a message from the peer. Scroll position is not used: a long backlog counts as read on opening.
+- The reader keeps **one mark per chat**: `chat.read_up_to` (the newest peer message in display order) and
+  `chat.read_owed`. A newer mark replaces the owed one; nothing per message is stored.
+- **Piggyback first.** The owed mark rides as TLV 0x06 on the first DELIVERY_ACK chunk to that peer. Reading a
+  message that arrives while the chat is open therefore costs **zero** extra packets: its DELIVERY_ACK carries the
+  mark (18 B inside the same 256 B packet). This build does not attach it to PRIVATE_MESSAGE (it reads it there).
+- **Coalesce otherwise.** If no ack takes it within **400 ms**, one standalone READ goes. Opening a chat with 50
+  unread messages costs one packet.
+- Owed until the packet carrying it is hop-acked (`read_owed` clears only if the mark did not move meanwhile);
+  sent again when the peer is reachable again, and to a peer that gains the READ bit. No end-to-end ack: a lost
+  mark is repaired by the next one.
+- Sender side: a mark X reads the own message X and every own message of that chat that is **Delivered** with a
+  lower `sender_seq` than X. Read is the last status (`setStatus` and `setDelivered` never move it back);
+  `delivered_at` stays, `read_at` is set. An earlier message whose DELIVERY_ACK arrives after the mark stays
+  Delivered until the next mark (no per-chat watermark is kept on the sender side).
+- Setting **Read receipts** (default on, off = send none, still show theirs): not built yet; this build always
+  sends.
 
 ### 7. Typing (low airtime)
-- Sent only in a 1:1 chat on screen, to a peer reached over a **direct link** (hops = 0), with an Established
-  session. Never queued, never retried, never relayed: the receiver drops a TYPING with hops > 0, so M3 relays
-  never carry it.
-- **Start**, not keystrokes: one TYPING(1) when the composer goes from empty to text; while the user keeps
-  typing (a change in the last 5 s) it is refreshed **every 12 s**. At most one packet per 12 s per chat while
-  typing (≈ 21 B/s), nothing while idle.
-- **Stop** only when it matters: sending the message needs no stop (any message from the peer clears the
-  indicator on the receiver); TYPING(0) goes only when the composer is cleared or the chat is left within the
-  12 s window.
-- Receiver: "typing…" in the chat header until TYPING(0), a message from the peer, the session ends, or 15 s
-  after the last TYPING(1).
-- Setting **Typing indicator** (default on). Off: this phone sends none.
+- Sent only from a chat on screen to a peer that is nearby, has an Established session and announces the TYPING
+  bit. Never stored, queued, retried or relayed: the receiver drops a TYPING with hops > 0, so M3 relays never
+  carry it.
+- **Start**, not keystrokes: the composer calls `setTyping` on every change and it costs nothing; one TYPING(1)
+  goes when the composer gets text, and while it keeps changing a start goes again at most **every 10 s**. At most
+  one packet per 10 s per chat while typing (≈ 26 B/s), nothing while idle.
+- **Stop** only when it matters: sending the message needs no stop (a message from the peer clears the indicator
+  on the receiver) and resets the throttle, so the next keystroke is a new start at once. TYPING(0) goes when the
+  composer is cleared or the chat leaves the screen, only after a start, and not once 15 s have passed since that
+  start (the receiver has dropped it already).
+- Receiver: "typing…" in the chat header, in place of the reach line, until TYPING(0), a message from the peer,
+  the peer leaving nearby, or 15 s after the last TYPING(1).
+- Setting **Typing indicator** (default on, off = send none): not built yet; this build always sends.
 
-### 8. Storage (schema 2 for replies, schema 3 for reactions; later features add their own migration)
+### 8. Storage (schema 2 replies, 3 reactions, 4 delete, 5 read)
 
 | Change | Why |
 |---|---|
-| `message` + `reply_to BLOB`, `read_at INTEGER`; status adds `READ` | reply, read |
+| `message` + `reply_to BLOB` (2), `read_at INTEGER` (5); status adds `READ` | reply, read |
 | `reaction(message_id, reactor, emoji, position)`, PK (message_id, reactor, emoji); reactor `X''` = this phone | multi-emoji, several per person |
 | `reaction_set(message_id, reactor, version, event_id)`, PK (message_id, reactor) | last-writer-wins version; pending chip |
-| `deleted_message(message_id PK, chat_id, deleted_at)` | tombstones for delete |
+| `deleted_message(message_id, sender, deleted_at)`, PK (message_id, sender) | tombstones for delete |
 | `outbox` rebuilt without its reference to `message`, + `payload BLOB` (REACTION, DELETE entries carry their encoded inner payload; `message_id` holds the event id) | reuse the Outbox |
-| `chat` + `peer_read_key INTEGER` | sort key of the peer's read watermark, so a later Delivered turns Read |
+| `chat` + `read_up_to BLOB`, `read_owed INTEGER` (5) | this phone's read mark for the peer and whether it is still owed |
 
 The M1→M2 schema changed in place (test phones were reset). These keep the phones' data: SQLDelight runs the
 `.sqm` migrations on the next launch (`1.sqm` adds `reply_to`; `2.sqm` rebuilds `outbox` and adds the reaction
-tables). Foreign keys were never switched on, but the outbox is rebuilt rather than keep a reference that event
+tables; `3.sqm` adds `deleted_message`; `4.sqm` adds the read columns). Foreign keys were never switched on, but the outbox is rebuilt rather than keep a reference that event
 entries would break.
 
 ### 9. Over hops (M3)
 Replies, reactions, deletes and read marks are ordinary private payloads and travel over hops like texts. Typing
-never does (rule 7). The 2 s read coalescing stays; the lead may raise it for hops > 1 once M3 routing exists.
+never does (rule 7). The 400 ms read coalescing stays; the lead may raise it for hops > 1 once M3 routing exists.
 
 ## Airtime summary (one direct link, 256 B minimum packet)
 
@@ -159,7 +174,7 @@ never does (rule 7). The 2 s read coalescing stays; the lead may raise it for ho
 | Reply | the message itself (+16 B) |
 | Read a message that arrives while the chat is open | 0 (inside the DELIVERY_ACK) |
 | Open a chat with N unread | 1 |
-| Typing for 1 minute | 5-6 (start + refresh every 12 s), 0 when idle |
+| Typing for 1 minute | 6 at most (start + one every 10 s), 0 when idle |
 | Add or change reactions | 1 per final set (+ DELIVERY_ACK back) |
 | Delete up to 32 messages | 1 (+ DELIVERY_ACK back) |
 
@@ -168,8 +183,8 @@ never does (rule 7). The 2 s read coalescing stays; the lead may raise it for ho
 |---|---|---|
 | Reaction encoding | whole set per reactor with a version | add/remove deltas: order and loss bugs; the 0-5 index: the design wants any emoji |
 | Reaction/delete reliability | Outbox + DELIVERY_ACK on an event id | a second ack scheme; best effort (a lost delete would silently keep a message) |
-| Read receipts | watermark, piggybacked, coalesced | one receipt per message (N packets); none |
-| Typing | start + 12 s refresh, direct link only | per keystroke (dozens of 256 B packets a minute); relayed (floods the mesh) |
+| Read receipts | one mark per chat, piggybacked on acks, coalesced | one receipt per message (N packets); a per-message owed row; none |
+| Typing | start + 10 s refresh, direct link only | per keystroke (dozens of 256 B packets a minute); relayed (floods the mesh) |
 | Compatibility | capability bits in the handshake | protocol version bump (forces both phones to update together); send and hope (old peers never ack, retries forever) |
 
 ## Consequences
@@ -188,3 +203,10 @@ never does (rule 7). The 2 s read coalescing stays; the lead may raise it for ho
 5. A reaction to a message this phone does not have yet is acked and dropped (no orphan rows). With out-of-order
    delivery the peer's own message could arrive after its reaction to it, and that reaction is then lost.
    Recommended: accept it for now (rare on one hop); keep a short-lived orphan table if M3 relays show it.
+6. Tombstones live 96 h but the 72 h Outbox expiry is not enforced before M4, so a sender retrying longer could
+   bring a deleted message back. Recommended: enforce the expiry in M4 before relays; until then the window is
+   theoretical on one hop.
+7. Read is counted when the chat screen is resumed, not by scroll position. Recommended: keep it until the chat
+   list reports what is on screen.
+8. The Read receipts and Typing settings, the picker and who-reacted sheet wiring, and the delete dialog's note
+   for an older peer are UI work left for a follow-up PR. Confirm that order.
