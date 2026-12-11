@@ -150,4 +150,32 @@ class ChatExtensionsSimTest {
         assertEquals("DELIVERED", a.sentStatus()["hi"])
         assertEquals(true, b.owedRead(a) != null, "kept, for when that phone updates")
     }
+
+    @Test
+    fun typingShowsAtThePeerAndEndsOnStopMessageOrTimeout() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 108)
+        val atA = p.a.chatWith(p.b)
+
+        p.a.typing(atA, true)
+        awaitUntil("B sees A typing", stepMs = 100) { p.a.self in p.b.runtime.typing.value }
+        p.a.typing(atA, true)
+        p.a.typing(atA, true) // every keystroke: no packet until the refresh time
+        p.a.typing(atA, false)
+        awaitUntil("a stop ends it", stepMs = 100) { p.b.runtime.typing.value.isEmpty() }
+        p.a.typing(atA, false)
+
+        p.a.typing(atA, true)
+        awaitUntil("typing again", stepMs = 100) { p.a.self in p.b.runtime.typing.value }
+        p.a.send(atA, "here")
+        awaitUntil("the message ends it") { p.b.runtime.typing.value.isEmpty() && p.b.received() == listOf("here") }
+
+        p.a.typing(atA, true) // the message ended it at B: the next keystroke is a new start at once
+        awaitUntil("typing after the message", stepMs = 100) { p.a.self in p.b.runtime.typing.value }
+        advanceTimeBy(5_000)
+        p.a.typing(atA, true) // within 10 s of the last start: not sent again
+        advanceTimeBy(11_000)
+        assertEquals(emptySet(), p.b.runtime.typing.value, "15 s with no renewal: stopped")
+        p.a.typing(atA, true)
+        awaitUntil("a start after 10 s goes", stepMs = 100) { p.a.self in p.b.runtime.typing.value }
+    }
 }

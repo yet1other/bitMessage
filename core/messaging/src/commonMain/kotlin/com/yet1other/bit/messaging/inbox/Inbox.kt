@@ -18,6 +18,7 @@ import com.yet1other.bit.protocol.SessionSendResult
 import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.PeerId
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +62,9 @@ data class InboxCounters(
  * mark is owed until a packet carrying it is hop-acked. It rides on a DELIVERY_ACK when one is going, and goes as
  * a READ of its own otherwise, [READ_DELAY_MS] after the chat was read. A mark received names an own message the
  * peer has, so it also acks that message.
+ *
+ * TYPING is taken only over a direct link (hops 0) and kept for [TYPING_TIMEOUT_MS] unless renewed; a message from
+ * the peer or its stop ends it at once.
  */
 class Inbox(
     private val scope: CoroutineScope,
@@ -94,6 +98,12 @@ class Inbox(
     private var readPeers = emptySet<PeerId>()
     private val mutableCounters = MutableStateFlow(InboxCounters())
     val counters: StateFlow<InboxCounters> = mutableCounters.asStateFlow()
+
+    private val mutableTyping = MutableStateFlow<Set<PeerId>>(emptySet())
+
+    /** Peers typing to this phone now. The runtime keeps only those still nearby. */
+    val typing: StateFlow<Set<PeerId>> = mutableTyping.asStateFlow()
+    private val typingTimeouts = HashMap<PeerId, Job>()
 
     init {
         scope.launch { session.received.collect { receive(it) } }
@@ -182,6 +192,7 @@ class Inbox(
             }
             is Decoded.Ok -> when (val inner = decoded.value) {
                 is InnerPayload.PrivateMessage -> {
+                    typing(payload.from, false)
                     store(payload, inner)
                     inner.readUpTo?.let { read(payload.from, it) }
                 }
@@ -193,8 +204,8 @@ class Inbox(
                 is InnerPayload.Reactions -> react(payload, inner)
                 is InnerPayload.Delete -> delete(payload, inner)
                 is InnerPayload.Read -> read(payload.from, inner.readUpTo)
-                // Not sent by anyone yet (the typing commit comes next).
-                is InnerPayload.Typing -> Unit
+                // Over a relay it would come late and cost the mesh airtime: a relayed one is dropped.
+                is InnerPayload.Typing -> if (payload.hops == 0) typing(payload.from, inner.typing)
             }
         }
     }
@@ -256,6 +267,17 @@ class Inbox(
         mutableCounters.update { it.copy(readMarksReceived = it.readMarksReceived + 1) }
         toDelivery(DeliveryEvent.Acked(listOf(mark), peer))
         messages.applyPeerRead(peer.toBytes(), mark.toBytes(), wall.nowEpochMs())
+    }
+
+    private fun typing(peer: PeerId, typing: Boolean) {
+        typingTimeouts.remove(peer)?.cancel()
+        if (!typing) return mutableTyping.update { it - peer }
+        mutableTyping.update { it + peer }
+        typingTimeouts[peer] = scope.launch {
+            delay(TYPING_TIMEOUT_MS)
+            typingTimeouts.remove(peer)
+            mutableTyping.update { it - peer }
+        }
     }
 
     private suspend fun batchAcks() {
@@ -335,6 +357,9 @@ class Inbox(
          * it arrives (the chat is open) sends one DELIVERY_ACK with the mark, not an ack and a READ.
          */
         const val READ_DELAY_MS = 400L
+
+        /** A typing peer that sent nothing more for this long has stopped (the sender renews every 10 s). */
+        const val TYPING_TIMEOUT_MS = 15_000L
 
         /** The hop-ack timeout of a message (ADR-028): a missed link loss delays an ack by at most this. */
         const val GONE_LINK_CHECK_MS = 5_000L

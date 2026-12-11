@@ -39,6 +39,17 @@ interface Messaging {
      */
     suspend fun markChatRead(chatId: Long)
 
+    /** Peers typing to this phone now, among [nearby] (typing is told only over a direct link). */
+    val typing: StateFlow<Set<PeerId>>
+
+    /**
+     * This phone's composer in [chatId] has text ([typing]) or was cleared. Cheap to call on every keystroke: the
+     * chat's peer is sent a TYPING only when it is nearby and announced typing, at most once per 10 s while typing
+     * goes on, and a stop only after a start. A sent message ends it at the peer: no stop follows it, and the next
+     * start goes at once. Never stored or resent.
+     */
+    suspend fun setTyping(chatId: Long, typing: Boolean)
+
     /** The private chat with [peer] (created when missing). */
     suspend fun chatWith(peer: PeerId): Long
 }

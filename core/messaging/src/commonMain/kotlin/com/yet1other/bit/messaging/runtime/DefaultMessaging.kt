@@ -31,6 +31,7 @@ import com.yet1other.bit.messaging.delivery.RestoredEntry
 import com.yet1other.bit.messaging.inbox.Inbox
 import com.yet1other.bit.messaging.inner.InnerPayload
 import com.yet1other.bit.messaging.inbox.InboxCounters
+import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.protocol.SessionCounters
 import com.yet1other.bit.protocol.SessionLayer
 import com.yet1other.bit.protocol.SessionLayerFactory
@@ -48,6 +49,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 
 /** A snapshot of the counters for logs and the device tests (no identifiers, architecture §9.2). */
@@ -122,6 +126,13 @@ class DefaultMessaging(
 
     override val mode: StateFlow<RuntimeMode> = mutableMode.asStateFlow()
     override val nearby: StateFlow<Set<PeerId>> = mutableNearby.asStateFlow()
+
+    private val mutableTyping = MutableStateFlow<Set<PeerId>>(emptySet())
+    override val typing: StateFlow<Set<PeerId>> = mutableTyping.asStateFlow()
+
+    /** The last TYPING sent to each peer: whether it was a start, and when (monotonic ms). */
+    private val typingSent = HashMap<PeerId, Pair<Boolean, Long>>()
+    private val typingLock = Mutex()
 
     /** The local PeerId once the runtime runs (debug tools only). */
     val self: PeerId? get() = stack?.self
@@ -256,11 +267,14 @@ class DefaultMessaging(
                     inbox.peerReachable(peer)
                 }
                 repeat((before - now).size) { timeline.record(Timeline.Phase.SessionDown) }
+                // A peer that comes back is told a typing start again at once.
+                typingLock.withLock { (before - now).forEach(typingSent::remove) }
                 before = now
                 mutableNearby.value = now
                 delivery.offer(DeliveryEvent.Reachable(now))
             }
         }
+        scope.launch { combine(inbox.typing, mutableNearby) { typing, near -> typing intersect near }.collect { mutableTyping.value = it } }
         scope.launch {
             mesh.hopAcks.collect {
                 delivery.offer(DeliveryEvent.HopAcked(it.packetIds, it.epoch, it.link, clock.nowMs()))
@@ -313,6 +327,8 @@ class DefaultMessaging(
             ),
         )
         running?.delivery?.offer(DeliveryEvent.Enqueued(id, peer))
+        // The message ends the indicator at the peer, so no stop is sent for it, and the next keystroke starts anew.
+        typingLock.withLock { if (typingSent[peer]?.first == true) typingSent.remove(peer) }
         return SendTextResult.Committed(id)
     }
 
@@ -357,6 +373,21 @@ class DefaultMessaging(
         }
     }
 
+    override suspend fun setTyping(chatId: Long, typing: Boolean) {
+        val running = stack ?: return
+        val peer = chats.peerOf(chatId)?.let(PeerId::of) ?: return
+        if (peer !in nearby.value || running.session.capabilities.value[peer]?.has(PeerCapabilities.TYPING) != true) return
+        val now = clock.nowMs()
+        typingLock.withLock {
+            val last = typingSent[peer]
+            val skip = if (typing) last?.first == true && now - last.second < TYPING_REFRESH_MS else last?.first != true
+            if (skip) return
+            typingSent[peer] = typing to now
+        }
+        // Fire and forget: a lost one is renewed or times out at the peer.
+        running.session.send(peer, InnerPayload.encode(InnerPayload.Typing(typing)))
+    }
+
     override suspend fun markChatRead(chatId: Long) {
         // Stored even before the runtime runs: an owed mark goes at the peer's next session.
         val peer = messages.markChatRead(chatId) ?: return
@@ -372,6 +403,9 @@ class DefaultMessaging(
 
     private companion object {
         const val TAG = "Runtime"
+
+        /** A start goes again after this long while typing goes on; the peer's timeout is 15 s. */
+        const val TYPING_REFRESH_MS = 10_000L
 
         /** ADR-025 default (72 h). Not enforced before M4. */
         const val OUTBOX_PERIOD_MS = 72 * 60 * 60_000L

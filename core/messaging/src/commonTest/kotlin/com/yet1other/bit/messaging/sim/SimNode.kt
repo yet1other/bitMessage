@@ -153,6 +153,8 @@ class SimNode(
     /** The reactions in [chat] as "who:emoji" ("me" for this phone), with a trailing "?" while unacked. */
     suspend fun markRead(chat: Long) = runtime.markChatRead(chat)
 
+    suspend fun typing(chat: Long, typing: Boolean) = runtime.setTyping(chat, typing)
+
     suspend fun reactions(chat: Long): List<String> = database.reactionQueries.reactionsOfChat(chat).awaitAsList()
         .map { (if (it.mine) "me" else "peer") + ":" + it.emoji + if (it.pending) "?" else "" }
 
