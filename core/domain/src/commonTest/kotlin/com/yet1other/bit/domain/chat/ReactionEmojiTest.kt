@@ -28,6 +28,8 @@ class ReactionEmojiTest {
             "👩‍❤️‍👨", // couple with heart
             "👨‍👩‍👧", "👩‍👩‍👦‍👦", "🧑‍🧑‍🧒‍🧒", // families, people repeated
             "🧑🏻‍🤝‍🧑🏿", "🫱🏻‍🫲🏼", // two skin tones in one sequence
+            "🧑🏻‍🤝‍🧑🏻", "👨🏻‍🤝‍👨🏿", // same tones where Unicode has them, different where it needs them
+            "👩‍❤‍💋‍👨", // without U+FE0F
             "👩🏽‍💻", "🏃🏻‍♀️", "⛹🏿‍♂️", "🚶‍➡️", // a toned person with an object, a sign or a direction
             "🏴‍☠️", "🏳️‍⚧️", "👁️‍🗨️", "😮‍💨", "❤️‍🔥", "🐈‍⬛", // other ZWJ sequences
             "🇺🇸", "🇯🇵", "🇺🇦", // flags
@@ -68,6 +70,10 @@ class ReactionEmojiTest {
             "👍‍", "‍👍", "👍‍‍👍", // a joiner at an end, or two in a row
             "🇬🇪‍🇺🇸", "1⃣‍👍", // flags and keycaps do not join
             "🇦🇦", "🇽🇽", "🇿🇿", // regional indicators that are no recommended flag
+            "👍‍👍", "👍‍👎‍👍", "😂‍🔥‍😂‍🔥", "🇬🇪‍🔥", // made-up ZWJ chains: several emoji on a phone
+            "👩‍❤️🏻‍👨", // a tone on an element that takes none
+            "🧑🏻‍🤝‍🧑", // a tone on one person of two
+            "👨‍🤝‍👨", "👨🏼‍🤝‍👨🏼", // exists only with two different tones (one tone is 👬🏼)
         ).forEach { assertFalse(ReactionEmoji.isValid(it), "invalid: ${it.map { c -> c.code.toString(16) }}") }
     }
 
@@ -76,19 +82,46 @@ class ReactionEmojiTest {
         val flags = ReactionEmojiData.FLAGS.chunked(2)
         assertEquals(258, flags.size)
         flags.forEach { code ->
-            val flag = buildString { code.forEach { appendCodePoint(0x1F1E6 + (it - 'A')) } }
+            val flag = buildString { code.forEach { appendPoint(0x1F1E6 + (it - 'A')) } }
             assertTrue(ReactionEmoji.isValid(flag), "flag $code")
+        }
+    }
+
+    @Test
+    fun everyRecommendedZwjSequencePassesWithTheTonesUnicodeGivesIt() {
+        assertEquals(254, ReactionEmojiData.ZWJ_SEQUENCES.size)
+        ReactionEmojiData.ZWJ_SEQUENCES.forEach { line ->
+            val parts = line.split(' ')
+            val tonedOnly = parts.last() == "!"
+            val elements = if (tonedOnly) parts.dropLast(1) else parts
+            fun sequence(tone: (Int) -> Int?) = buildString {
+                elements.forEachIndexed { index, element ->
+                    if (index > 0) append('\u200D')
+                    appendPoint(element.removeSuffix("*").toInt(16))
+                    if (element.endsWith('*')) tone(index)?.let { appendPoint(it) }
+                }
+            }
+            val untoned = sequence { null }
+            assertEquals(!tonedOnly || elements.none { it.endsWith('*') }, ReactionEmoji.isValid(untoned), line)
+            if (elements.any { it.endsWith('*') }) {
+                assertTrue(ReactionEmoji.isValid(sequence { 0x1F3FB + it % 5 }), "toned $line")
+            }
         }
     }
 
     /** ASCII letters as tag characters, U+E0000 + the letter's code. */
     private fun tags(text: String): String = buildString {
-        text.forEach { appendCodePoint(0xE0000 + it.code) }
+        text.forEach { appendPoint(0xE0000 + it.code) }
     }
 
     private fun tagFlag(name: String): String = "🏴" + tags(name) + "\uDB40\uDC7F"
 
-    private fun StringBuilder.appendCodePoint(point: Int) {
+    /** A code point as UTF-16 (on the JVM StringBuilder has its own appendCodePoint, so another name). */
+    private fun StringBuilder.appendPoint(point: Int) {
+        if (point < 0x10000) {
+            append(point.toChar())
+            return
+        }
         val v = point - 0x10000
         append((0xD800 + (v shr 10)).toChar())
         append((0xDC00 + (v and 0x3FF)).toChar())

@@ -10,8 +10,9 @@ package com.yet1other.bit.domain.chat
  * - a flag: two regional indicators that spell one of Unicode's recommended region flags (no "🇦🇦");
  * - a subdivision flag: U+1F3F4, the tag letters of England, Scotland or Wales, then the cancel tag U+E007F (the only
  *   tag sequences Unicode recommends, so tags cannot carry hidden text);
- * - one to [MAX_ZWJ_ELEMENTS] elements joined by ZWJ U+200D, where an element is one Extended_Pictographic code point
- *   with at most one U+FE0F or one skin tone U+1F3FB-1F3FF after it.
+ * - one element: an Extended_Pictographic code point with at most one U+FE0F or one skin tone U+1F3FB-1F3FF after it;
+ * - two to [MAX_ZWJ_ELEMENTS] such elements joined by ZWJ U+200D that are one of Unicode's recommended ZWJ sequences,
+ *   with skin tones only where Unicode has them ([ReactionEmojiData.ZWJ_SEQUENCES]); U+FE0F may be there or not.
  *
  * A single new emoji in a range Unicode keeps for future emoji passes (Extended_Pictographic covers those ranges); a
  * new kind of sequence does not until this check changes, which is a change to the decoder.
@@ -42,17 +43,42 @@ object ReactionEmoji {
             points.subList(1, points.size - 1) in SUBDIVISIONS
 
     private fun isZwjSequence(points: List<Int>): Boolean {
+        val bases = ArrayList<Int>(MAX_ZWJ_ELEMENTS)
+        val tones = ArrayList<Int?>(MAX_ZWJ_ELEMENTS)
         var i = 0
-        var elements = 0
         while (true) {
             if (i == points.size || !isPictographic(points[i])) return false
+            bases += points[i]
             i++
-            if (i < points.size && (points[i] == VS16 || points[i] in SKIN_TONES)) i++
-            elements++
-            if (elements > MAX_ZWJ_ELEMENTS) return false
-            if (i == points.size) return true
+            var tone: Int? = null
+            if (i < points.size && (points[i] == VS16 || points[i] in SKIN_TONES)) {
+                if (points[i] != VS16) tone = points[i]
+                i++
+            }
+            tones += tone
+            if (bases.size > MAX_ZWJ_ELEMENTS) return false
+            if (i == points.size) break
             if (points[i] != ZWJ) return false
             i++
+        }
+        if (bases.size == 1) return true
+        val sequence = ZWJ_SEQUENCES[bases] ?: return false
+        val toned = tones.indices.filter { tones[it] != null }
+        if (toned.isEmpty()) return !sequence.tonedOnly
+        if (toned != sequence.toneSlots) return false
+        return !sequence.tonedOnly || toned.map { tones[it] }.toSet().size == toned.size
+    }
+
+    /** A recommended ZWJ sequence: which elements take a tone, and whether it exists only toned (distinct tones). */
+    private class ZwjSequence(val toneSlots: List<Int>, val tonedOnly: Boolean)
+
+    private val ZWJ_SEQUENCES: Map<List<Int>, ZwjSequence> by lazy {
+        ReactionEmojiData.ZWJ_SEQUENCES.associate { line ->
+            val parts = line.split(' ')
+            val tonedOnly = parts.last() == "!"
+            val elements = if (tonedOnly) parts.dropLast(1) else parts
+            val bases = elements.map { it.removeSuffix("*").toInt(16) }
+            bases to ZwjSequence(elements.indices.filter { elements[it].endsWith('*') }, tonedOnly)
         }
     }
 
