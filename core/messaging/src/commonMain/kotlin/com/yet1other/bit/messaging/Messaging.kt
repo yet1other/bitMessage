@@ -65,7 +65,7 @@ sealed interface SetReactionsResult {
     /** The same set as stored: nothing sent. */
     data object Unchanged : SetReactionsResult
     data object NoSuchMessage : SetReactionsResult
-    /** More than [com.yet1other.bit.messaging.inner.InnerPayload.MAX_REACTIONS], a duplicate, or not an emoji. */
+    /** More than [com.yet1other.bit.domain.chat.MessageReactions.MAX_PER_PERSON], a duplicate, or not an emoji. */
     data object Invalid : SetReactionsResult
 }
 

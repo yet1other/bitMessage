@@ -6,6 +6,7 @@ import com.yet1other.bit.common.bytes.malformed
 import com.yet1other.bit.common.bytes.readLongAt
 import com.yet1other.bit.common.bytes.toBytes
 import com.yet1other.bit.common.bytes.u8
+import com.yet1other.bit.domain.chat.MessageReactions
 import com.yet1other.bit.mesh.wire.Tlv
 import com.yet1other.bit.mesh.wire.Tlv.readAll
 import com.yet1other.bit.messaging.MessageId
@@ -83,7 +84,8 @@ sealed interface InnerPayload {
         const val DELETE = 0x09
         const val TYPING = 0x0A
         const val MAX_DELETE_IDS = 32
-        const val MAX_REACTIONS = 8
+        /** One rule with the domain: [MessageReactions.MAX_PER_PERSON]. */
+        const val MAX_REACTIONS = MessageReactions.MAX_PER_PERSON
         const val MAX_TEXT_BYTES = 4_096
         const val MAX_ACK_IDS = 32
 

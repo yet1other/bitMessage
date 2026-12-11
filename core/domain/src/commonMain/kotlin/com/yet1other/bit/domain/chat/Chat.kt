@@ -66,7 +66,7 @@ data class MessageReactions(val peer: List<String>, val mine: List<String>, val 
     companion object {
         val NONE = MessageReactions(emptyList(), emptyList(), emptySet())
 
-        /** At most this many emoji per person on one message (ADR draft 2026-12-11). */
+        /** At most this many emoji per person on one message (ADR draft 2026-12-11). The wire limit is this rule. */
         const val MAX_PER_PERSON = 8
     }
 }
