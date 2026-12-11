@@ -56,9 +56,11 @@ class BroadcastSeenSet(
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (nowMs - entry.value < lifetimeMs) break
+            // Read the entry before removing it: Kotlin/Native invalidates an entry once its map changes.
+            val sender = entry.key.sender
             iterator.remove()
-            val left = (bySender[entry.key.sender] ?: 1) - 1
-            if (left == 0) bySender.remove(entry.key.sender) else bySender[entry.key.sender] = left
+            val left = (bySender[sender] ?: 1) - 1
+            if (left == 0) bySender.remove(sender) else bySender[sender] = left
         }
     }
 }
