@@ -370,13 +370,15 @@ class DefaultMeshRouter(
         val waiting = held.remove(packet.sender) ?: return
         heldCount -= waiting.size
         for (h in waiting) {
-            // Same sender as the announce: the range the announce was received in holds for each held packet.
+            // The range now, once per held packet: the emit before it (the announce's, or the previous held
+            // packet's) can suspend, and the sender's last link can go meanwhile (review 1.2, T3).
+            val nearNow = inRange(packet.sender)
             if (broadcastSeen.contains(h.packet.sender, h.packet.packetId, now)) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
-            } else if (!broadcastSeen.hasRoom(h.packet.sender, near, now)) {
-                budgetDrop(near)
+            } else if (!broadcastSeen.hasRoom(h.packet.sender, nearNow, now)) {
+                budgetDrop(nearNow)
             } else {
-                deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, near, verifier)
+                deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, nearNow, verifier)
             }
         }
     }

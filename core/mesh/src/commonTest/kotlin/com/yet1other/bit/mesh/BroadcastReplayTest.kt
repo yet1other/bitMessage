@@ -4,6 +4,7 @@ import com.yet1other.bit.mesh.BroadcastSendTest.Companion.NOW
 import com.yet1other.bit.mesh.BroadcastSendTest.Companion.counting
 import com.yet1other.bit.mesh.wire.Announce
 import com.yet1other.bit.mesh.wire.LiveMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -198,5 +199,40 @@ class BroadcastReplayTest {
 
         assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived }, "released into the in-range pool")
         assertEquals(0, router.counters.value.broadcastBudgetDrops)
+    }
+
+    @Test
+    fun heldMessagesUseTheRangeAfterTheAnnounceWasDelivered() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, T3: Alex's last link goes while the emit of his announce is suspended (a slow collector, the
+        // buffer of 64 full). His held messages, released after it, go to the shared pool: the range from before the
+        // emit is stale.
+        val alexFrames = frames(alex, NOW, announce(alex), *Array(8) { live(it) })
+        val stranger = FakeIdentity(700)
+        val strangerFrames = frames(stranger, NOW, announce(stranger), *Array(64) { live(900_000 + it) })
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
+        // The in-range pool 8 short of full: 15 x 1 024 + 1 016 on links Ready at once.
+        for (t in 0 until 16) {
+            val throwaway = FakeIdentity(500 + t)
+            val own = links.ready(10L + t, throwaway.self)
+            val count = if (t < 15) 1_023 else 1_015
+            for (frame in frames(throwaway, NOW, announce(throwaway), *Array(count) { live(100_000 * (t + 1) + it) })) {
+                links.deliver(own, frame)
+            }
+        }
+        val slow = CompletableDeferred<Unit>()
+        backgroundScope.launch { router.broadcasts.collect { slow.await() } }
+        for (frame in alexFrames.drop(1)) links.deliver(link, frame) // 8 held
+        for (frame in strangerFrames) links.deliver(link, frame) // 1 taken by the slow collector, 64 buffered
+        backgroundScope.launch { links.deliver(link, alexFrames[0]) } // its emit suspends: the buffer is full
+        links.gone(link) // Alex leaves range now
+        slow.complete(Unit) // the emit resumes, then the held messages are released
+
+        val late = FakeIdentity(600)
+        links.deliver(links.ready(30, late.self), frames(late, NOW, announce(late)).single())
+
+        assertEquals(0, router.counters.value.broadcastBudgetDropsInRange, "Alex's 8 held messages are not in the in-range pool")
+        assertEquals(16_376 + 1 + 8 + 65 + 1, router.counters.value.packetsIn, "everything delivered")
     }
 }
