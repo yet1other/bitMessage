@@ -164,6 +164,20 @@ class UnknownSignerTest {
     }
 
     @Test
+    fun atMost256AskedPairsAreRemembered() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, T2 (mutant S3d): past 256 pairs within the hold time, the oldest is forgotten and asked again.
+        val p = phone()
+        val first = FakeIdentity(1_000)
+        val (a1, a2) = framesOf(first, live(1), live(2))
+        p.links.deliver(p.link, a1)
+        for (i in 1..256) p.links.deliver(p.link, framesOf(FakeIdentity(1_000 + i), live(1)).single())
+        p.links.deliver(p.link, a2) // still within 5 s (the test clock did not move)
+
+        assertEquals(258, p.links.announceRequestsSent.size)
+        assertEquals(2, p.links.announceRequestsSent.count { it.second == first.self })
+    }
+
+    @Test
     fun theHoldIsBoundedPerSenderAndInAll() = runTest(UnconfinedTestDispatcher()) {
         val p = phone()
         val many = framesOf(alex, *Array(10) { live(it) })

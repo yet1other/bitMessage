@@ -149,4 +149,54 @@ class BroadcastReplayTest {
         links.deliver(link, frames(oneMore, NOW, announce(oneMore)).single())
         assertEquals(1, router.counters.value.broadcastBudgetDrops, "the drop is in the shared pool now")
     }
+
+    @Test
+    fun aSenderThatKeepsASessionOrAnotherLinkKeepsItsInRangeEntries() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, T2 (mutant S2c): only senders with no Ready link and no session leave range.
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val second = links.ready(2, alex.self) // the same neighbour on a second link
+        val gate = FakeGate().apply { sessions = setOf(alex.self) }
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, gate)
+        // The in-range pool full: Alex and 15 throwaway identities on links of their own, all Ready at once.
+        for (frame in frames(alex, NOW, announce(alex), *Array(1_023) { live(it) })) links.deliver(link, frame)
+        for (t in 0 until 15) {
+            val throwaway = FakeIdentity(500 + t)
+            val own = links.ready(10L + t, throwaway.self)
+            for (frame in frames(throwaway, NOW, announce(throwaway), *Array(1_023) { live(100_000 * (t + 1) + it) })) {
+                links.deliver(own, frame)
+            }
+        }
+        links.gone(second) // still in range on the first link
+        links.gone(link) // no link left, but still in range through the session
+
+        val late = FakeIdentity(600)
+        val lateLink = links.ready(30, late.self)
+        links.deliver(lateLink, frames(late, NOW, announce(late)).single())
+
+        assertEquals(1, router.counters.value.broadcastBudgetDropsInRange, "Alex's entries still fill the in-range pool")
+    }
+
+    @Test
+    fun heldMessagesOfANeighbourAreReleasedIntoTheInRangePoolWhileTheSharedOneIsFull() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, T2 (mutant S2d).
+        val (alexAnnounce, alexLive) = frames(alex, NOW, announce(alex), live(1))
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
+        val got = mutableListOf<ReceivedBroadcast>()
+        backgroundScope.launch { router.broadcasts.collect { if (it.sender == alex.self) got += it } }
+        for (t in 0 until 16) { // strangers with no link fill the shared pool
+            val throwaway = FakeIdentity(500 + t)
+            for (frame in frames(throwaway, NOW, announce(throwaway), *Array(1_023) { live(100_000 * (t + 1) + it) })) {
+                links.deliver(link, frame)
+            }
+        }
+
+        links.deliver(link, alexLive) // held: no announce from Alex yet
+        links.deliver(link, alexAnnounce)
+
+        assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived }, "released into the in-range pool")
+        assertEquals(0, router.counters.value.broadcastBudgetDrops)
+    }
 }
