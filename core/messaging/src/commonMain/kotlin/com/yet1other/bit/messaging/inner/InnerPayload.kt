@@ -22,7 +22,8 @@ import kotlinx.io.readByteArray
  *
  * Chat extensions (ADR draft 2026-12-11), sent only to a peer whose handshake announced the feature:
  * REACTIONS 0x81 eventId(16), 0x82 target(16), 0x83 version(8), 0x84 emoji list (count(1), then per emoji
- * length(1) + UTF-8; 0..8 distinct, each 1..32 B). An event id is acked by DELIVERY_ACK like a message id.
+ * length(1) + UTF-8; 0..8 distinct, each 1..32 B); DELETE 0x81 eventId(16), 0x82 targets (16 × 1..32). An event
+ * id is acked by DELIVERY_ACK like a message id.
  */
 sealed interface InnerPayload {
     data class PrivateMessage(
@@ -45,6 +46,17 @@ sealed interface InnerPayload {
         }
     }
 
+    /**
+     * Delete for everyone: the sender asks the receiver to remove [targets], messages the sender wrote. The receiver
+     * removes only messages it holds from that sender, and remembers the rest so they are not shown if they arrive later.
+     */
+    data class Delete(val eventId: MessageId, val targets: List<MessageId>) : InnerPayload {
+        init {
+            require(targets.size in 1..MAX_DELETE_IDS) { "1..32 targets per delete" }
+            require(targets.distinct().size == targets.size) { "duplicate target" }
+        }
+    }
+
     data class DeliveryAck(val messageIds: List<MessageId>) : InnerPayload {
         init {
             require(messageIds.size in 1..MAX_ACK_IDS) { "1..32 ids per ack" }
@@ -55,6 +67,8 @@ sealed interface InnerPayload {
         const val PRIVATE_MESSAGE = 0x01
         const val DELIVERY_ACK = 0x02
         const val REACTIONS = 0x04
+        const val DELETE = 0x09
+        const val MAX_DELETE_IDS = 32
         const val MAX_REACTIONS = 8
         const val MAX_TEXT_BYTES = 4_096
         const val MAX_ACK_IDS = 32
@@ -78,6 +92,7 @@ sealed interface InnerPayload {
             T_VERSION to 8,
             T_EMOJI to 1 + MAX_REACTIONS * (1 + ReactionEmoji.MAX_BYTES),
         )
+        private val deleteLimits = mapOf(T_EVENT to 16, T_TARGET to 16 * MAX_DELETE_IDS)
 
         /**
          * The peer capability (handshake CAPABILITIES) an encoded payload needs before it may be sent, or null for one
@@ -85,6 +100,7 @@ sealed interface InnerPayload {
          */
         fun featureOf(encoded: ByteArray): Int? = when (encoded.firstOrNull()?.toInt()?.and(0xFF)) {
             REACTIONS -> PeerCapabilities.REACTIONS
+            DELETE -> PeerCapabilities.DELETE
             else -> null
         }
 
@@ -118,6 +134,13 @@ sealed interface InnerPayload {
                     .put(T_TARGET, payload.target.toBytes())
                     .put(T_VERSION, payload.version.toBytes())
                     .put(T_EMOJI, list)
+                    .toByteArray()
+            }
+            is Delete -> {
+                val ids = Buffer().apply { payload.targets.forEach { write(it.toBytes()) } }.readByteArray()
+                byteArrayOf(DELETE.toByte()) + Tlv.Writer()
+                    .put(T_EVENT, payload.eventId.toBytes())
+                    .put(T_TARGET, ids)
                     .toByteArray()
             }
         }
@@ -157,6 +180,15 @@ sealed interface InnerPayload {
                     if (emoji.size > MAX_REACTIONS || emoji.distinct().size != emoji.size) malformed("emoji list")
                     if (!emoji.all(ReactionEmoji::isValid)) malformed("not a reaction emoji")
                     Reactions(MessageId.of(event), MessageId.of(target), version, emoji)
+                }
+                DELETE -> {
+                    val fields = readAll(deleteLimits)
+                    val event = fields.exact(T_EVENT, 16)
+                    val ids = fields[T_TARGET] ?: malformed("no targets")
+                    if (ids.isEmpty() || ids.size % 16 != 0) malformed("targets size")
+                    val targets = (0 until ids.size / 16).map { MessageId.of(ids.copyOfRange(it * 16, it * 16 + 16)) }
+                    if (targets.distinct().size != targets.size) malformed("duplicate target")
+                    Delete(MessageId.of(event), targets)
                 }
                 else -> malformed("inner code")
             }

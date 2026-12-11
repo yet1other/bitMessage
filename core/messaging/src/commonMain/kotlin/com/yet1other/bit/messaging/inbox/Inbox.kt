@@ -134,6 +134,8 @@ class Inbox(
                     onAck(DeliveryEvent.Acked(inner.messageIds, payload.from))
                 }
                 is InnerPayload.Reactions -> react(payload, inner)
+                // Acked and dropped until delete for everyone is stored (next commit); not sent before then.
+                is InnerPayload.Delete -> owed.send(payload.from to inner.eventId)
             }
         }
     }

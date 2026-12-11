@@ -3,6 +3,7 @@ package com.yet1other.bit.messaging.inner
 import com.yet1other.bit.common.bytes.Decoded
 import com.yet1other.bit.common.bytes.toHex
 import com.yet1other.bit.messaging.MessageId
+import com.yet1other.bit.protocol.PeerCapabilities
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,6 +103,40 @@ class InnerPayloadTest {
         val trailing = head + byteArrayOf(0x84.toByte(), 0x05, 0x00, 0x01, 0x02, 0x03, 0x04)
         assertIs<Decoded.Malformed>(InnerPayload.decode(trailing), "bytes after the last emoji")
         assertIs<Decoded.Malformed>(InnerPayload.decode(head), "no emoji list")
+    }
+
+    @Test
+    fun deleteMatchesTheGoldenBytes() {
+        val event = MessageId(0x1111111111111111, 0x2222222222222222)
+        val delete = InnerPayload.Delete(event, listOf(id))
+        val bytes = InnerPayload.encode(delete)
+
+        assertEquals(
+            "09" + "8110" + "11111111111111112222222222222222" + "8210" + "0102030405060708090a0b0c0d0e0f10",
+            bytes.toHex(),
+        )
+        assertEquals(delete, (InnerPayload.decode(bytes) as Decoded.Ok).value)
+        // 1 + 18 + 18 = 37 B for one message.
+        assertEquals(37, bytes.size)
+    }
+
+    @Test
+    fun aDeleteNamesOneTo32DistinctMessages() {
+        val many = List(32) { MessageId(it.toLong(), it.toLong()) }
+        val delete = InnerPayload.Delete(id, many)
+        assertEquals(delete, (InnerPayload.decode(InnerPayload.encode(delete)) as Decoded.Ok).value)
+        assertFailsWith<IllegalArgumentException> { InnerPayload.Delete(id, emptyList()) }
+        assertFailsWith<IllegalArgumentException> { InnerPayload.Delete(id, many + MessageId(99, 99)) }
+        assertFailsWith<IllegalArgumentException> { InnerPayload.Delete(id, listOf(id, id)) }
+
+        val one = InnerPayload.encode(InnerPayload.Delete(id, listOf(id)))
+        val twice = one.copyOf(one.size - 18) + byteArrayOf(0x82.toByte(), 0x20) + one.copyOfRange(one.size - 16, one.size) +
+            one.copyOfRange(one.size - 16, one.size)
+        assertIs<Decoded.Malformed>(InnerPayload.decode(twice), "the same target twice")
+        val cut = one.copyOf(one.size - 18) + byteArrayOf(0x82.toByte(), 0x0F) + one.copyOfRange(one.size - 16, one.size - 1)
+        assertIs<Decoded.Malformed>(InnerPayload.decode(cut), "a target that is not 16 B")
+        assertIs<Decoded.Malformed>(InnerPayload.decode(one.copyOf(one.size - 18)), "no targets")
+        assertEquals(PeerCapabilities.DELETE, InnerPayload.featureOf(one))
     }
 
     @Test
