@@ -137,8 +137,13 @@ data class MeshCounters(
     val packetsOut: Long = 0,
     /** Duplicate directed packets. */
     val dedupDrops: Long = 0,
-    /** Duplicate broadcasts (`(sender, packetId)` seen before), and our own broadcasts coming back. */
+    /** Duplicate broadcasts (`(sender, packetId)` seen in the last 30 min), and our own broadcasts coming back. */
     val broadcastDedupDrops: Long = 0,
+    /**
+     * Broadcasts refused because the broadcast seen-set is full or their sender used its budget (1 024 per 30 min):
+     * a flood, never a replay (review 1.2, finding 1).
+     */
+    val broadcastBudgetDrops: Long = 0,
     /**
      * `bad_signature_drops`: a broadcast that is unsigned, whose signature fails, or an ANNOUNCE whose keys do not
      * name its sender (ADR-011, ADR-018).

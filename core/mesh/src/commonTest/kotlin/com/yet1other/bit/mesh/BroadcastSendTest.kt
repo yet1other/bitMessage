@@ -104,7 +104,10 @@ class BroadcastSendTest {
         /** Distinct packet ids: 8 bytes of a counter. */
         fun counting(): RandomBytes {
             var n = 0
-            return RandomBytes { size -> ByteArray(size) { i -> if (i == size - 1) (++n).toByte() else 0 } }
+            return RandomBytes { size ->
+                val v = ++n
+                ByteArray(size) { i -> if (i >= size - 4) (v ushr (8 * (size - 1 - i))).toByte() else 0 }
+            }
         }
     }
 }

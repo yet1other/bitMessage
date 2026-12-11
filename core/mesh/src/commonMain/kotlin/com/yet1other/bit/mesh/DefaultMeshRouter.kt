@@ -6,6 +6,7 @@ import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.common.state.WallClock
 import com.yet1other.bit.mesh.wire.Announce
+import com.yet1other.bit.mesh.wire.BroadcastSeenSet
 import com.yet1other.bit.mesh.wire.FragmentAssembler
 import com.yet1other.bit.mesh.wire.FragmentPayload
 import com.yet1other.bit.mesh.wire.Fragments
@@ -64,6 +65,7 @@ class DefaultMeshRouter(
     }
 
     private val seen = SeenSet()
+    private val broadcastSeen = BroadcastSeenSet()
     private val assembler = FragmentAssembler()
     private val receivedFlow = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 64)
     private val broadcastFlow = MutableSharedFlow<ReceivedBroadcast>(extraBufferCapacity = 64)
@@ -223,7 +225,8 @@ class DefaultMeshRouter(
     }
 
     /**
-     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, signature, then the seen-set. The pair
+     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, room in the broadcast seen-set, signature,
+     * then the record ([BroadcastSeenSet]: kept 30 min, never evicted early, a budget per sender). The pair
      * enters the seen-set only once the packet verified, so a forged copy that arrives first (a tampered relay copy,
      * phase 3) cannot make the genuine packet with the same id a duplicate. A duplicate is dropped before any
      * signature check.
@@ -234,8 +237,13 @@ class DefaultMeshRouter(
             count { copy(notForMeDrops = notForMeDrops + 1) }
             return
         }
-        if (packet.sender == self || seen.contains(packet.sender, packet.packetId, now)) {
+        if (packet.sender == self || broadcastSeen.contains(packet.sender, packet.packetId, now)) {
             count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
+            return
+        }
+        if (!broadcastSeen.hasRoom(packet.sender, now)) {
+            // Full, or this sender used its budget: refusing is safe, evicting would let a replay through.
+            count { copy(broadcastBudgetDrops = broadcastBudgetDrops + 1) }
             return
         }
         val signature = packet.signature
@@ -278,7 +286,7 @@ class DefaultMeshRouter(
                 ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author)
             }
         }
-        seen.firstSeen(packet.sender, packet.packetId, now)
+        broadcastSeen.record(packet.sender, packet.packetId, now)
         count { copy(packetsIn = packetsIn + 1) }
         // M3 phase 1: no relay. A verified broadcast is delivered here and goes no further; this is the one place
         // phase 3 forwards it (hops + 1 while hops < initial TTL, ADR-020 suppression and TTL clamp).
