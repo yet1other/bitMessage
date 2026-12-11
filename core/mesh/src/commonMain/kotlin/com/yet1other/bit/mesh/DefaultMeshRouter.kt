@@ -43,10 +43,15 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * The router: directed packets (M1) and signed broadcasts over direct links (M3 phase 1, no relay yet). One
- * coroutine in [scope] consumes the inbound frames, so the seen-set, the fragment assembler and the announced keys
- * are confined to it (they are never shared or published). [sendDirected] and [broadcast] run on the caller's
- * coroutine and touch only immutable snapshots, the signer and the link manager's non-blocking send.
+ * The router: directed packets (M1) and signed broadcasts over direct links (M3 phase 1, no relay yet).
+ *
+ * **[scope] must run one coroutine at a time** (a serial dispatcher, e.g. `Dispatchers.Default.limitedParallelism(1)`,
+ * as `DefaultMessaging` gives it). Several coroutines in it touch the same plain maps: the inbound collector (seen-sets,
+ * fragment assembler, announce cache, held messages), the link and ANNOUNCE_REQUEST collectors, the hold timers and the
+ * hop-ack flushes. They are safe only because the scope serialises them. On a multi-threaded scope these maps race:
+ * silent corruption on the JVM, a `ConcurrentModificationException` on Kotlin/Native (review 1.2, R6).
+ * [sendDirected], [broadcast], [setAnnounce] and [announceOn] run on the caller's coroutine and touch only immutable
+ * snapshots, the signer, a `MutableStateFlow` and the link manager's non-blocking send.
  */
 class DefaultMeshRouter(
     private val self: PeerId,

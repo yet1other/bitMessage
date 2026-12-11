@@ -206,7 +206,11 @@ data class MeshCounters(
     val hopAcksReceived: Long = 0,
 )
 
-/** One router per runtime run, for the identity the vault returned. */
+/**
+ * One router per runtime run, for the identity the vault returned. The `scope` of both methods must run one coroutine
+ * at a time (a serial dispatcher such as `limitedParallelism(1)`): the router's state is plain maps that only that
+ * serialisation protects (see `DefaultMeshRouter`; review 1.2, R6).
+ */
 fun interface MeshRouterFactory {
     /** A router without signing: it cannot [MeshRouter.broadcast] and delivers no broadcast (M1, M2). */
     fun create(self: PeerId, links: LinkManager, scope: CoroutineScope): MeshRouter
