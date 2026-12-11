@@ -22,6 +22,15 @@ test. A module, table or packet type appears only in the milestone that needs it
 
 M10 may ship after the first beta: the design already handles "Needs fast transfer".
 
+## Pre-release items (Ruslan, 2026-12-11)
+
+Due before the first store upload (TestFlight or Play). Not started yet:
+1. **Real app icons on both platforms.** They replace the template placeholders: the KMP-wizard icon on iOS and
+   the Android Studio robot on Android.
+2. **An open-source licences screen or notices file in both apps.** It is generated from
+   [the dependency audit](../licenses/dependency-audit.md): the Apache NOTICE files, the MIT, Bouncy Castle and
+   BSD notices, and on iOS the notices of the libraries skiko links (Skia, HarfBuzz, ICU and others).
+
 ## M3 decisions (Ruslan, 2026-12-11)
 
 Plan: phase 1 the Live area over direct links, phase 2 link roles and the duplicate close (with the items below
