@@ -107,6 +107,9 @@ class InnerPayloadTest {
         val override = "\u202E".encodeToByteArray()
         val rtl = head + byteArrayOf(0x84.toByte(), (2 + override.size).toByte(), 0x01, override.size.toByte()) + override
         assertIs<Decoded.Malformed>(InnerPayload.decode(rtl), "a direction override is not a reaction")
+        val thumbs = "👍".repeat(8).encodeToByteArray() // 32 B, the most one emoji may take
+        val eight = head + byteArrayOf(0x84.toByte(), (2 + thumbs.size).toByte(), 0x01, thumbs.size.toByte()) + thumbs
+        assertIs<Decoded.Malformed>(InnerPayload.decode(eight), "eight emoji are not one reaction")
         val trailing = head + byteArrayOf(0x84.toByte(), 0x05, 0x00, 0x01, 0x02, 0x03, 0x04)
         assertIs<Decoded.Malformed>(InnerPayload.decode(trailing), "bytes after the last emoji")
         assertIs<Decoded.Malformed>(InnerPayload.decode(head), "no emoji list")
