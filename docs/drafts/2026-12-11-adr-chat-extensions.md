@@ -34,6 +34,15 @@ for new private payloads. This ADR keeps 0x03 and 0x04 for the features §5.5 al
 receipts, reactions), replacing their never-implemented payloads, and takes 0x09 and 0x0A from the free range for
 the two new ones. The lead confirms.
 
+Why 0x03 and 0x04 sit outside the free range 0x09-0x0F: §5.5 assigned them to read receipts and reactions before
+this ADR, and the reservation lists them as assigned for that reason, not because a build sends them. No released
+or test build ever encoded or decoded them (the M2 receiver treats both as unknown and drops them), so giving them
+new payloads breaks nothing on the air. Keeping them means the numbering still says what §5.5 says: 0x03 is read
+state, 0x04 is reactions. Moving the features to 0x0B and 0x0C instead would leave 0x03 and 0x04 assigned to
+nothing, spend two of the seven free codes, and still need §5.5 changed. Delete and typing are new features, so they
+take the first free codes, 0x09 and 0x0A. Old builds that see any of the four codes drop them; the capability bits
+(rule 2) keep this build from sending them to such a peer.
+
 None of these payloads is signed with the identity key: they ride inside the Noise session, which already proves
 who sent them (ADR-029). So the signature domain labels of ADR-032 do not apply to them.
 
@@ -88,23 +97,30 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
 - Rapid toggles produce several entries; each is idempotent and versioned, so stale ones are harmless. When a
   newer set is written, the older entry for the same target is marked DONE in the same transaction if it is not
   acked yet, and the delivery engine drops it (one packet for the final set, not N).
-- Receiver: honours a set only for a message in the chat with that peer; a set for a message it does not have
-  yet is acked and dropped (no orphan rows). Duplicates are acked again.
-- Built: the menu row toggles the quick six and the chips show the sets. The emoji picker and the who-reacted
-  sheet from PR #4 are not wired to the protocol yet.
+- Receiver: honours a set only for a message in the chat with that peer. A set for a message it does not have yet
+  is acked and **held in memory for 5 minutes** (at most 64 sets, the oldest dropped first); when the message
+  arrives in that time the set is applied, as if it had come after it. A held set that expires, or is pushed out,
+  is dropped. The counters `earlyReactionsHeld`, `earlyReactionsApplied` and `earlyReactionsDropped` show how
+  often this happens. Held sets are lost if the process dies; the reactor's next change repairs it. Duplicates
+  are acked again.
+- Built: the menu row toggles the quick six, and its "+" opens the emoji picker (about 1 000 emoji in 8 categories,
+  English Unicode names for search and the screen reader, no skin tones yet). The chips show the sets, and the
+  +N chip opens who reacted (you first, then the peer by code), where a tap on one of yours removes it and the add
+  button opens the picker.
 
 ### 5. Delete for everyone
 - Only **your own** messages can be deleted for everyone; the receiver honours a target only when its sender is
   the requester. (Telegram also lets you delete the other side's messages; that is left out on purpose and is a
   decision for Ruslan, see Open questions.)
 - Sender: deletes the rows and their reactions on this phone at once and closes their open Outbox entries in one
-  transaction. A target never written to a link is only cancelled; the others go in DELETE events (≤ 32 targets
-  each).
+  transaction, so a message being resent (its DELIVERY_ACK lost) is never sent again after the delete. A sim test
+  keeps the acks from coming back, deletes, lets the receiver's tombstone expire and checks the message does not
+  return. A target never written to a link is only cancelled; the others go in DELETE events (≤ 32 targets each).
 - Receiver: deletes only messages the requester wrote in its own chat, with their reactions, and keeps a
   **tombstone** per target (`deleted_message(message_id, sender, deleted_at)`, PK (message_id, sender)), so a late
   retransmit or a copy still on the mesh is acked but not shown again. Tombstones are purged at start after 96 h
-  (the 72 h Outbox period + 24 h, as `received_id` in §6.4). The Outbox period itself is not enforced before M4,
-  so a sender can retry past 96 h; see Open questions.
+  (the 72 h Outbox period + 24 h, as `received_id` in §6.4). The sender's own resends stop at the delete (above),
+  so only a copy held elsewhere longer than 96 h could bring a message back; see Open questions.
 - Delete on this phone works for any message: an own message's send is cancelled, a peer's message is
   tombstoned so a resend does not bring it back.
 - The UI never promises more than the mesh can do. Built: when every selected message is yours the dialog offers
@@ -129,8 +145,9 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
   lower `sender_seq` than X. Read is the last status (`setStatus` and `setDelivered` never move it back);
   `delivered_at` stays, `read_at` is set. An earlier message whose DELIVERY_ACK arrives after the mark stays
   Delivered until the next mark (no per-chat watermark is kept on the sender side).
-- Setting **Read receipts** (default on, off = send none, still show theirs): not built yet; this build always
-  sends.
+- Setting **Read receipts** (Settings → Privacy, default on) works **both ways**, as in Telegram: off sends no
+  marks and shows the peer's Read as Delivered, in the chat and the chat list. The peer's marks are still stored,
+  so turning it back on shows them. Built.
 
 ### 7. Typing (low airtime)
 - Sent only from a chat on screen to a peer that is nearby, has an Established session and announces the TYPING
@@ -145,7 +162,14 @@ never arrived) the bubble has no quote block. Nothing is fetched from the other 
   start (the receiver has dropped it already).
 - Receiver: "typing…" in the chat header, in place of the reach line, until TYPING(0), a message from the peer,
   the peer leaving nearby, or 15 s after the last TYPING(1).
-- Setting **Typing indicator** (default on, off = send none): not built yet; this build always sends.
+- Setting **Typing indicator** (Settings → Privacy, default on) works both ways too: off sends no TYPING and hides
+  the peer's "typing…". Built.
+
+### 7a. The message menu on a long message
+A tap anywhere on a bubble opens the menu. When the bubble is taller than the screen, the reaction row and the
+actions open at the tap point, kept inside the visible part of the screen, instead of above or below the bubble
+(where they could fall off screen). Shorter bubbles keep the old placement. Unit-tested; not yet checked on a
+phone.
 
 ### 8. Storage (schema 2 replies, 3 reactions, 4 delete, 5 read)
 
@@ -198,15 +222,15 @@ never does (rule 7). The 400 ms read coalescing stays; the lead may raise it for
 1. Inner codes 0x03, 0x04 (new payloads for the features they were assigned to), 0x09, 0x0A (from the free range),
    and the capability format (nested TLV in handshake 0x04, not PEER_STATE): confirm.
 2. Delete the other side's messages for both, as Telegram does? Recommended: no (own messages only).
-3. Read receipts reciprocal like Telegram (off = you don't see theirs either)? Recommended: no, simpler.
+3. Read receipts reciprocal like Telegram (off = you don't see theirs either)? Ruslan: yes. Built (rule 6), and
+   the Typing indicator setting works the same way.
 4. Edit is not in this ADR (Ruslan did not ask). It would be a seventh code reusing the eventId scheme.
-5. A reaction to a message this phone does not have yet is acked and dropped (no orphan rows). With out-of-order
-   delivery the peer's own message could arrive after its reaction to it, and that reaction is then lost.
-   Recommended: accept it for now (rare on one hop); keep a short-lived orphan table if M3 relays show it.
-6. Tombstones live 96 h but the 72 h Outbox expiry is not enforced before M4, so a sender retrying longer could
-   bring a deleted message back. Recommended: enforce the expiry in M4 before relays; until then the window is
-   theoretical on one hop.
+5. A reaction to a message this phone does not have yet is held in memory for 5 minutes (rule 4). Confirm the
+   hold time and the 64-set cap; if M3 relays show longer gaps, a persisted table can replace it.
+6. Delete for everyone closes the sender's Outbox entry, so the sender never resends a deleted message (tested).
+   What is left is a copy held by another phone for more than the 96 h tombstone life, which needs M3 relays.
+   Recommended: enforce the 72 h packet expiry in M3 relays; nothing more is needed on one hop.
 7. Read is counted when the chat screen is resumed, not by scroll position. Recommended: keep it until the chat
    list reports what is on screen.
-8. The Read receipts and Typing settings, the picker and who-reacted sheet wiring, and the delete dialog's note
-   for an older peer are UI work left for a follow-up PR. Confirm that order.
+8. The settings, the picker and the who-reacted sheet are built in this PR. Left for later: the delete dialog's
+   note for an older peer, emoji names in the app language, skin tones and a real recent-reactions history.
