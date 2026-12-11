@@ -45,6 +45,7 @@ internal fun ChatStore.State.toModel(zone: TimeZone, now: Instant): Model {
             muted = false,
         ),
         reach = if (nearby) Reach.Nearby else Reach.OutOfRange(lastSeen = null),
+        typing = nearby && header?.typing == true,
         transport = if (nearby) Transport.Bluetooth else null,
         noPeers = false,
         canReply = header != null,

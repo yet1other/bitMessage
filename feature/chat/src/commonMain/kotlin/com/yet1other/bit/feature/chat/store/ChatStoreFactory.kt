@@ -33,11 +33,18 @@ internal class ChatStoreFactory(
     private inner class ExecutorImpl(private val chat: ChatId) :
         CoroutineExecutor<ChatStore.Intent, ChatStore.Action, ChatStore.State, ChatStore.Msg, Nothing>() {
 
+        private var visible = false
+
         override fun executeAction(action: ChatStore.Action) {
             when (action) {
                 ChatStore.Action.Observe -> {
                     scope.launch { chats.chat(chat).collect { dispatch(ChatStore.Msg.HeaderLoaded(it)) } }
-                    scope.launch { chats.messages(chat).collect { dispatch(ChatStore.Msg.MessagesLoaded(it)) } }
+                    scope.launch {
+                        chats.messages(chat).collect {
+                            dispatch(ChatStore.Msg.MessagesLoaded(it))
+                            markRead()
+                        }
+                    }
                 }
             }
         }
@@ -64,7 +71,16 @@ internal class ChatStoreFactory(
                     if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.OriginalShown(intent.key))
                 is ChatStore.Intent.ToggleReaction -> toggleReaction(intent.key, intent.emoji)
                 is ChatStore.Intent.Delete -> delete(intent.keys, intent.forEveryone)
+                is ChatStore.Intent.Visible -> {
+                    visible = intent.visible
+                    if (visible) markRead() else scope.launch { chats.setTyping(chat, false) }
+                }
             }
+        }
+
+        /** A read receipt for what is on screen. The repository sends nothing when the newest peer message is known. */
+        private fun markRead() {
+            if (visible && state().messages.any { !it.mine }) scope.launch { chats.markRead(chat) }
         }
 
         private fun delete(keys: List<MessageKey>, forEveryone: Boolean) {
@@ -89,6 +105,8 @@ internal class ChatStoreFactory(
         private fun changeText(text: String) {
             drafts[chat] = text
             dispatch(ChatStore.Msg.TextChanged(text))
+            // Every change: messaging sends a start at most every 10 s, and a stop only after a start.
+            scope.launch { chats.setTyping(chat, text.isNotBlank()) }
         }
 
         /** Telegram: the newest match is shown first. */

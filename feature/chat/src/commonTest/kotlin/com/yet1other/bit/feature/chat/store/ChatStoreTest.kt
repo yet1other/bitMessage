@@ -297,6 +297,35 @@ class ChatStoreTest {
 
     private fun storeFor(chat: ChatId): ChatStore = ChatStoreFactory(DefaultStoreFactory(), repository, drafts).create(chat)
 
+    @Test
+    fun thePeersMessagesAreMarkedReadOnlyWhileTheChatIsOnScreen() {
+        val peers = ChatMessage(MessageKey("a"), "hi", mine = false, status = null, at = NOW)
+        messages.value = listOf(message("m", "mine"))
+        store.accept(ChatStore.Intent.Visible(true))
+        assertEquals(emptyList(), readMarks, "only own messages: nothing to read")
+
+        messages.value = listOf(message("m", "mine"), peers)
+        assertEquals(listOf(ChatId(1)), readMarks)
+
+        store.accept(ChatStore.Intent.Visible(false))
+        messages.value = listOf(message("m", "mine"), peers, peers.copy(key = MessageKey("b")))
+        assertEquals(listOf(ChatId(1)), readMarks, "not on screen: no receipt")
+
+        store.accept(ChatStore.Intent.Visible(true))
+        assertEquals(listOf(ChatId(1), ChatId(1)), readMarks, "back on screen: what came meanwhile is read")
+    }
+
+    @Test
+    fun typingFollowsTheComposerAndStopsWhenTheChatLeaves() {
+        store.accept(ChatStore.Intent.ChangeText("h"))
+        store.accept(ChatStore.Intent.ChangeText("hi"))
+        store.accept(ChatStore.Intent.ChangeText("  "))
+        store.accept(ChatStore.Intent.ChangeText("hey"))
+        store.accept(ChatStore.Intent.Visible(false))
+
+        assertEquals(listOf(true, true, false, true, false), typingSent, "messaging drops repeats")
+    }
+
     private fun message(key: String, text: String) =
         ChatMessage(MessageKey(key), text, mine = true, status = DeliveryStatus.Sent, at = NOW)
 

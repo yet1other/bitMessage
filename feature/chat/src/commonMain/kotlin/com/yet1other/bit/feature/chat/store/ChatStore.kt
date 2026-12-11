@@ -47,6 +47,12 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
 
         /** Ends selection mode and deletes; the list drops them once committed (the messages flow). */
         data class Delete(val keys: List<MessageKey>, val forEveryone: Boolean) : Intent
+
+        /**
+         * The chat is on screen (resumed) or not. While it is, the peer's messages are marked read as they come;
+         * when it goes, your typing stops.
+         */
+        data class Visible(val visible: Boolean) : Intent
     }
 
     data class State(

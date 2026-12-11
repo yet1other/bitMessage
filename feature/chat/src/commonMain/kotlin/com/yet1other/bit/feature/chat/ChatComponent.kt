@@ -127,6 +127,8 @@ interface ChatComponent {
     data class Model(
         val peer: Peer,
         val reach: Reach,
+        /** The peer is typing now: "typing…" takes the reach text's place in the header. */
+        val typing: Boolean = false,
         /** How the peer is reached while reachable; null when out of range. */
         val transport: Transport?,
         /** "No peers nearby" banner: nobody is in the area (M3, area counts). */

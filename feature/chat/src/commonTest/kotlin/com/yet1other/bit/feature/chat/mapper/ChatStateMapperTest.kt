@@ -104,6 +104,16 @@ class ChatStateMapperTest {
     }
 
     @Test
+    fun theHeaderShowsThePeerTypingOnlyWhileNearby() {
+        val typing = state(header = ChatHeader(ChatId(1), "7C41", nearby = true, typing = true)).toModel(TimeZone.UTC, NOW)
+        val gone = state(header = ChatHeader(ChatId(1), "7C41", nearby = false, typing = true)).toModel(TimeZone.UTC, NOW)
+
+        assertTrue(typing.typing)
+        assertFalse(gone.typing)
+        assertFalse(state().toModel(TimeZone.UTC, NOW).typing)
+    }
+
+    @Test
     fun theHeaderShowsReachAndTheIdentityColour() {
         val nearby = state(header = ChatHeader(ChatId(1), "7C41", nearby = true)).toModel(TimeZone.UTC, NOW)
         val away = state(header = ChatHeader(ChatId(1), "7C41", nearby = false)).toModel(TimeZone.UTC, NOW)

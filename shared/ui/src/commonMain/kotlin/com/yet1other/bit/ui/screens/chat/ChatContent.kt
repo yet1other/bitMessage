@@ -193,6 +193,7 @@ fun ChatContent(component: ChatComponent, modifier: Modifier = Modifier, showBac
                             else -> ChatTopBar(
                                 peer = model.peer,
                                 reach = model.reach,
+                                typing = model.typing,
                                 transport = model.transport,
                                 showBack = showBack,
                                 onBackClick = component::onBackClicked,

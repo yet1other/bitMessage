@@ -11,6 +11,7 @@ import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.operator.map
 import com.arkivanov.essenty.backhandler.BackCallback
 import com.arkivanov.essenty.lifecycle.doOnDestroy
+import com.arkivanov.essenty.lifecycle.subscribe
 import com.arkivanov.mvikotlin.core.instancekeeper.getStore
 import com.yet1other.bit.common.decompose.asValue
 import com.yet1other.bit.common.state.WallClock
@@ -103,6 +104,11 @@ internal class DefaultChatComponent(
             selectionBack.isEnabled = it.selection.isNotEmpty()
         }
         lifecycle.doOnDestroy(watch::cancel)
+        // Read receipts only while the chat is in front; typing stops when it leaves.
+        lifecycle.subscribe(
+            onResume = { store.accept(ChatStore.Intent.Visible(true)) },
+            onPause = { store.accept(ChatStore.Intent.Visible(false)) },
+        )
     }
 
     private fun now(): Instant = Instant.fromEpochMilliseconds(wallClock.nowEpochMs())
