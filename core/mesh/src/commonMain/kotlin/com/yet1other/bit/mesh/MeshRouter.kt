@@ -95,7 +95,11 @@ sealed interface ReceivedBroadcast {
     val sender: PeerId
     val packetId: PacketId
 
-    /** 0 = came straight from the sender (nearby). Always 0 in M3 phase 1 (no relay). */
+    /**
+     * The hop count as received. Not authenticated: `ttl` is outside the signature (relays change it, ADR-032), so
+     * any phone in range can present a packet with any hop count, and a relay could raise the initial TTL.
+     * 0 means "nearby" only as a hint, never as a security signal (not for verification, not for trust).
+     */
     val hops: Int
     val ingress: LinkId
     val sentAtEpochMs: Long
