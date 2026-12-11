@@ -1,6 +1,7 @@
 -- Schema 2 -> 3: reactions (ADR draft 2026-12-11). An Outbox entry may now be an event (REACTION) whose message_id
 -- is the event's id with no message row: the table is rebuilt without its reference to message and gains payload.
--- Dropping the old table drops its indexes, so they are created again.
+-- Dropping the old table drops its indexes, so they are created again. They are dropped by name first: SQLDelight's
+-- migration check (verifyMigrations) does not know that DROP TABLE takes them along. On a phone it changes nothing.
 CREATE TABLE outbox_v3 (
     outbox_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     message_id BLOB NOT NULL UNIQUE,
@@ -18,6 +19,8 @@ CREATE TABLE outbox_v3 (
 INSERT INTO outbox_v3(outbox_id, message_id, recipient, kind, state, attempts, next_attempt_at, expires_at, last_packet_id, last_error)
 SELECT outbox_id, message_id, recipient, kind, state, attempts, next_attempt_at, expires_at, last_packet_id, last_error FROM outbox;
 
+DROP INDEX IF EXISTS outbox_state;
+DROP INDEX IF EXISTS outbox_recipient;
 DROP TABLE outbox;
 
 ALTER TABLE outbox_v3 RENAME TO outbox;
