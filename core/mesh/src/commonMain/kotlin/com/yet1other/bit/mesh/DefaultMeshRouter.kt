@@ -274,6 +274,16 @@ class DefaultMeshRouter(
                 ) {
                     return count { copy(badSignatureDrops = badSignatureDrops + 1) }
                 }
+                val known = announced[packet.sender]
+                if (known != null && announce.announceSeq <= known.announceSeq) {
+                    // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
+                    broadcastSeen.record(packet.sender, packet.packetId, now)
+                    return if (announce.announceSeq == known.announceSeq) {
+                        count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
+                    } else {
+                        count { copy(staleAnnounceDrops = staleAnnounceDrops + 1) }
+                    }
+                }
                 announced.remove(packet.sender)
                 announced[packet.sender] = announce
                 if (announced.size > MAX_ANNOUNCED) announced.remove(announced.keys.first())

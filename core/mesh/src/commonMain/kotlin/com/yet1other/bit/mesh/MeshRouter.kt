@@ -156,6 +156,8 @@ data class MeshCounters(
      * name its sender (ADR-011, ADR-018).
      */
     val badSignatureDrops: Long = 0,
+    /** `stale_announce_drops`: a verified ANNOUNCE with a lower sequence than the one kept for its sender (ADR-033 §2). */
+    val staleAnnounceDrops: Long = 0,
     /** A LIVE_MESSAGE from a sender with no verified ANNOUNCE yet (nothing to check it with), or no verifier. */
     val unknownSignerDrops: Long = 0,
     val versionDrops: Long = 0,
