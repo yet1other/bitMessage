@@ -216,7 +216,8 @@ internal fun rememberFloatingTabBarState(): FloatingTabBarState {
  * - Hold 400 ms: the lens and the name appear over the held tab; letting go keeps the current tab.
  * - Hides on scroll ([FloatingTabBarState]) and while the keyboard is up.
  *
- * [hazeState] is the state the tab content is a `hazeSource` of. Selecting from outside the bar (deep link, Back)
+ * [hazeState] is the state the tab content is a `hazeSource` of; [bandColor] is the wash the band fades to and
+ * should match the page behind the tab (Settings uses its surface-container page). Selecting from outside the bar (deep link, Back)
  * moves the pill without playing the icon motion.
  */
 @Composable
@@ -227,6 +228,7 @@ internal fun FloatingTabBar(
     state: FloatingTabBarState,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
+    bandColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val density = LocalDensity.current
     val motion = rememberAppMotion()
@@ -250,6 +252,7 @@ internal fun FloatingTabBar(
             state = hazeState,
             edge = HazeBandEdge.Bottom,
             height = with(density) { navInsetPx.toDp() } + bandAbove,
+            color = bandColor,
         )
         TabBarRow(
             tabs = tabs,

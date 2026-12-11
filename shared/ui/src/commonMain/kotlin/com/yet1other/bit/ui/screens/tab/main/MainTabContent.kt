@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Badge
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
@@ -148,6 +149,12 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
                 onSelect = { component.open(Tab.entries[it]) },
                 state = barState,
                 hazeState = hazeState,
+                // Settings sits on a surface-container page, so its band takes that wash (N6).
+                bandColor = if (selected == Tab.Settings) {
+                    MaterialTheme.colorScheme.surfaceContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
             )
         },
     ) {
