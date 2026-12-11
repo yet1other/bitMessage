@@ -376,7 +376,9 @@ class DefaultMessaging(
     override suspend fun setTyping(chatId: Long, typing: Boolean) {
         val running = stack ?: return
         val peer = chats.peerOf(chatId)?.let(PeerId::of) ?: return
-        if (peer !in nearby.value || running.session.capabilities.value[peer]?.has(PeerCapabilities.TYPING) != true) return
+        // Typing is never sent over a relay: only to a peer with a Ready link of its own, and only if it says it reads it.
+        if (peer !in running.mesh.neighbors.value || peer !in nearby.value) return
+        if (running.session.capabilities.value[peer]?.has(PeerCapabilities.TYPING) != true) return
         val now = clock.nowMs()
         typingLock.withLock {
             val last = typingSent[peer]

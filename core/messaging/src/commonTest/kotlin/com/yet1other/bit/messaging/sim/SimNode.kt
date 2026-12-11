@@ -60,6 +60,8 @@ class SimNode(
     private val claimedPeerId: PeerId? = null,
     /** Wraps the real link manager of each run, to record calls the runtime makes to it. */
     private val wrapLinks: (LinkManager) -> LinkManager = { it },
+    /** Wraps the mesh router of each run, to change what the runtime reads from it. */
+    private val wrapRouter: (MeshRouter) -> MeshRouter = { it },
     /** What this phone's handshake announces; [PeerCapabilities.NONE] is an M2 build. Read at each [start]. */
     var capabilities: PeerCapabilities = PeerCapabilities.SUPPORTED,
 ) {
@@ -110,9 +112,11 @@ class SimNode(
             linkManagers = LinkManagerFactory { self, s -> wrapLinks(DefaultLinkManager(claimedPeerId ?: self, radioNow, s, clock, bytes)) },
             routers = MeshRouterFactory { self, links, s ->
                 val router = DefaultMeshRouter(claimedPeerId ?: self, links, s, clock, wall, bytes)
-                object : MeshRouter by router {
-                    override val received = router.received.map { tamper(it) }
-                }
+                wrapRouter(
+                    object : MeshRouter by router {
+                        override val received = router.received.map { tamper(it) }
+                    },
+                )
             },
             sessions = SessionLayerFactory { keys, mesh, s -> SessionManager(keys, mesh, s, clock, ownCapabilities = capabilities) },
             clock = clock,

@@ -44,7 +44,8 @@ interface Messaging {
 
     /**
      * This phone's composer in [chatId] has text ([typing]) or was cleared. Cheap to call on every keystroke: the
-     * chat's peer is sent a TYPING only when it is nearby and announced typing, at most once per 10 s while typing
+     * chat's peer is sent a TYPING only over a direct link (never over a relay) and only when it announced typing,
+     * at most once per 10 s while typing
      * goes on, and a stop only after a start the peer still shows (15 s). A sent message ends it at the peer: no
      * stop follows it, and the next start goes at once. Never stored or resent.
      */

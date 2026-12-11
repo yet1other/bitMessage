@@ -1,9 +1,13 @@
 package com.yet1other.bit.messaging.sim
 
+import com.yet1other.bit.mesh.MeshRouter
 import com.yet1other.bit.mesh.wire.PacketType
 import com.yet1other.bit.messaging.inbox.Inbox
 import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.testing.SimAir
+import com.yet1other.bit.transport.PeerId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -255,5 +259,28 @@ class ChatExtensionsSimTest {
         p.a.typing(atA, false) // B dropped it already: no stop goes
         advanceTimeBy(1_000)
         assertEquals(before, p.a.runtime.diagnostics().mesh.packetsOut, "no stop packet")
+    }
+
+    @Test
+    fun typingIsNotSentWithoutADirectLink() = runTest(timeout = 5.minutes) {
+        val air = SimAir(backgroundScope, 110) { testScheduler.currentTime }
+        // A's mesh lists no neighbour, as if its session with B ran over a relay.
+        val a = SimNode("A", air, this, 110 * 31 + 1, wrapRouter = { router ->
+            object : MeshRouter by router {
+                override val neighbors: StateFlow<Set<PeerId>> = MutableStateFlow(emptySet())
+            }
+        }).also { it.start() }
+        val b = SimNode("B", air, this, 110 * 31 + 2).also { it.start() }
+        awaitUntil("a session", maxMs = 60_000) { a.runtime.nearby.value.isNotEmpty() && b.runtime.nearby.value.isNotEmpty() }
+        advanceTimeBy(5_000)
+
+        val before = a.runtime.diagnostics().mesh.packetsOut
+        a.typing(a.chatWith(b), true)
+        advanceTimeBy(1_000)
+        assertEquals(before, a.runtime.diagnostics().mesh.packetsOut, "typing is never sent over a relay")
+        assertEquals(emptySet(), b.runtime.typing.value)
+
+        a.send(a.chatWith(b), "hi") // messages still go
+        awaitUntil("the text is delivered") { a.sentStatus()["hi"] == "DELIVERED" }
     }
 }
