@@ -2,12 +2,14 @@ package com.yet1other.bit.feature.tab.main.tab
 
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
+import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.value.Value
 import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
 import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.feature.tab.outbox.OutboxComponent
 
 /**
@@ -16,6 +18,9 @@ import com.yet1other.bit.feature.tab.outbox.OutboxComponent
  */
 interface TabComponent {
     val childStack: Value<ChildStack<*, MainChild>>
+
+    /** N3 search, over every tab while open; the tab bar hides under it. */
+    val searchSlot: Value<ChildSlot<*, SearchComponent>>
 
     /** What the navigation bar shows besides the tabs. */
     val model: Value<Model>
@@ -27,6 +32,9 @@ interface TabComponent {
     fun openOutbox()
 
     fun openSettings()
+
+    /** Opens search from the round button on Chats or People. */
+    fun openSearch(origin: SearchComponent.Origin)
 
     /** Shows the Chats tab with this chat open (from a profile in People; later a notification or a share). */
     fun openChat(id: ChatId)

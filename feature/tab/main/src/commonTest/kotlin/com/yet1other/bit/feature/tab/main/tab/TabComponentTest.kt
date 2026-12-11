@@ -10,11 +10,14 @@ import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
 import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
+import com.yet1other.bit.feature.tab.main.search.PreviewSearchComponent
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.feature.tab.outbox.PreviewOutboxComponent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TabComponentTest {
@@ -23,6 +26,8 @@ class TabComponentTest {
     private val modes = mutableMapOf<String, ChildPanelsMode>()
     private val openedChats = mutableListOf<ChatId>()
     private var peopleOutput: ((PeoplePanelComponent.Output) -> Unit)? = null
+    private var searchOutput: ((SearchComponent.Output) -> Unit)? = null
+    private val searchOrigins = mutableListOf<SearchComponent.Origin>()
 
     private fun tabs(): TabComponent {
         val lifecycle = LifecycleRegistry().apply { resume() }
@@ -35,6 +40,11 @@ class TabComponentTest {
                 },
                 outbox = { PreviewOutboxComponent() },
                 settings = { FakeSettings { modes["settings"] = it } },
+                search = { _, origin, _, onOutput ->
+                    searchOrigins += origin
+                    searchOutput = onOutput
+                    PreviewSearchComponent()
+                },
             ),
         )(DefaultComponentContext(lifecycle, backHandler = back))
     }
@@ -111,6 +121,44 @@ class TabComponentTest {
     @Test
     fun noOutboxBadgeBeforeTheOutboxExists() {
         assertEquals(0, tabs().model.value.outboxFailed)
+    }
+
+    @Test
+    fun searchOpensOverTheTabsFromWhereItWasAsked() {
+        val tabs = tabs()
+        assertNull(tabs.searchSlot.value.child)
+
+        tabs.openPeople()
+        tabs.openSearch(SearchComponent.Origin.People)
+
+        assertEquals(listOf(SearchComponent.Origin.People), searchOrigins)
+        assertIs<TabComponent.MainChild.PeopleChild>(tabs.childStack.value.active.instance, "the tab stays under it")
+    }
+
+    @Test
+    fun closingSearchLeavesTheTabAsItWas() {
+        val tabs = tabs()
+        tabs.openSearch(SearchComponent.Origin.Chats)
+
+        searchOutput!!(SearchComponent.Output.Close)
+
+        assertNull(tabs.searchSlot.value.child)
+        assertIs<TabComponent.MainChild.ChatsChild>(tabs.childStack.value.active.instance)
+    }
+
+    @Test
+    fun aResultOpensTheChatAndBackFromItLandsOnTheTabNotOnSearch() {
+        val tabs = tabs()
+        tabs.openPeople()
+        tabs.openSearch(SearchComponent.Origin.People)
+
+        searchOutput!!(SearchComponent.Output.OpenChat(ChatId(7)))
+
+        assertNull(tabs.searchSlot.value.child)
+        assertIs<TabComponent.MainChild.ChatsChild>(tabs.childStack.value.active.instance)
+        assertEquals(listOf(ChatId(7)), openedChats)
+        assertTrue(back.back())
+        assertIs<TabComponent.MainChild.PeopleChild>(tabs.childStack.value.active.instance)
     }
 
     private class FakeChats(

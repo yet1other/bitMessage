@@ -2,16 +2,24 @@ package com.yet1other.bit.feature.tab.main.tab
 
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
+import com.arkivanov.decompose.router.slot.ChildSlot
+import com.arkivanov.decompose.router.slot.SlotNavigation
+import com.arkivanov.decompose.router.slot.activate
+import com.arkivanov.decompose.router.slot.childSlot
+import com.arkivanov.decompose.router.slot.dismiss
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.router.stack.StackNavigation
 import com.arkivanov.decompose.router.stack.bringToFront
 import com.arkivanov.decompose.router.stack.childStack
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
+import com.arkivanov.essenty.instancekeeper.getOrCreate
 import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent
 import com.yet1other.bit.feature.tab.main.panel.people.PeoplePanelComponent
 import com.yet1other.bit.feature.tab.main.panel.settings.SettingsPanelComponent
+import com.yet1other.bit.feature.tab.main.search.InMemoryRecentSearches
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent.MainChild
 import com.yet1other.bit.feature.tab.outbox.OutboxComponent
 import dev.zacsweers.metro.Inject
@@ -35,6 +43,19 @@ internal class DefaultTabComponent(
         childFactory = ::child,
     )
 
+    private val searchNavigation = SlotNavigation<SearchConfig>()
+
+    /** Recent queries outlive one open search; they go with the tabs (and so with an Emergency wipe). */
+    private val recents = instanceKeeper.getOrCreate { InMemoryRecentSearches() }
+
+    /** The search page registers its own back callback, so the gesture's progress can drive the shrink. */
+    override val searchSlot: Value<ChildSlot<*, SearchComponent>> = childSlot(
+        source = searchNavigation,
+        serializer = SearchConfig.serializer(),
+        key = "search",
+        handleBackButton = false,
+    ) { config, context -> factories.search(context, config.origin, recents, ::onSearchOutput) }
+
     /** No Outbox in the domain until M4, so no badge. */
     override val model: Value<TabComponent.Model> = MutableValue(TabComponent.Model(outboxFailed = 0))
 
@@ -51,6 +72,17 @@ internal class DefaultTabComponent(
             is PeoplePanelComponent.Output.OpenChat -> openChat(output.chat)
         }
     }
+
+    private fun onSearchOutput(output: SearchComponent.Output) {
+        searchNavigation.dismiss()
+        when (output) {
+            // Search closes under the chat, so back from the chat lands on the tab, not on search.
+            is SearchComponent.Output.OpenChat -> openChat(output.id)
+            SearchComponent.Output.Close -> Unit
+        }
+    }
+
+    override fun openSearch(origin: SearchComponent.Origin) = searchNavigation.activate(SearchConfig(origin))
 
     override fun openChats() = navigation.bringToFront(Config.Chats)
 
@@ -83,6 +115,9 @@ internal class DefaultTabComponent(
         }
 
     @Serializable
+    private data class SearchConfig(val origin: SearchComponent.Origin)
+
+    @Serializable
     private sealed interface Config {
         @Serializable
         data object Chats : Config
@@ -105,6 +140,7 @@ internal class TabFactories(
     val people: PeoplePanelComponent.Factory,
     val outbox: OutboxComponent.Factory,
     val settings: SettingsPanelComponent.Factory,
+    val search: SearchComponent.Factory,
 )
 
 @Inject
