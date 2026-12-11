@@ -88,6 +88,35 @@ class UnknownSignerTest {
     }
 
     @Test
+    fun aForgedCopyHeldFirstDoesNotSuppressTheGenuineOne() = runTest(UnconfinedTestDispatcher()) {
+        val p = phone()
+        val (announce, m1) = framesOf(alex, announce(alex), live(1))
+        val forged = m1.copyOf().also { it[m1.size - 70] = (it[m1.size - 70] + 1).toByte() } // same id, bad signature
+
+        p.links.deliver(p.link, forged)
+        p.links.deliver(p.link, m1)
+        p.links.deliver(p.link, announce)
+
+        assertEquals(live(1), assertIs<ReceivedBroadcast.LiveReceived>(p.got.last()).message)
+        assertEquals(1, p.router.counters.value.badSignatureDrops)
+        assertEquals(0, p.router.counters.value.broadcastDedupDrops)
+    }
+
+    @Test
+    fun anAnnounceRequestGoesOutOncePerSenderAndLink() = runTest(UnconfinedTestDispatcher()) {
+        val p = phone()
+        val second = p.links.ready(2, FakeIdentity(7).self)
+        val (_, m1, m2) = framesOf(alex, announce(alex), live(1), live(2))
+        val forged = m1.copyOf().also { it[m1.size - 70] = (it[m1.size - 70] + 1).toByte() }
+
+        p.links.deliver(p.link, forged) // the forger's link first
+        p.links.deliver(second, m1)
+        p.links.deliver(second, m2)
+
+        assertEquals(listOf(p.link to alex.self, second to alex.self), p.links.announceRequestsSent)
+    }
+
+    @Test
     fun theHoldIsBoundedPerSenderAndInAll() = runTest(UnconfinedTestDispatcher()) {
         val p = phone()
         val many = framesOf(alex, *Array(10) { live(it) })

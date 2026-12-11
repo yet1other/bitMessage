@@ -395,20 +395,26 @@ class DefaultMeshRouter(
     /**
      * ADR-033 §6: a LIVE_MESSAGE from a sender with no accepted announce waits [AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS]
      * (at most [AnnounceTiming.MAX_HELD] in all, [AnnounceTiming.MAX_HELD_PER_SENDER] per sender) and we ask the
-     * link it came on for the announce. It changes no state until verified: not recorded, not counted as received.
+     * link it came on for the announce (once per sender and link). It changes no state until verified: not recorded,
+     * not counted as received.
      */
     private fun hold(packet: MeshPacket, ingress: LinkId) {
         val waiting = held[packet.sender]
-        if (waiting != null && waiting.any { it.packet.packetId == packet.packetId }) {
+        // The same packet: every signed byte and the signature equal (hops may differ). A forged copy (same id, other
+        // bytes or another signature) held first must not make the genuine one a duplicate (review 1.2 R1): the
+        // signature is checked only once the announce comes.
+        if (waiting != null && waiting.any { it.samePacket(packet) }) {
             return count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
         }
         if (heldCount >= AnnounceTiming.MAX_HELD || (waiting?.size ?: 0) >= AnnounceTiming.MAX_HELD_PER_SENDER) {
             return count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
         }
+        // One request per (sender, link): the first copy may have come from a forger that never answers (R1).
+        val firstOnLink = waiting.orEmpty().none { it.ingress == ingress }
         val entry = Held(packet, ingress)
         held.getOrPut(packet.sender) { mutableListOf() } += entry
         heldCount++
-        if (waiting == null && links.sendAnnounceRequest(ingress, packet.sender) == SendResult.Queued) {
+        if (firstOnLink && links.sendAnnounceRequest(ingress, packet.sender) == SendResult.Queued) {
             count { copy(announceRequestsSent = announceRequestsSent + 1) }
         }
         scope.launch {
@@ -421,7 +427,13 @@ class DefaultMeshRouter(
         }
     }
 
-    private class Held(val packet: MeshPacket, val ingress: LinkId)
+    private class Held(val packet: MeshPacket, val ingress: LinkId) {
+        private val signed = PacketCodec.signedBytes(packet)
+
+        fun samePacket(other: MeshPacket): Boolean =
+            packet.packetId == other.packetId && packet.signature.contentEquals(other.signature) &&
+                signed.contentEquals(PacketCodec.signedBytes(other))
+    }
 
     /**
      * ADR-033 §7: the neighbor on [request]'s link asks for an announce. We answer for our own `PeerId` with the
