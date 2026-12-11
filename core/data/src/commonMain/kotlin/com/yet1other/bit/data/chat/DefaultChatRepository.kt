@@ -22,6 +22,7 @@ import com.yet1other.bit.domain.chat.QuotedMessage
 import com.yet1other.bit.domain.chat.SendResult
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.Messaging
+import com.yet1other.bit.messaging.DeleteMessagesResult
 import com.yet1other.bit.messaging.SendTextResult
 import com.yet1other.bit.messaging.SetReactionsResult
 import com.yet1other.bit.transport.PeerId
@@ -60,6 +61,12 @@ internal class DefaultChatRepository(
             SetReactionsResult.NoSuchMessage, SetReactionsResult.Invalid -> false
         }
     }
+
+    override suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean =
+        when (messaging.deleteMessages(keys.mapNotNull { it.toMessageId() }, forEveryone)) {
+            is DeleteMessagesResult.Committed -> true
+            DeleteMessagesResult.NotOwn -> false
+        }
 
     override suspend fun sendText(chat: ChatId, text: String, replyTo: MessageKey?): SendResult =
         when (messaging.sendText(chat.value, text, replyTo?.toMessageId())) {

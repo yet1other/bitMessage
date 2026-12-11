@@ -22,6 +22,13 @@ interface ChatRepository {
      * peer in the background. False when the message is gone or the set is not valid reactions.
      */
     suspend fun setReactions(key: MessageKey, emoji: List<String>): Boolean
+
+    /**
+     * Deletes messages of one chat; committed when this returns. [forEveryone]: your own messages only, also removed
+     * from the peer's phone when it is reached (a message that never left this phone is just not sent). False when
+     * [forEveryone] names a message that is not yours.
+     */
+    suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean
 }
 
 sealed interface SendResult {

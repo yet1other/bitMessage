@@ -41,6 +41,7 @@ class ChatStoreTest {
     private val sent = mutableListOf<String>()
     private val sentReplyTo = mutableListOf<MessageKey?>()
     private val reacted = mutableListOf<Pair<MessageKey, List<String>>>()
+    private val deleted = mutableListOf<Pair<List<MessageKey>, Boolean>>()
     private val repository = object : ChatRepository {
         override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
         override fun chat(id: ChatId): Flow<ChatHeader?> = MutableStateFlow(ChatHeader(id, "3F2A", nearby = true))
@@ -52,6 +53,11 @@ class ChatStoreTest {
         }
         override suspend fun setReactions(key: MessageKey, emoji: List<String>): Boolean {
             reacted += key to emoji
+            return true
+        }
+
+        override suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean {
+            deleted += keys to forEveryone
             return true
         }
     }

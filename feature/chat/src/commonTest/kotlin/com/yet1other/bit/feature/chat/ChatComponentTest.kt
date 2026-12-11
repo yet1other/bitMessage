@@ -67,8 +67,14 @@ class ChatComponentTest {
             reacted += key to emoji
             return true
         }
+
+        override suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean {
+            deleted += keys to forEveryone
+            return true
+        }
     }
     private val reacted = mutableListOf<Pair<MessageKey, List<String>>>()
+    private val deleted = mutableListOf<Pair<List<MessageKey>, Boolean>>()
     private val back = BackDispatcher()
     private val lifecycle = LifecycleRegistry()
     private val outputs = mutableListOf<ChatComponent.Output>()
