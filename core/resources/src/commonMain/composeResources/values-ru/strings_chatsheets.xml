@@ -4,6 +4,7 @@
 
     <!-- Меню чата -->
     <string name="chatsheet_menu_view_profile">Открыть профиль</string>
+    <string name="chatsheet_menu_search">Поиск</string>
     <string name="chatsheet_menu_mute">Без звука</string>
     <string name="chatsheet_menu_unmute">Включить звук</string>
     <string name="chatsheet_menu_clear_history">Очистить историю на этом телефоне</string>

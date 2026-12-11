@@ -35,6 +35,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,7 +75,8 @@ import org.jetbrains.compose.resources.stringResource
  * The floating composer: Attach (when [Composer.canAttach]), the field (reply preview above the text, byte
  * counter below it), and Send while there is text, else the mic. Placeholder "Message (goes to Outbox)" while
  * the peer is out of range. [micModifier] goes on the mic when voice is available: the hold gesture
- * (VoiceRecorder.kt) starts there.
+ * (VoiceRecorder.kt) starts there. With a hardware keyboard, Ctrl+Enter (Cmd+Enter on an iPad) sends when Send
+ * could; a plain Enter stays a new line, as on the phone.
  */
 @Composable
 internal fun ChatComposer(
@@ -102,6 +111,11 @@ internal fun ChatComposer(
                 onValueChange = onTextChange,
                 placeholder = stringResource(if (composer.toOutbox) Res.string.chat_composer_outbox else Res.string.composer_hint),
                 accessibilityLabel = stringResource(Res.string.chat_composer_label, peerName),
+                textFieldModifier = Modifier.onPreviewKeyEvent { event ->
+                    if (!event.isSendShortcut()) return@onPreviewKeyEvent false
+                    if (composer.canSend) onSendClick()
+                    true
+                },
                 leading = if (composer.canAttach) {
                     {
                         IconButton(onClick = onAttachClick) {
@@ -129,6 +143,10 @@ internal fun ChatComposer(
         },
     )
 }
+
+/** Ctrl+Enter or Cmd+Enter, on key down. */
+internal fun KeyEvent.isSendShortcut(): Boolean =
+    type == KeyEventType.KeyDown && (key == Key.Enter || key == Key.NumPadEnter) && (isCtrlPressed || isMetaPressed)
 
 /**
  * Send (filled) while there is text, the mic (tonal) otherwise. The mic leaves with fast effects to 60 %, Send

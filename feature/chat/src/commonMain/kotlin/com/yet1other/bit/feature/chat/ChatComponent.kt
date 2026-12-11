@@ -38,6 +38,8 @@ import com.yet1other.bit.feature.chat.voice.VoiceRecorderComponent
  * - After the beta (ADR-017): voice messages and the recorder ([recorderSlot]); today the mic shows disabled
  *   with "Not available yet" ([Voice.NotAvailable]).
  *
+ * Search in the chat ([Model.search]) works on the messages on this phone; it needs nothing from the peer.
+ *
  * Overlays are child components in slots: [menuSlot] (long press, chat menu), [sheetSlot], [dialogSlot] and
  * [recorderSlot] (the recorder replaces the composer row while the mic is held or locked).
  */
@@ -110,6 +112,18 @@ interface ChatComponent {
      */
     fun onSelectionActionClicked(action: SelectionAction)
 
+    /** The search field changed ([Model.search]); the newest message that holds the text becomes current. */
+    fun onSearchQueryChanged(query: String)
+
+    /** Up in the search bar: the older match. Only when [Search.canGoOlder]. */
+    fun onSearchOlderClicked()
+
+    /** Down in the search bar: the newer match. Only when [Search.canGoNewer]. */
+    fun onSearchNewerClicked()
+
+    /** Close in the search bar (or back): the top bar returns. */
+    fun onSearchClosed()
+
     data class Model(
         val peer: Peer,
         val reach: Reach,
@@ -124,6 +138,23 @@ interface ChatComponent {
         val composer: Composer,
         /** Selection mode: the selection bar replaces the top bar. Null when not selecting. */
         val selection: Selection?,
+        /**
+         * Search in this chat (Telegram's "Search" in the chat menu): the search bar replaces the top bar while
+         * not selecting. The current match is the message with [Item.Message.highlighted]. Null when closed.
+         */
+        val search: Search? = null,
+    )
+
+    /**
+     * [count] messages hold [query]; [position] is the current one counted from the newest ("1 of 3"), 0 when
+     * nothing matches. Matches are whole text messages, case ignored.
+     */
+    data class Search(
+        val query: String,
+        val count: Int,
+        val position: Int,
+        val canGoOlder: Boolean,
+        val canGoNewer: Boolean,
     )
 
     data class Peer(

@@ -258,7 +258,10 @@ private fun rememberGestureLabels(): GestureLabels {
     return remember(haptics, reply, actions) { GestureLabels(haptics, reply, actions) }
 }
 
-/** Long press with a haptic opens the message menu; screen readers get [description], Reply and the actions. */
+/**
+ * Tap opens the message menu, as in the 1:1 chat and Telegram; long press with a haptic does too, since Live has
+ * no selection mode. Screen readers get [description], Reply and the actions.
+ */
 private fun Modifier.messageGestures(
     key: MessageKey,
     description: String,
@@ -268,6 +271,7 @@ private fun Modifier.messageGestures(
 ): Modifier = this
     .pointerInput(key) {
         detectTapGestures(
+            onTap = { onLongPressed(key) },
             onLongPress = {
                 labels.haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onLongPressed(key)
@@ -277,6 +281,10 @@ private fun Modifier.messageGestures(
     .clearAndSetSemantics {
         contentDescription = description
         customActions = listOf(CustomAccessibilityAction(labels.reply) { onSwipedToReply(key); true })
+        onClick(label = labels.actions) {
+            onLongPressed(key)
+            true
+        }
         onLongClick(label = labels.actions) {
             onLongPressed(key)
             true

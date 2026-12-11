@@ -4,6 +4,7 @@ import com.yet1other.bit.domain.chat.ChatMessage
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
 import com.yet1other.bit.domain.chat.MessageText
+import com.yet1other.bit.feature.chat.ChatComponent
 import com.yet1other.bit.feature.chat.ChatComponent.Body
 import com.yet1other.bit.feature.chat.ChatComponent.Composer
 import com.yet1other.bit.feature.chat.ChatComponent.Counter
@@ -20,6 +21,7 @@ import com.yet1other.bit.feature.chat.ChatComponent.Transport
 import com.yet1other.bit.feature.chat.ChatComponent.Voice
 import com.yet1other.bit.feature.chat.PeerName
 import com.yet1other.bit.feature.chat.store.ChatStore
+import com.yet1other.bit.feature.chat.store.searchMatches
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -45,7 +47,7 @@ internal fun ChatStore.State.toModel(zone: TimeZone, now: Instant): Model {
         transport = if (nearby) Transport.Bluetooth else null,
         noPeers = false,
         canReply = false,
-        items = itemsOf(messages, selection, zone, now.toLocalDateTime(zone).date),
+        items = itemsOf(messages, selection, search?.current, zone, now.toLocalDateTime(zone).date),
         composer = Composer(
             text = text,
             canSend = !committing && MessageText.normalize(text) != null,
@@ -57,10 +59,30 @@ internal fun ChatStore.State.toModel(zone: TimeZone, now: Instant): Model {
             blocked = false,
         ),
         selection = selectionOf(messages, selection),
+        search = search?.let { searchOf(messages, it) },
     )
 }
 
-private fun itemsOf(messages: List<ChatMessage>, selection: Set<MessageKey>, zone: TimeZone, today: LocalDate): List<Item> {
+/** "1 of 3" counts from the newest match, as Telegram does; up goes to older matches. */
+private fun searchOf(messages: List<ChatMessage>, search: ChatStore.Search): ChatComponent.Search {
+    val matches = searchMatches(messages, search.query)
+    val index = matches.indexOf(search.current)
+    return ChatComponent.Search(
+        query = search.query,
+        count = matches.size,
+        position = if (index < 0) 0 else matches.size - index,
+        canGoOlder = index > 0,
+        canGoNewer = index >= 0 && index < matches.lastIndex,
+    )
+}
+
+private fun itemsOf(
+    messages: List<ChatMessage>,
+    selection: Set<MessageKey>,
+    match: MessageKey?,
+    zone: TimeZone,
+    today: LocalDate,
+): List<Item> {
     val items = ArrayList<Item>(messages.size + 4)
     var day: LocalDate? = null
     for ((index, message) in messages.withIndex()) {
@@ -79,6 +101,8 @@ private fun itemsOf(messages: List<ChatMessage>, selection: Set<MessageKey>, zon
             // Under the last of a run of queued messages (Chat.dc.html "out-of-range", "no-peers").
             note = Note.Queued(failsInHours = null).takeIf { message.isQueued() && next?.isQueued() != true },
             selected = message.key in selection,
+            // The current search match: outlined, and the list scrolls to it.
+            highlighted = message.key == match,
         )
     }
     return joinRuns(items)

@@ -30,7 +30,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The chat's more-options menu (Chat.dc.html "menu", "muted-menu"): View profile, Mute or Unmute, Clear history on
+ * The chat's more-options menu (Chat.dc.html "menu", "muted-menu"): View profile, Search, Mute or Unmute, Clear history on
  * this phone (error colour), Block. An M3 menu on surface-container-high with large corners, at least 248 dp wide.
  *
  * It is a [DropdownMenu], so it opens under its parent's bounds: call it inside the Box that holds the More button.
@@ -71,6 +71,7 @@ internal fun ChatMenu(component: ChatMenuComponent, modifier: Modifier = Modifie
 private val ChatMenuItem.label: StringResource
     get() = when (this) {
         ChatMenuItem.ViewProfile -> Res.string.chatsheet_menu_view_profile
+        ChatMenuItem.Search -> Res.string.chatsheet_menu_search
         ChatMenuItem.Mute -> Res.string.chatsheet_menu_mute
         ChatMenuItem.Unmute -> Res.string.chatsheet_menu_unmute
         ChatMenuItem.ClearHistory -> Res.string.chatsheet_menu_clear_history
@@ -80,6 +81,7 @@ private val ChatMenuItem.label: StringResource
 private val ChatMenuItem.icon: DrawableResource
     get() = when (this) {
         ChatMenuItem.ViewProfile -> Res.drawable.ic_person
+        ChatMenuItem.Search -> Res.drawable.ic_search
         ChatMenuItem.Mute -> Res.drawable.ic_notifications_off
         ChatMenuItem.Unmute -> Res.drawable.ic_notifications_active
         ChatMenuItem.ClearHistory -> Res.drawable.ic_delete_sweep

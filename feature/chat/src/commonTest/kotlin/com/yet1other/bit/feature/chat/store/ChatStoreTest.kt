@@ -47,13 +47,14 @@ class ChatStoreTest {
             return commit.await()
         }
     }
+    private val drafts = ChatDrafts()
     private lateinit var store: ChatStore
 
     @BeforeTest
     fun setUp() {
         isAssertOnMainThreadEnabled = false
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        store = ChatStoreFactory(DefaultStoreFactory(), repository).create(ChatId(1))
+        store = storeFor(ChatId(1))
     }
 
     @AfterTest
@@ -86,6 +87,51 @@ class ChatStoreTest {
 
         assertEquals("hello", store.state.text)
         assertTrue(store.state.toModel(TimeZone.UTC, NOW).composer.canSend)
+    }
+
+    @Test
+    fun theDraftIsThereWhenTheChatOpensAgain() {
+        store.accept(ChatStore.Intent.ChangeText("half a sent"))
+        store.dispose()
+
+        store = storeFor(ChatId(1))
+
+        assertEquals("half a sent", store.state.text)
+    }
+
+    @Test
+    fun eachChatKeepsItsOwnDraft() {
+        store.accept(ChatStore.Intent.ChangeText("to one"))
+
+        val other = storeFor(ChatId(2))
+        other.accept(ChatStore.Intent.ChangeText("to two"))
+        other.dispose()
+
+        assertEquals("to one", drafts[ChatId(1)])
+        assertEquals("to two", drafts[ChatId(2)])
+    }
+
+    @Test
+    fun aSentTextDoesNotComeBackAsADraftEvenIfTheChatClosesMidCommit() {
+        store.accept(ChatStore.Intent.ChangeText("hello"))
+        store.accept(ChatStore.Intent.Send)
+        store.dispose()
+
+        store = storeFor(ChatId(1))
+
+        assertEquals("", store.state.text)
+    }
+
+    @Test
+    fun aFailedCommitKeepsTheDraftForNextTime() {
+        store.accept(ChatStore.Intent.ChangeText("hello"))
+        store.accept(ChatStore.Intent.Send)
+        commit.complete(SendResult.NoSuchChat)
+        store.dispose()
+
+        store = storeFor(ChatId(1))
+
+        assertEquals("hello", store.state.text)
     }
 
     @Test
@@ -178,6 +224,47 @@ class ChatStoreTest {
 
         assertEquals("draft", store.state.text)
     }
+
+    @Test
+    fun aQueryBeforeTheSearchIsOpenIsIgnored() {
+        messages.value = listOf(message("a", "gate"))
+
+        store.accept(ChatStore.Intent.ChangeQuery("gate"))
+
+        assertNull(store.state.search)
+    }
+
+    @Test
+    fun theCurrentMatchStaysWhenMessagesArriveAndMovesWhenItIsGone() {
+        messages.value = listOf(message("a", "north gate"), message("b", "east gate"), message("c", "tent"))
+        store.accept(ChatStore.Intent.OpenSearch)
+        store.accept(ChatStore.Intent.ChangeQuery("GATE"))
+        store.accept(ChatStore.Intent.SearchOlder)
+        assertEquals(MessageKey("a"), store.state.search?.current)
+
+        messages.value = messages.value + message("d", "the gate again")
+        assertEquals(MessageKey("a"), store.state.search?.current, "a new match does not move the view")
+        assertEquals(3, store.state.toModel(TimeZone.UTC, NOW).search?.count)
+        assertEquals(3, store.state.toModel(TimeZone.UTC, NOW).search?.position)
+
+        messages.value = messages.value.filter { it.key != MessageKey("a") }
+        assertEquals(MessageKey("d"), store.state.search?.current, "the newest match takes a gone one's place")
+    }
+
+    @Test
+    fun theSearchKeepsTheDraft() {
+        messages.value = listOf(message("a", "hi"))
+        store.accept(ChatStore.Intent.ChangeText("draft"))
+
+        store.accept(ChatStore.Intent.OpenSearch)
+        store.accept(ChatStore.Intent.ChangeQuery("hi"))
+        store.accept(ChatStore.Intent.CloseSearch)
+
+        assertEquals("draft", store.state.text)
+        assertNull(store.state.search)
+    }
+
+    private fun storeFor(chat: ChatId): ChatStore = ChatStoreFactory(DefaultStoreFactory(), repository, drafts).create(chat)
 
     private fun message(key: String, text: String) =
         ChatMessage(MessageKey(key), text, mine = true, status = DeliveryStatus.Sent, at = NOW)

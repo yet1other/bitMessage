@@ -15,6 +15,7 @@ class PreviewChatMenuComponent(
         ChatMenuComponent.Model(
             listOf(
                 ChatMenuItem.ViewProfile,
+                ChatMenuItem.Search,
                 if (muted) ChatMenuItem.Unmute else ChatMenuItem.Mute,
                 ChatMenuItem.ClearHistory,
                 ChatMenuItem.Block,

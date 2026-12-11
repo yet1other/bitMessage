@@ -16,6 +16,20 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
 
         /** Ends selection mode. */
         data object ClearSelection : Intent
+
+        /** Opens the search in this chat with an empty query; ends selection mode. */
+        data object OpenSearch : Intent
+
+        /** The newest message that holds [query] becomes the current match. */
+        data class ChangeQuery(val query: String) : Intent
+
+        /** The match before the current one (up in the list). */
+        data object SearchOlder : Intent
+
+        /** The match after the current one (down in the list). */
+        data object SearchNewer : Intent
+
+        data object CloseSearch : Intent
     }
 
     data class State(
@@ -26,7 +40,12 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
         val committing: Boolean = false,
         /** Selection mode while not empty. Only keys of [messages]. */
         val selection: Set<MessageKey> = emptySet(),
+        /** Searching in this chat; null when the search is closed. */
+        val search: Search? = null,
     )
+
+    /** [current]: the match the list shows; null when nothing matches [query]. */
+    data class Search(val query: String = "", val current: MessageKey? = null)
 
     sealed interface Action {
         data object Observe : Action
@@ -39,5 +58,6 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
         data class Committing(val on: Boolean) : Msg
         data class SelectionToggled(val key: MessageKey) : Msg
         data object SelectionCleared : Msg
+        data class SearchChanged(val search: Search?) : Msg
     }
 }

@@ -6,6 +6,7 @@ import com.arkivanov.mvikotlin.core.store.Store
 import com.arkivanov.mvikotlin.core.store.StoreFactory
 import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineExecutor
 import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.domain.chat.ChatMessage
 import com.yet1other.bit.domain.chat.ChatRepository
 import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.domain.chat.SendResult
@@ -16,11 +17,12 @@ import kotlinx.coroutines.launch
 internal class ChatStoreFactory(
     private val storeFactory: StoreFactory,
     private val chats: ChatRepository,
+    private val drafts: ChatDrafts,
 ) {
     fun create(chat: ChatId): ChatStore =
         object : ChatStore, Store<ChatStore.Intent, ChatStore.State, Nothing> by storeFactory.create(
             name = "ChatStore",
-            initialState = ChatStore.State(),
+            initialState = ChatStore.State(text = drafts[chat]),
             bootstrapper = SimpleBootstrapper(ChatStore.Action.Observe),
             executorFactory = { ExecutorImpl(chat) },
             reducer = ReducerImpl,
@@ -40,12 +42,43 @@ internal class ChatStoreFactory(
 
         override fun executeIntent(intent: ChatStore.Intent) {
             when (intent) {
-                is ChatStore.Intent.ChangeText -> dispatch(ChatStore.Msg.TextChanged(intent.text))
+                is ChatStore.Intent.ChangeText -> changeText(intent.text)
                 ChatStore.Intent.Send -> send()
                 is ChatStore.Intent.ToggleSelection ->
                     if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.SelectionToggled(intent.key))
                 ChatStore.Intent.ClearSelection -> dispatch(ChatStore.Msg.SelectionCleared)
+                ChatStore.Intent.OpenSearch -> {
+                    dispatch(ChatStore.Msg.SelectionCleared)
+                    if (state().search == null) dispatch(ChatStore.Msg.SearchChanged(ChatStore.Search()))
+                }
+                is ChatStore.Intent.ChangeQuery -> changeQuery(intent.query)
+                ChatStore.Intent.SearchOlder -> stepSearch(-1)
+                ChatStore.Intent.SearchNewer -> stepSearch(+1)
+                ChatStore.Intent.CloseSearch -> dispatch(ChatStore.Msg.SearchChanged(null))
             }
+        }
+
+        /** The draft follows every change, so leaving the chat keeps it. */
+        private fun changeText(text: String) {
+            drafts[chat] = text
+            dispatch(ChatStore.Msg.TextChanged(text))
+        }
+
+        /** Telegram: the newest match is shown first. */
+        private fun changeQuery(query: String) {
+            if (state().search == null) return
+            val newest = searchMatches(state().messages, query).lastOrNull()
+            dispatch(ChatStore.Msg.SearchChanged(ChatStore.Search(query, newest)))
+        }
+
+        /** [step] -1 goes to the older match, +1 to the newer one; nothing past either end. */
+        private fun stepSearch(step: Int) {
+            val search = state().search ?: return
+            val matches = searchMatches(state().messages, search.query)
+            val index = matches.indexOf(search.current)
+            if (index < 0) return
+            val next = matches.getOrNull(index + step) ?: return
+            dispatch(ChatStore.Msg.SearchChanged(search.copy(current = next)))
         }
 
         private fun send() {
@@ -53,10 +86,17 @@ internal class ChatStoreFactory(
             if (state.committing || MessageText.normalize(state.text) == null) return
             val draft = state.text
             dispatch(ChatStore.Msg.Committing(true))
+            // The kept draft goes now: leaving the chat mid-commit cancels this scope, and the sent text must not
+            // come back as a draft. A failed commit puts it back below.
+            drafts[chat] = ""
             scope.launch {
                 val result = chats.sendText(chat, draft)
-                // Cleared only after the commit, and only if nobody typed meanwhile.
-                if (result == SendResult.Committed && state().text == draft) dispatch(ChatStore.Msg.TextChanged(""))
+                // The composer clears only after the commit, and only if nobody typed meanwhile.
+                if (result == SendResult.Committed) {
+                    if (state().text == draft) dispatch(ChatStore.Msg.TextChanged(""))
+                } else {
+                    drafts[chat] = state().text
+                }
                 dispatch(ChatStore.Msg.Committing(false))
             }
         }
@@ -69,13 +109,24 @@ internal class ChatStoreFactory(
                 is ChatStore.Msg.MessagesLoaded -> {
                     // A selected message that is gone leaves the selection.
                     val keys = msg.messages.mapTo(HashSet()) { it.key }
-                    copy(messages = msg.messages, selection = selection.filterTo(LinkedHashSet()) { it in keys })
+                    copy(
+                        messages = msg.messages,
+                        selection = selection.filterTo(LinkedHashSet()) { it in keys },
+                        search = search?.followed(msg.messages),
+                    )
                 }
                 is ChatStore.Msg.TextChanged -> copy(text = msg.text)
                 is ChatStore.Msg.Committing -> copy(committing = msg.on)
                 is ChatStore.Msg.SelectionToggled ->
                     copy(selection = if (msg.key in selection) selection - msg.key else selection + msg.key)
                 ChatStore.Msg.SelectionCleared -> copy(selection = emptySet())
+                is ChatStore.Msg.SearchChanged -> copy(search = msg.search)
             }
+
+        /** The current match stays while it still matches; otherwise the newest match takes its place. */
+        private fun ChatStore.Search.followed(messages: List<ChatMessage>): ChatStore.Search {
+            val matches = searchMatches(messages, query)
+            return if (current != null && current in matches) this else copy(current = matches.lastOrNull())
+        }
     }
 }

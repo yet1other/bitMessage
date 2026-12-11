@@ -196,4 +196,17 @@
     <string name="chat_rec_pause">Пауза</string>
     <string name="chat_rec_record_more">Дописать</string>
     <string name="chat_rec_review">Запись, %1$s. Готово к отправке</string>
+    <string name="chat_search_hint">Поиск сообщений</string>
+    <string name="chat_search_close">Закрыть поиск</string>
+    <string name="chat_search_older">Более раннее совпадение</string>
+    <string name="chat_search_newer">Более позднее совпадение</string>
+    <string name="chat_search_position">%1$d из %2$d</string>
+    <string name="chat_search_none">Ничего не найдено</string>
+    <plurals name="chat_scroll_latest_new">
+        <item quantity="one">К последнему сообщению, %1$d новое</item>
+        <item quantity="few">К последнему сообщению, %1$d новых</item>
+        <item quantity="many">К последнему сообщению, %1$d новых</item>
+        <item quantity="other">К последнему сообщению, %1$d нового</item>
+    </plurals>
+    <string name="chat_action_open_link">Открыть %1$s</string>
 </resources>
