@@ -265,12 +265,17 @@ class MessageDaoTest {
         chats.ensurePrivateChat(stranger, 1)
         messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "a", 10, 999, MessageStatus.SENDING))
 
-        assertTrue(messages.applyPeerReactions(PeerReactions(id(30), id(1), peer, version = 5, emoji = listOf("❤️"), receivedAtMs = 20)))
-        assertFalse(
+        assertEquals(
+            PeerReactionsResult.Applied,
+            messages.applyPeerReactions(PeerReactions(id(30), id(1), peer, version = 5, emoji = listOf("❤️"), receivedAtMs = 20)),
+        )
+        assertEquals(
+            PeerReactionsResult.Ignored,
             messages.applyPeerReactions(PeerReactions(id(31), id(1), peer, version = 4, emoji = listOf("😂"), receivedAtMs = 21)),
             "an older set that arrived late",
         )
-        assertFalse(
+        assertEquals(
+            PeerReactionsResult.Ignored,
             messages.applyPeerReactions(PeerReactions(id(32), id(1), stranger, version = 9, emoji = listOf("👎"), receivedAtMs = 22)),
             "a message outside the stranger's chat",
         )
@@ -281,8 +286,33 @@ class MessageDaoTest {
         assertEquals(listOf(id(30), id(31)).map { it.toList() }, messages.pendingAcks(peer).map { it.toList() })
         assertEquals(listOf(id(32).toList()), messages.pendingAcks(stranger).map { it.toList() })
 
-        assertTrue(messages.applyPeerReactions(PeerReactions(id(33), id(1), peer, version = 6, emoji = emptyList(), receivedAtMs = 23)))
+        assertEquals(
+            PeerReactionsResult.Applied,
+            messages.applyPeerReactions(PeerReactions(id(33), id(1), peer, version = 6, emoji = emptyList(), receivedAtMs = 23)),
+        )
         assertEquals(emptyList(), messages.reactions(chat).first(), "an empty set removes them")
+    }
+
+    @Test
+    fun aReactionToAMessageNotHereYetSaysSoUnlessTheMessageWasDeletedHere() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        val early = PeerReactions(id(40), id(2), peer, version = 1, emoji = listOf("👍"), receivedAtMs = 30)
+        assertEquals(PeerReactionsResult.NoMessage, messages.applyPeerReactions(early))
+        assertEquals(listOf(id(40).toList()), messages.pendingAcks(peer).map { it.toList() }, "acked all the same")
+
+        messages.insertIncoming(NewIncomingFrom(peer, chat, 2))
+        messages.deletePendingAcks(peer, listOf(id(2), id(40)))
+        assertEquals(PeerReactionsResult.Applied, messages.applyPeerReactions(early, oweAck = false), "tried again once it came")
+        assertEquals(emptyList(), messages.pendingAcks(peer), "no second ack owed")
+        assertEquals(listOf("👍"), messages.reactions(chat).first().map { it.emoji })
+
+        messages.deleteOnThisPhone(listOf(id(2)), nowMs = 40)
+        assertEquals(
+            PeerReactionsResult.Ignored,
+            messages.applyPeerReactions(PeerReactions(id(41), id(2), peer, version = 2, emoji = listOf("😂"), receivedAtMs = 41)),
+            "deleted here: not worth waiting for",
+        )
     }
 
     private fun NewIncomingFrom(sender: ByteArray, chat: Long, n: Int, seq: Long = n.toLong()) =

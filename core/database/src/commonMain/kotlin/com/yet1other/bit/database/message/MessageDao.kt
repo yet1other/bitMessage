@@ -89,6 +89,17 @@ class PeerReactions(
     val receivedAtMs: Long,
 )
 
+/** What became of a peer's reaction set. */
+enum class PeerReactionsResult {
+    Applied,
+
+    /** An older version, or a message outside that peer's private chat or deleted on this phone. */
+    Ignored,
+
+    /** The target is not on this phone (yet). */
+    NoMessage,
+}
+
 /**
  * Delete for everyone: this phone's own messages in one private chat. [newEventId] gives the id of each DELETE event
  * queued (one per [MAX_DELETE_TARGETS] targets).
@@ -176,11 +187,12 @@ interface MessageDao {
     suspend fun setOwnReactions(set: OwnReactions, encode: (version: Long) -> ByteArray): OwnReactionsResult
 
     /**
-     * A peer's set, atomically with the ack it is owed (always owed, so a resend stops even when the set is not
-     * used). Used only for a message in that peer's private chat and a version above the one stored. Returns
-     * whether it was used.
+     * A peer's set, atomically with the ack it is owed ([oweAck]: always, so a resend stops even when the set is
+     * not used; false when the set was acked already, on an earlier try). Used only for a message in that peer's
+     * private chat and a version above the one stored. [PeerReactionsResult.NoMessage]: the target is not on this
+     * phone and was not deleted here, so the caller may try again once it arrives.
      */
-    suspend fun applyPeerReactions(set: PeerReactions): Boolean
+    suspend fun applyPeerReactions(set: PeerReactions, oweAck: Boolean = true): PeerReactionsResult
 
     /**
      * Deletes this phone's own messages on both phones, atomically: the rows and their reactions go, open Outbox
@@ -356,17 +368,22 @@ internal class DefaultMessageDao(
             }
         }
 
-    override suspend fun applyPeerReactions(set: PeerReactions): Boolean = withContext(dispatchers.io) {
-        database.transactionWithResult {
-            outbox.insertPendingAck(set.eventId, set.reactor, set.receivedAtMs)
-            if (set.reactor.isEmpty()) return@transactionWithResult false
-            if (reactions.countInPrivateChat(set.target, set.reactor).awaitAsOne() == 0L) return@transactionWithResult false
-            val last = reactions.setOf(set.target, set.reactor).awaitAsOneOrNull()
-            if (last != null && last.version >= set.version) return@transactionWithResult false
-            write(set.target, set.reactor, set.emoji, set.version, set.eventId)
-            true
+    override suspend fun applyPeerReactions(set: PeerReactions, oweAck: Boolean): PeerReactionsResult =
+        withContext(dispatchers.io) {
+            database.transactionWithResult {
+                if (oweAck) outbox.insertPendingAck(set.eventId, set.reactor, set.receivedAtMs)
+                if (set.reactor.isEmpty()) return@transactionWithResult PeerReactionsResult.Ignored
+                if (reactions.countInPrivateChat(set.target, set.reactor).awaitAsOne() == 0L) {
+                    val here = messages.messageForDelete(set.target).awaitAsOneOrNull() != null
+                    val deletedHere = deleted.countTombstones(set.target, set.reactor).awaitAsOne() > 0
+                    return@transactionWithResult if (here || deletedHere) PeerReactionsResult.Ignored else PeerReactionsResult.NoMessage
+                }
+                val last = reactions.setOf(set.target, set.reactor).awaitAsOneOrNull()
+                if (last != null && last.version >= set.version) return@transactionWithResult PeerReactionsResult.Ignored
+                write(set.target, set.reactor, set.emoji, set.version, set.eventId)
+                PeerReactionsResult.Applied
+            }
         }
-    }
 
     override suspend fun deleteForEveryone(delete: OwnDelete, encode: (eventId: ByteArray, targets: List<ByteArray>) -> ByteArray): DeleteResult =
         withContext(dispatchers.io) {
