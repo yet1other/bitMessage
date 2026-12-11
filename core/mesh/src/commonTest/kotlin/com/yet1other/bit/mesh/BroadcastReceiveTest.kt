@@ -13,6 +13,7 @@ import com.yet1other.bit.transport.PeerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -161,12 +162,14 @@ class BroadcastReceiveTest {
     }
 
     @Test
-    fun aLiveMessageFromASenderWithoutAnAnnounceIsDroppedAsUnknownSigner() = runTest(UnconfinedTestDispatcher()) {
+    fun aLiveMessageFromASenderWithoutAnAnnounceIsDroppedAsUnknownSignerAfterTheHold() = runTest(UnconfinedTestDispatcher()) {
         val (_, live) = alexSends(alexAnnounce, hello)
         val link = myLinks.ready(1, alex.self)
         val mine = backgroundScope.phone(me, myLinks)
 
         myLinks.deliver(link, live)
+        assertEquals(0, mine.router.counters.value.unknownSignerDrops, "held, not dropped yet")
+        advanceTimeBy(AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS + 1)
 
         assertEquals(1, mine.router.counters.value.unknownSignerDrops)
         assertTrue(mine.got.isEmpty())

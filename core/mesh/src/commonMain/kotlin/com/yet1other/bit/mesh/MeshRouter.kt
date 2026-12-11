@@ -64,6 +64,34 @@ interface MeshRouter {
      */
     fun broadcast(payload: SignedBroadcast): BroadcastResult =
         throw UnsupportedOperationException("this MeshRouter does not broadcast")
+
+    /**
+     * Our current ANNOUNCE (ADR-033 §5, §7): what [announceOn] sends and what answers an ANNOUNCE_REQUEST for our
+     * `PeerId`. [broadcast] of an [Announce] sets it too. Messaging owns the schedule and the persisted sequence:
+     * [announceOn] each new Ready link at once, and [broadcast] every [AnnounceTiming.ANNOUNCE_INTERVAL_MS]. Its keys
+     * must be ours. The default (for test doubles of other modules) throws.
+     */
+    fun setAnnounce(announce: Announce): Unit = throw UnsupportedOperationException("this MeshRouter does not announce")
+
+    /**
+     * Sends the current announce on [link] only (a new Ready link, ADR-033 §5). NoNeighbors if the link is not
+     * Ready. Throws [IllegalStateException] before [setAnnounce]. The default (for test doubles) throws.
+     */
+    fun announceOn(link: LinkId): BroadcastResult = throw UnsupportedOperationException("this MeshRouter does not announce")
+}
+
+/** ADR-033 timing, in one place. Messaging reads [ANNOUNCE_INTERVAL_MS] for its schedule. */
+object AnnounceTiming {
+    /** Our ANNOUNCE on every Ready link this often (§5; §8.6 "Normal, foreground"; phase 3 profiles replace it here). */
+    const val ANNOUNCE_INTERVAL_MS = 15_000L
+
+    /** A LIVE_MESSAGE from an unknown signer waits this long for its sender's announce (§6). */
+    const val UNKNOWN_SIGNER_HOLD_MS = 5_000L
+    const val MAX_HELD = 64
+    const val MAX_HELD_PER_SENDER = 8
+
+    /** At most one answer to ANNOUNCE_REQUEST per link this often (§7). */
+    const val ANSWER_SPACING_MS = 2_000L
 }
 
 sealed interface BroadcastResult {
@@ -158,8 +186,15 @@ data class MeshCounters(
     val badSignatureDrops: Long = 0,
     /** `stale_announce_drops`: a verified ANNOUNCE with a lower sequence than the one kept for its sender (ADR-033 §2). */
     val staleAnnounceDrops: Long = 0,
-    /** A LIVE_MESSAGE from a sender with no verified ANNOUNCE yet (nothing to check it with), or no verifier. */
+    /**
+     * `unknown_signer_drops`: a LIVE_MESSAGE whose sender's announce was not accepted within the 5 s hold, or that
+     * found the hold full (ADR-033 §6), or a router with no verifier or gate.
+     */
     val unknownSignerDrops: Long = 0,
+    /** ANNOUNCE_REQUESTs we sent for held live messages (ADR-033 §6). */
+    val announceRequestsSent: Long = 0,
+    /** ANNOUNCE_REQUESTs for our `PeerId` we answered with our announce (ADR-033 §7). */
+    val announceRequestsAnswered: Long = 0,
     val versionDrops: Long = 0,
     val clockSkewDrops: Long = 0,
     /** Bad header or payload, a signed payload that does not decode, or a broadcast-only type with a recipient. */

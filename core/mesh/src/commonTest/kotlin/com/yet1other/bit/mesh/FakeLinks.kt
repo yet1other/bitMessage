@@ -1,5 +1,6 @@
 package com.yet1other.bit.mesh
 
+import com.yet1other.bit.transport.AnnounceRequest
 import com.yet1other.bit.transport.Bearer
 import com.yet1other.bit.transport.Channel
 import com.yet1other.bit.transport.HopAck
@@ -35,11 +36,27 @@ class FakeLinks(self: PeerId) : LinkManager {
 
     val sent = mutableListOf<Sent>()
 
+    /** ANNOUNCE_REQUESTs the router sent: (link, peer). */
+    val announceRequestsSent = mutableListOf<Pair<LinkId, PeerId>>()
+    private val announceRequestFlow = MutableSharedFlow<AnnounceRequest>()
+    override val announceRequests: Flow<AnnounceRequest> = announceRequestFlow
+
+    /** The neighbor on [link] asks for the announce of [peer]. */
+    suspend fun requestAnnounce(link: LinkId, peer: PeerId) = announceRequestFlow.emit(AnnounceRequest(link, peer))
+
+    override fun sendAnnounceRequest(link: LinkId, peerId: PeerId): SendResult {
+        if (link !in links.value) return SendResult.LinkGone
+        announceRequestsSent += link to peerId
+        return SendResult.Queued
+    }
+
     /** Links whose queue answers QueueFull. */
     var full: Set<LinkId> = emptySet()
 
     /** Called for every frame queued: lets two fakes form a pair of phones. */
     var onSent: (Sent) -> Unit = {}
+
+    fun gone(link: LinkId) = links.update { it - link }
 
     fun ready(id: Long, neighbor: PeerId): LinkId {
         val link = LinkId(id)
