@@ -186,6 +186,12 @@ data class MeshCounters(
      */
     val broadcastBudgetDropsInRange: Long = 0,
     /**
+     * Broadcasts refused because the whole broadcast seen-set is at its hard cap (65 536, review 1.2, T1), in either
+     * pool. Above zero means about 48 short links with throwaway hints within 30 min: memory stays bounded, and
+     * every broadcast waits until entries expire. Counted instead of the two budget counters.
+     */
+    val broadcastSetFullDrops: Long = 0,
+    /**
      * `bad_signature_drops`: a broadcast that is unsigned, whose signature fails, or an ANNOUNCE whose keys do not
      * name its sender (ADR-011, ADR-018).
      */

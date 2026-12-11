@@ -3,6 +3,7 @@ package com.yet1other.bit.mesh
 import com.yet1other.bit.mesh.BroadcastSendTest.Companion.NOW
 import com.yet1other.bit.mesh.BroadcastSendTest.Companion.counting
 import com.yet1other.bit.mesh.wire.Announce
+import com.yet1other.bit.mesh.wire.BroadcastSeenSet
 import com.yet1other.bit.mesh.wire.LiveMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -234,5 +235,35 @@ class BroadcastReplayTest {
 
         assertEquals(0, router.counters.value.broadcastBudgetDropsInRange, "Alex's 8 held messages are not in the in-range pool")
         assertEquals(16_376 + 1 + 8 + 65 + 1, router.counters.value.packetsIn, "everything delivered")
+    }
+
+    @Test
+    fun shortLinksStopAtTheHardCapOfTheSeenSetAndReplaysStayRefused() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, T1, the probe inverted with a small set (capacity 64, 16 per sender, cap 256): short links
+        // with throwaway hints move their entries to the shared pool until the whole set is at its cap.
+        val (alexAnnounce, alexLive) = frames(alex, NOW, announce(alex), live(1))
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val seen = BroadcastSeenSet(capacity = 64, perSender = 16)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate(), seen)
+        links.deliver(link, alexAnnounce)
+
+        var firstThrowawayLive: ByteArray? = null
+        for (t in 0 until 20) { // 20 x 16 offered, 255 room after Alex's announce
+            val throwaway = FakeIdentity(500 + t)
+            val short = links.ready(10L + t, throwaway.self)
+            val sent = frames(throwaway, NOW, announce(throwaway), *Array(15) { live(100_000 * (t + 1) + it) })
+            for (frame in sent) links.deliver(short, frame)
+            if (t == 0) firstThrowawayLive = sent[1]
+            links.gone(short)
+        }
+
+        assertEquals(256, seen.size, "the set stops at its cap")
+        assertEquals(20 * 16 - 255L, router.counters.value.broadcastSetFullDrops)
+        assertEquals(0, router.counters.value.broadcastBudgetDrops + router.counters.value.broadcastBudgetDropsInRange)
+        links.deliver(link, firstThrowawayLive!!)
+        assertEquals(1, router.counters.value.broadcastDedupDrops, "a replay of a moved entry is still a duplicate")
+        links.deliver(link, alexLive)
+        assertEquals(20 * 16 - 255L + 1, router.counters.value.broadcastSetFullDrops, "a neighbour waits too, as designed")
     }
 }

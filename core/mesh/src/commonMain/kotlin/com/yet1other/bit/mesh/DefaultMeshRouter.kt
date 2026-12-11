@@ -66,6 +66,8 @@ class DefaultMeshRouter(
     private val verifier: PacketVerifier? = null,
     /** The protocol side's announce decision (ADR-033 §3); null = every broadcast is dropped unverified. */
     private val gate: AnnounceGate? = null,
+    /** The dedup set of signed broadcasts; tests pass a small one. */
+    private val broadcastSeen: BroadcastSeenSet = BroadcastSeenSet(),
 ) : MeshRouter {
 
     init {
@@ -73,7 +75,6 @@ class DefaultMeshRouter(
     }
 
     private val seen = SeenSet()
-    private val broadcastSeen = BroadcastSeenSet()
     private val assembler = FragmentAssembler()
     private val receivedFlow = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 64)
     private val broadcastFlow = MutableSharedFlow<ReceivedBroadcast>(extraBufferCapacity = 64)
@@ -306,7 +307,7 @@ class DefaultMeshRouter(
         val near = inRange(packet.sender)
         if (!broadcastSeen.hasRoom(packet.sender, near, now)) {
             // Its pool is full, or this sender used its budget: refusing is safe, evicting would let a replay through.
-            budgetDrop(near)
+            budgetDrop(near, now)
             return
         }
         val signature = packet.signature
@@ -376,7 +377,7 @@ class DefaultMeshRouter(
             if (broadcastSeen.contains(h.packet.sender, h.packet.packetId, now)) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             } else if (!broadcastSeen.hasRoom(h.packet.sender, nearNow, now)) {
-                budgetDrop(nearNow)
+                budgetDrop(nearNow, now)
             } else {
                 deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, nearNow, verifier)
             }
@@ -402,9 +403,13 @@ class DefaultMeshRouter(
         deliver(packet, now, near, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
     }
 
-    private fun budgetDrop(inRange: Boolean) = count {
-        if (inRange) copy(broadcastBudgetDropsInRange = broadcastBudgetDropsInRange + 1)
-        else copy(broadcastBudgetDrops = broadcastBudgetDrops + 1)
+    private fun budgetDrop(inRange: Boolean, now: Long) {
+        val full = broadcastSeen.isFull(now)
+        count {
+            if (full) copy(broadcastSetFullDrops = broadcastSetFullDrops + 1)
+            else if (inRange) copy(broadcastBudgetDropsInRange = broadcastBudgetDropsInRange + 1)
+            else copy(broadcastBudgetDrops = broadcastBudgetDrops + 1)
+        }
     }
 
     /** [near]: the sender was in range when the packet was received, computed once per packet (review 1.2, S2). */

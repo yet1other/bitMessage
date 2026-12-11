@@ -89,4 +89,21 @@ class BroadcastSeenSetTest {
         assertTrue(seen.hasRoom(PeerId(2), inRange = false, nowMs = 2), "one moved entry in the shared pool")
         assertTrue(seen.hasRoom(PeerId(2), inRange = true, nowMs = 30 * 60_000L + 2), "the count drops on expiry")
     }
+
+    @Test
+    fun movesIntoTheSharedPoolStopAtTheHardCapOfTheWholeSet() {
+        // Review 1.2, T1: each sender that leaves range moves its entries to the shared pool; the set stops at maxSize.
+        val seen = BroadcastSeenSet(capacity = 2, perSender = 2, maxSize = 4)
+        for (s in 1L..2L) {
+            seen.record(PeerId(s), PacketId(1), inRange = true, nowMs = 0)
+            seen.record(PeerId(s), PacketId(2), inRange = true, nowMs = 0)
+            seen.leftRange(setOf(PeerId(s)))
+        }
+        assertEquals(4, seen.size)
+        assertTrue(seen.isFull(nowMs = 1))
+        assertFalse(seen.hasRoom(PeerId(9), inRange = true, nowMs = 1), "the in-range pool is empty, but the set is full")
+        assertFalse(seen.hasRoom(PeerId(9), inRange = false, nowMs = 1))
+        assertTrue(seen.contains(PeerId(1), PacketId(1), nowMs = 1), "nothing evicted: a replay is a duplicate")
+        assertFalse(seen.isFull(nowMs = 30 * 60_000L), "free again once the entries expire")
+    }
 }

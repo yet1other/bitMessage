@@ -20,6 +20,10 @@ import com.yet1other.bit.transport.PeerId
  *   When a sender leaves range, [leftRange] moves its entries to the shared pool (review 1.2, S2), still kept, so
  *   short links with throwaway hints cannot fill the in-range pool one after another: filling it takes 16 Ready
  *   links at once. The shared pool may then hold more than [capacity]; it refuses until enough entries expire.
+ * - **A hard cap on the whole set** [maxSize] = 4 × [capacity] (review 1.2, T1). The moves above have no other
+ *   bound: each link loss can move up to [perSender] entries, and the in-range pool is free again for the next short
+ *   link. At the cap both pools refuse ([isFull]), which brings back a jam of neighbours too, but only after about
+ *   48 short links within 30 min, and memory stays bounded (65 536 entries, a few MB). Still no eviction: no replay.
  *
  * Time is the monotonic clock. Not thread-safe: the router's coroutine owns it.
  */
@@ -27,7 +31,12 @@ class BroadcastSeenSet(
     private val capacity: Int = 16_384,
     private val perSender: Int = 1_024,
     private val lifetimeMs: Long = 30 * 60_000L,
+    private val maxSize: Int = 4 * capacity,
 ) {
+    init {
+        require(maxSize >= 2 * capacity) { "the cap must hold both pools full" }
+    }
+
     private class Key(val sender: Long, val packetId: Long) {
         override fun equals(other: Any?) = other is Key && sender == other.sender && packetId == other.packetId
         override fun hashCode() = sender.hashCode() * 31 + packetId.hashCode()
@@ -53,7 +62,13 @@ class BroadcastSeenSet(
     fun hasRoom(sender: PeerId, inRange: Boolean, nowMs: Long): Boolean {
         expire(nowMs)
         val pool = if (inRange) inRangeCount else seenAt.size - inRangeCount
-        return pool < capacity && (bySender[sender.value] ?: 0) < perSender
+        return seenAt.size < maxSize && pool < capacity && (bySender[sender.value] ?: 0) < perSender
+    }
+
+    /** True when the whole set is at its hard cap: [hasRoom] is false for every sender in both pools. */
+    fun isFull(nowMs: Long): Boolean {
+        expire(nowMs)
+        return seenAt.size >= maxSize
     }
 
     /** Records a verified broadcast in the pool [inRange] picks. The caller checked [contains] and [hasRoom]. */
