@@ -321,7 +321,7 @@ class MessageDaoTest {
     private fun List<ByteArray>.asLists() = map { it.toList() }.toSet()
 
     @Test
-    fun deleteForEveryoneRemovesOwnMessagesAndQueuesOneEventForWhatMayHaveLeft() = runTest {
+    fun deleteForEveryoneRemovesOwnMessagesAndQueuesOneEventForAllOfThem() = runTest {
         val (chats, messages) = daos()
         val chat = chats.ensurePrivateChat(peer, 1)
         messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "sent", 10, 999, MessageStatus.SENDING))
@@ -343,9 +343,9 @@ class MessageDaoTest {
         assertEquals(3, result.deleted, "the unknown id is skipped")
         assertContentEquals(peer, result.recipient)
         assertEquals(listOf(id(40)).asLists(), result.events.asLists())
-        assertEquals(setOf(id(1), id(3)).toList().asLists(), named.asLists(), "the never-sent message needs no DELETE")
+        assertEquals(listOf(id(1), id(2), id(3)).asLists(), named.asLists(), "a queued one too: its send may be under way")
         assertEquals(listOf(id(1), id(2), id(20)).asLists(), result.cancelled.asLists(), "open entries, the reaction's too")
-        assertContentEquals(byteArrayOf(9, 2), messages.eventToSend(id(40))?.payload)
+        assertContentEquals(byteArrayOf(9, 3), messages.eventToSend(id(40))?.payload)
         assertEquals(listOf("kept"), messages.messages(chat).first().map { it.body })
         assertEquals(emptyList(), messages.reactions(chat).first())
         assertEquals(listOf(id(4), id(40)).asLists(), messages.openOutbox().map { it.message_id }.asLists())
@@ -364,10 +364,11 @@ class MessageDaoTest {
         assertEquals(DeleteResult.NotOwn, messages.deleteForEveryone(OwnDelete(listOf(id(1), id(2)), 20, 999) { id(41) }) { _, _ -> ByteArray(0) })
         assertEquals(2, messages.messages(chat).first().size, "nothing removed")
 
-        val nothingLeft = messages.deleteForEveryone(OwnDelete(listOf(id(1)), 20, 999) { error("no event") }) { _, _ -> error("no event") }
-        assertIs<DeleteResult.Committed>(nothingLeft)
-        assertEquals(null, nothingLeft.recipient, "a queued message is just cancelled")
-        assertEquals(emptyList(), nothingLeft.events)
+        val queued = messages.deleteForEveryone(OwnDelete(listOf(id(1)), 20, 999) { id(42) }) { _, _ -> byteArrayOf(9) }
+        assertIs<DeleteResult.Committed>(queued)
+        assertContentEquals(peer, queued.recipient, "a queued message gets a DELETE too")
+        assertEquals(listOf(id(42)).asLists(), queued.events.asLists())
+        assertEquals(listOf(id(1)).asLists(), queued.cancelled.asLists())
     }
 
     @Test

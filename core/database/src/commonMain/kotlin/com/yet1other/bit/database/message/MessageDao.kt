@@ -393,10 +393,11 @@ internal class DefaultMessageDao(
                     return@transactionWithResult DeleteResult.NotOwn
                 }
                 val recipient = rows.firstOrNull()?.peer_id
-                // Never written to a link: it cannot be on the peer's phone, so it needs no DELETE.
-                val left = rows.filter { it.outbox_state == null || it.outbox_state == "DONE" || (it.outbox_attempts ?: 0) > 0 }
+                // Every one gets a DELETE, even one this phone never wrote to a link: a send already under way when the
+                // user deleted can still reach the peer, and the peer's tombstone makes a DELETE for a message it never
+                // got harmless and keeps that late copy out.
                 val cancelled = rows.flatMap { remove(it.message_id) }
-                val events = if (recipient == null) emptyList() else left.chunked(MAX_DELETE_TARGETS).map { chunk ->
+                val events = if (recipient == null) emptyList() else rows.chunked(MAX_DELETE_TARGETS).map { chunk ->
                     val event = delete.newEventId()
                     outbox.insertEvent(event, recipient, KIND_DELETE, delete.expiresAtMs, encode(event, chunk.map { it.message_id }))
                     event
