@@ -16,6 +16,10 @@ import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
 import com.yet1other.bit.domain.chat.SendResult
+import com.yet1other.bit.domain.identity.IdentityKeysView
+import com.yet1other.bit.domain.identity.IdentityRepository
+import com.yet1other.bit.domain.identity.IdentityState
+import com.yet1other.bit.domain.identity.MyIdentity
 import com.yet1other.bit.feature.chat.dialog.delete.DefaultDeleteMessagesComponentFactory
 import com.yet1other.bit.feature.chat.dialog.delete.DeleteMessagesComponent
 import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
@@ -26,6 +30,9 @@ import com.yet1other.bit.feature.chat.sheet.emoji.DefaultEmojiPickerComponentFac
 import com.yet1other.bit.feature.chat.sheet.emoji.store.EmojiPickerStoreFactory
 import com.yet1other.bit.feature.chat.sheet.info.DefaultMessageInfoComponentFactory
 import com.yet1other.bit.feature.chat.sheet.info.store.MessageInfoStoreFactory
+import com.yet1other.bit.feature.chat.sheet.reactions.DefaultReactionsComponentFactory
+import com.yet1other.bit.feature.chat.sheet.reactions.ReactionsComponent
+import com.yet1other.bit.feature.chat.sheet.reactions.store.ReactionsStoreFactory
 import com.yet1other.bit.feature.chat.store.ChatDrafts
 import com.yet1other.bit.feature.chat.store.ChatStoreFactory
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +69,7 @@ class ChatComponentTest {
                     mine = true,
                     status = DeliveryStatus.Sent,
                     at = at,
-                    reactions = com.yet1other.bit.domain.chat.MessageReactions(emptyList(), listOf("👍"), emptySet()),
+                    reactions = com.yet1other.bit.domain.chat.MessageReactions(listOf("🔥"), listOf("👍"), emptySet()),
                 ),
             ),
         )
@@ -78,6 +85,14 @@ class ChatComponentTest {
             deleted += keys to forEveryone
             return true
         }
+    }
+    private val identity = object : IdentityRepository {
+        override val state = MutableStateFlow<IdentityState>(
+            IdentityState.Ready(MyIdentity("Ruslan", IdentityKeysView("fingerprint", colorIndex = 4, qrText = "qr"))),
+        )
+        override suspend fun prepare(): IdentityKeysView? = null
+        override suspend fun finish(nickname: String) = true
+        override suspend fun rename(nickname: String) = true
     }
     private val reacted = mutableListOf<Pair<MessageKey, List<String>>>()
     private val deleted = mutableListOf<Pair<List<MessageKey>, Boolean>>()
@@ -111,6 +126,7 @@ class ChatComponentTest {
             chatMenu = DefaultChatMenuComponentFactory(),
             messageInfo = DefaultMessageInfoComponentFactory(MessageInfoStoreFactory(storeFactory, repository), wallClock),
             emojiPicker = DefaultEmojiPickerComponentFactory(EmojiPickerStoreFactory(storeFactory)),
+            reactions = DefaultReactionsComponentFactory(ReactionsStoreFactory(storeFactory, repository, identity)),
             deleteMessages = DefaultDeleteMessagesComponentFactory(),
         )(DefaultComponentContext(lifecycle, backHandler = back), ChatId(1)) { outputs += it }
     }
@@ -185,6 +201,47 @@ class ChatComponentTest {
 
         assertNull(chat.sheetSlot.value.child)
         assertTrue(reacted.isEmpty())
+    }
+
+    @Test
+    fun theMoreChipShowsWhoReactedYouFirst() {
+        val chat = chat()
+
+        chat.onMoreReactionsClicked(MessageKey("b"))
+
+        val sheet = assertIs<ChatComponent.Sheet.Reactions>(chat.sheetSlot.value.child?.instance).component
+        val model = sheet.model.value
+        assertEquals(2, model.count)
+        assertEquals(ChatComponent.Body.Text("On my way"), model.body)
+        assertEquals(
+            listOf(
+                ReactionsComponent.Row(mine = true, name = null, initial = "R", colorIndex = 4, emoji = listOf("👍")),
+                ReactionsComponent.Row(
+                    mine = false,
+                    name = PeerName(nickname = null, code = "3F2A"),
+                    initial = "3",
+                    colorIndex = 0x3F % 8,
+                    emoji = listOf("🔥"),
+                ),
+            ),
+            model.rows,
+        )
+    }
+
+    @Test
+    fun whoReactedRemovesYoursAndItsAddOpensThePicker() {
+        val chat = chat()
+        chat.onMoreReactionsClicked(MessageKey("b"))
+        val sheet = assertIs<ChatComponent.Sheet.Reactions>(chat.sheetSlot.value.child?.instance).component
+
+        sheet.onRemoveClicked("🔥")
+        assertTrue(reacted.isEmpty(), "the peer's emoji is not yours to remove")
+        sheet.onRemoveClicked("👍")
+        assertEquals(listOf(MessageKey("b") to emptyList<String>()), reacted)
+        assertIs<ChatComponent.Sheet.Reactions>(chat.sheetSlot.value.child?.instance, "the peer's row is still there")
+
+        sheet.onAddClicked()
+        assertIs<ChatComponent.Sheet.EmojiPicker>(chat.sheetSlot.value.child?.instance)
     }
 
     @Test

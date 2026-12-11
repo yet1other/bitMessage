@@ -29,6 +29,7 @@ import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
 import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
 import com.yet1other.bit.feature.chat.sheet.emoji.EmojiPickerComponent
 import com.yet1other.bit.feature.chat.sheet.info.MessageInfoComponent
+import com.yet1other.bit.feature.chat.sheet.reactions.ReactionsComponent
 import com.yet1other.bit.feature.chat.store.ChatStore
 import com.yet1other.bit.feature.chat.store.ChatStoreFactory
 import com.yet1other.bit.feature.chat.voice.VoiceRecorderComponent
@@ -39,7 +40,7 @@ import kotlin.time.Instant
 
 /**
  * The chat as M2 can do it: text, the composer, selection with Copy and Delete, search in the chat, and the overlays
- * that have a Default (the message menu, the chat menu, message info, the emoji picker, the delete dialog). [recorderSlot] stays empty:
+ * that have a Default (the message menu, the chat menu, message info, the emoji picker, who reacted, the delete dialog). [recorderSlot] stays empty:
  * its child is Preview only. Intents for what the Model does not offer do nothing.
  */
 internal class DefaultChatComponent(
@@ -50,6 +51,7 @@ internal class DefaultChatComponent(
     private val chatMenu: ChatMenuComponent.Factory,
     private val messageInfo: MessageInfoComponent.Factory,
     private val emojiPicker: EmojiPickerComponent.Factory,
+    private val reactions: ReactionsComponent.Factory,
     private val deleteMessages: DeleteMessagesComponent.Factory,
     private val chat: ChatId,
     private val onOutput: (Output) -> Unit,
@@ -143,7 +145,24 @@ internal class DefaultChatComponent(
                     },
                 )
             }
+            is SheetConfig.Reactions -> {
+                val key = MessageKey(config.key)
+                Sheet.Reactions(reactions(context, chat, key) { onReactionsOutput(key, it) })
+            }
         }
+
+    /** Removing stays in the sheet (its rows follow the message) unless it was the last reaction. */
+    private fun onReactionsOutput(key: MessageKey, output: ReactionsComponent.Output) {
+        when (output) {
+            ReactionsComponent.Output.Dismissed -> sheetNavigation.dismiss()
+            ReactionsComponent.Output.AddReaction -> sheetNavigation.activate(SheetConfig.EmojiPicker(key.value))
+            is ReactionsComponent.Output.Removed -> {
+                val left = store.state.messages.firstOrNull { it.key == key }?.reactions
+                if (left == null || left.peer.isEmpty() && left.mine == listOf(output.emoji)) sheetNavigation.dismiss()
+                store.accept(ChatStore.Intent.ToggleReaction(key, output.emoji))
+            }
+        }
+    }
 
     private fun dialog(config: DialogConfig, context: ComponentContext): Dialog =
         when (config) {
@@ -244,7 +263,9 @@ internal class DefaultChatComponent(
 
     override fun onReactionClicked(key: MessageKey, emoji: String) = store.accept(ChatStore.Intent.ToggleReaction(key, emoji))
 
-    override fun onMoreReactionsClicked(key: MessageKey) = Unit
+    override fun onMoreReactionsClicked(key: MessageKey) {
+        if (!selecting()) sheetNavigation.activate(SheetConfig.Reactions(key.value))
+    }
 
     override fun onSendAgainClicked(key: MessageKey) = Unit
 
@@ -309,6 +330,9 @@ internal class DefaultChatComponent(
 
         @Serializable
         data class EmojiPicker(val key: String) : SheetConfig
+
+        @Serializable
+        data class Reactions(val key: String) : SheetConfig
     }
 }
 
@@ -320,10 +344,12 @@ internal class DefaultChatComponentFactory(
     private val chatMenu: ChatMenuComponent.Factory,
     private val messageInfo: MessageInfoComponent.Factory,
     private val emojiPicker: EmojiPickerComponent.Factory,
+    private val reactions: ReactionsComponent.Factory,
     private val deleteMessages: DeleteMessagesComponent.Factory,
 ) : ChatComponent.Factory {
     override fun invoke(componentContext: ComponentContext, chat: ChatId, onOutput: (Output) -> Unit): ChatComponent =
         DefaultChatComponent(
-            componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, emojiPicker, deleteMessages, chat, onOutput,
+            componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, emojiPicker, reactions, deleteMessages, chat,
+            onOutput,
         )
 }

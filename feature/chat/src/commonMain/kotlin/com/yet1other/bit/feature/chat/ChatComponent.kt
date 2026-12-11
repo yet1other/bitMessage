@@ -398,7 +398,7 @@ interface ChatComponent {
         /** Every emoji, from the "+" in the message menu's reaction row. */
         class EmojiPicker(val component: EmojiPickerComponent) : Sheet
 
-        /** Pass 5: Preview only. */
+        /** Who reacted, from the +N chip. */
         class Reactions(val component: ReactionsComponent) : Sheet
 
         /** M7: Preview only. */
