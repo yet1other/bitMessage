@@ -12,6 +12,7 @@ import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.delivery.DeliveryEvent
 import com.yet1other.bit.messaging.inner.InnerPayload
 import com.yet1other.bit.protocol.InboundPayload
+import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.protocol.SessionLayer
 import com.yet1other.bit.protocol.SessionSendResult
 import com.yet1other.bit.transport.LinkId
@@ -42,6 +43,10 @@ data class InboxCounters(
     val acksNotSentBackpressure: Long = 0,
     val acksNotSentNoRoute: Long = 0,
     val acksNotSentNoSession: Long = 0,
+    /** Read marks sent riding on a DELIVERY_ACK, and as a READ packet of their own. */
+    val readMarksOnAcks: Long = 0,
+    val readsSent: Long = 0,
+    val readMarksReceived: Long = 0,
 )
 
 /**
@@ -51,6 +56,11 @@ data class InboxCounters(
  * it was hop-acked, i.e. the sender opened it (ADR-028); until then it goes out again whenever the peer is
  * reachable (a new session) and whenever the link it was written to is gone, so an ack lost with a link is not
  * lost, also when the session stays. DELIVERY_ACKs go to the delivery engine.
+ *
+ * Read marks (ADR draft 2026-12-11) go only to a peer whose capabilities have READ, and the same way: the chat's
+ * mark is owed until a packet carrying it is hop-acked. It rides on a DELIVERY_ACK when one is going, and goes as
+ * a READ of its own otherwise, [READ_DELAY_MS] after the chat was read. A mark received names an own message the
+ * peer has, so it also acks that message.
  */
 class Inbox(
     private val scope: CoroutineScope,
@@ -68,19 +78,41 @@ class Inbox(
 ) {
     private val owed = Channel<Pair<PeerId, MessageId>>(Channel.UNLIMITED)
 
-    private class AckInFlight(val peer: PeerId, val ids: List<MessageId>, val link: LinkId)
+    /** A DELIVERY_ACK or READ on the way: the ack ids and the read mark it carries (either may be empty). */
+    private class AckInFlight(val peer: PeerId, val ids: List<MessageId>, val read: MessageId?, val link: LinkId)
 
     /**
      * DELIVERY_ACK packets on the way, by packet id, each on a link that was Ready when it was recorded. Confined
      * to [scope]. Bounded by the links: an entry whose link is gone is removed at the next [linksChanged].
      */
     private val acksInFlight = HashMap<Long, AckInFlight>()
+
+    /** The read mark on the way to each peer (in some entry of [acksInFlight]): not sent again meanwhile. */
+    private val readsInFlight = HashMap<PeerId, MessageId>()
+
+    /** Peers seen with READ in their capabilities, so a mark owed to one goes as soon as it has the bit. */
+    private var readPeers = emptySet<PeerId>()
     private val mutableCounters = MutableStateFlow(InboxCounters())
     val counters: StateFlow<InboxCounters> = mutableCounters.asStateFlow()
 
     init {
         scope.launch { session.received.collect { receive(it) } }
         scope.launch { batchAcks() }
+        scope.launch {
+            session.capabilities.collect { all ->
+                val now = all.filterValues { it.has(PeerCapabilities.READ) }.keys
+                (now - readPeers).forEach { sendOwedRead(it) }
+                readPeers = now
+            }
+        }
+    }
+
+    /** This phone set a new read mark in its chat with [peer]: it goes soon, on an ack if one is going. */
+    fun readMarked(peer: PeerId) {
+        scope.launch {
+            delay(READ_DELAY_MS)
+            sendOwedRead(peer)
+        }
     }
 
     /** Hop acks: a DELIVERY_ACK the sender opened is done, its `pending_ack` rows go. */
@@ -88,7 +120,11 @@ class Inbox(
         scope.launch {
             for (id in packetIds) {
                 val ack = acksInFlight.remove(id) ?: continue
-                messages.deletePendingAcks(ack.peer.toBytes(), ack.ids.map { it.toBytes() })
+                if (ack.ids.isNotEmpty()) messages.deletePendingAcks(ack.peer.toBytes(), ack.ids.map { it.toBytes() })
+                ack.read?.let { read ->
+                    messages.readMarkSent(ack.peer.toBytes(), read.toBytes())
+                    if (readsInFlight[ack.peer] == read) readsInFlight.remove(ack.peer)
+                }
             }
         }
     }
@@ -114,13 +150,28 @@ class Inbox(
         val lost = acksInFlight.filterValues { it.link !in ready }
         if (lost.isEmpty()) return
         lost.keys.forEach(acksInFlight::remove)
+        lost.values.forEach { if (it.read != null && readsInFlight[it.peer] == it.read) readsInFlight.remove(it.peer) }
         mutableCounters.update { it.copy(acksResentOnLinkDrop = it.acksResentOnLinkDrop + 1) }
         lost.values.map { it.peer }.distinct().forEach { sendOwed(it) }
     }
 
     private suspend fun sendOwed(peer: PeerId) {
         val ids = messages.pendingAcks(peer.toBytes()).map(MessageId::of)
-        ids.chunked(InnerPayload.MAX_ACK_IDS).forEach { sendAck(peer, it) }
+        if (ids.isEmpty()) return sendOwedRead(peer)
+        val read = owedRead(peer)
+        ids.chunked(InnerPayload.MAX_ACK_IDS).forEachIndexed { i, chunk -> sendAck(peer, chunk, read.takeIf { i == 0 }) }
+    }
+
+    /** The read mark owed to [peer], if it has READ and the mark is not already on the way. */
+    private suspend fun owedRead(peer: PeerId): MessageId? {
+        if (session.capabilities.value[peer]?.has(PeerCapabilities.READ) != true) return null
+        val mark = messages.owedReadMark(peer.toBytes())?.let(MessageId::of) ?: return null
+        return mark.takeIf { readsInFlight[peer] != it }
+    }
+
+    private suspend fun sendOwedRead(peer: PeerId) {
+        val mark = owedRead(peer) ?: return
+        send(peer, InnerPayload.encode(InnerPayload.Read(mark)), emptyList(), mark)
     }
 
     private suspend fun receive(payload: InboundPayload) {
@@ -130,15 +181,20 @@ class Inbox(
                 Log.w(TAG, "malformed inner payload: ${decoded.reason}")
             }
             is Decoded.Ok -> when (val inner = decoded.value) {
-                is InnerPayload.PrivateMessage -> store(payload, inner)
+                is InnerPayload.PrivateMessage -> {
+                    store(payload, inner)
+                    inner.readUpTo?.let { read(payload.from, it) }
+                }
                 is InnerPayload.DeliveryAck -> {
                     mutableCounters.update { it.copy(acksReceived = it.acksReceived + 1) }
                     toDelivery(DeliveryEvent.Acked(inner.messageIds, payload.from))
+                    inner.readUpTo?.let { read(payload.from, it) }
                 }
                 is InnerPayload.Reactions -> react(payload, inner)
                 is InnerPayload.Delete -> delete(payload, inner)
-                // Not sent by anyone yet (the read and typing commits come next).
-                is InnerPayload.Read, is InnerPayload.Typing -> Unit
+                is InnerPayload.Read -> read(payload.from, inner.readUpTo)
+                // Not sent by anyone yet (the typing commit comes next).
+                is InnerPayload.Typing -> Unit
             }
         }
     }
@@ -195,6 +251,13 @@ class Inbox(
         owed.send(payload.from to delete.eventId)
     }
 
+    /** [peer] read up to [mark]: it has that message, so the mark acks it too, and the read status is stored. */
+    private suspend fun read(peer: PeerId, mark: MessageId) {
+        mutableCounters.update { it.copy(readMarksReceived = it.readMarksReceived + 1) }
+        toDelivery(DeliveryEvent.Acked(listOf(mark), peer))
+        messages.applyPeerRead(peer.toBytes(), mark.toBytes(), wall.nowEpochMs())
+    }
+
     private suspend fun batchAcks() {
         while (true) {
             val first = owed.receiveCatching().getOrNull() ?: return
@@ -206,14 +269,29 @@ class Inbox(
                     batch.getOrPut(peer) { mutableListOf() } += id
                 }
             }
-            batch.forEach { (peer, ids) -> ids.distinct().chunked(InnerPayload.MAX_ACK_IDS).forEach { sendAck(peer, it) } }
+            batch.forEach { (peer, ids) ->
+                val read = owedRead(peer)
+                ids.distinct().chunked(InnerPayload.MAX_ACK_IDS).forEachIndexed { i, chunk ->
+                    sendAck(peer, chunk, read.takeIf { i == 0 })
+                }
+            }
         }
     }
 
-    private suspend fun sendAck(peer: PeerId, ids: List<MessageId>) {
-        val result = session.send(peer, InnerPayload.encode(InnerPayload.DeliveryAck(ids)))
+    private suspend fun sendAck(peer: PeerId, ids: List<MessageId>, read: MessageId?) =
+        send(peer, InnerPayload.encode(InnerPayload.DeliveryAck(ids, read)), ids, read)
+
+    /** Sends a DELIVERY_ACK (ack [ids], maybe a [read] mark) or a READ (no ids) and tracks it until its hop ack. */
+    private suspend fun send(peer: PeerId, payload: ByteArray, ids: List<MessageId>, read: MessageId?) {
+        val result = session.send(peer, payload)
         if (result is SessionSendResult.Sent) {
-            mutableCounters.update { it.copy(acksSent = it.acksSent + 1) }
+            mutableCounters.update {
+                it.copy(
+                    acksSent = it.acksSent + if (ids.isEmpty()) 0 else 1,
+                    readMarksOnAcks = it.readMarksOnAcks + if (read != null && ids.isNotEmpty()) 1 else 0,
+                    readsSent = it.readsSent + if (ids.isEmpty()) 1 else 0,
+                )
+            }
             if (result.link !in readyLinks()) {
                 // The link went while we waited for the session owner (or before the links collector saw it):
                 // send again. The mesh picks only from the Ready set, and a gone link id never comes back, so
@@ -225,7 +303,8 @@ class Inbox(
                 // changes after it. `links` is conflated, though: a set equal to the one the collector saw last
                 // (the link came and went) emits nothing. So the entry is checked again after
                 // [GONE_LINK_CHECK_MS] in any case; that also bounds acksInFlight.
-                result.packetIds.forEach { acksInFlight[it] = AckInFlight(peer, ids, result.link) }
+                result.packetIds.forEach { acksInFlight[it] = AckInFlight(peer, ids, read, result.link) }
+                if (read != null) readsInFlight[peer] = read
                 scope.launch {
                     delay(GONE_LINK_CHECK_MS)
                     if (result.packetIds.any { it in acksInFlight }) resendFromGoneLinks()
@@ -250,6 +329,12 @@ class Inbox(
     private companion object {
         const val TAG = "Inbox"
         const val ACK_FLUSH_MS = 200L
+
+        /**
+         * A new read mark waits this long for an ack to ride on: longer than [ACK_FLUSH_MS], so a message read as
+         * it arrives (the chat is open) sends one DELIVERY_ACK with the mark, not an ack and a READ.
+         */
+        const val READ_DELAY_MS = 400L
 
         /** The hop-ack timeout of a message (ADR-028): a missed link loss delays an ack by at most this. */
         const val GONE_LINK_CHECK_MS = 5_000L

@@ -102,4 +102,52 @@ class ChatExtensionsSimTest {
         awaitUntil("the DELETE is acked") { p.a.runtime.diagnostics().openDeliveries == 0 }
         assertEquals(0, p.b.owedAcks(p.a))
     }
+
+    @Test
+    fun readingTheChatLaterSendsOneReadThatReadsEveryDeliveredMessage() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 105)
+        p.a.send(p.a.chatWith(p.b), "one")
+        p.a.send(p.a.chatWith(p.b), "two")
+        awaitUntil("both delivered") { p.a.sentStatus() == mapOf("one" to "DELIVERED", "two" to "DELIVERED") }
+        advanceTimeBy(5_000)
+        assertEquals(0, p.b.runtime.diagnostics().inbox.readsSent, "not read yet")
+
+        p.b.markRead(p.b.chatWith(p.a))
+        awaitUntil("both read at A") { p.a.sentStatus() == mapOf("one" to "READ", "two" to "READ") }
+        awaitUntil("the mark is no longer owed") { p.b.owedRead(p.a) == null }
+        p.b.markRead(p.b.chatWith(p.a))
+        advanceTimeBy(5_000)
+        assertEquals(1L, p.b.runtime.diagnostics().inbox.readsSent, "one READ; reading again with nothing new sends none")
+    }
+
+    @Test
+    fun aMessageReadAsItArrivesSendsTheMarkOnItsAck() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 106)
+        val atB = p.b.chatWith(p.a)
+        p.a.send(p.a.chatWith(p.b), "are you there?")
+        // The chat is open at B: it is read as soon as it is shown, inside the ack's 200 ms batch window.
+        awaitUntil("shown at B", stepMs = 20) { p.b.chatRows(atB).isNotEmpty() }
+        p.b.markRead(atB)
+
+        awaitUntil("read at A") { p.a.sentStatus()["are you there?"] == "READ" }
+        advanceTimeBy(5_000)
+        val inbox = p.b.runtime.diagnostics().inbox
+        assertEquals(1L to 0L, inbox.readMarksOnAcks to inbox.readsSent, "one DELIVERY_ACK carried it, no READ of its own")
+    }
+
+    @Test
+    fun aPhoneWithoutReadReceiptsIsNotSentAMark() = runTest(timeout = 5.minutes) {
+        val air = SimAir(backgroundScope, 107) { testScheduler.currentTime }
+        val a = SimNode("A", air, this, 107 * 31 + 1, capabilities = PeerCapabilities(PeerCapabilities.REACTIONS)).also { it.start() }
+        val b = SimNode("B", air, this, 107 * 31 + 2).also { it.start() }
+        awaitUntil("a session", maxMs = 60_000) { a.runtime.nearby.value.isNotEmpty() && b.runtime.nearby.value.isNotEmpty() }
+        a.send(a.chatWith(b), "hi")
+        awaitUntil("delivered") { a.sentStatus()["hi"] == "DELIVERED" }
+
+        b.markRead(b.chatWith(a))
+        advanceTimeBy(30_000)
+        assertEquals(0L, b.runtime.diagnostics().inbox.readsSent)
+        assertEquals("DELIVERED", a.sentStatus()["hi"])
+        assertEquals(true, b.owedRead(a) != null, "kept, for when that phone updates")
+    }
 }

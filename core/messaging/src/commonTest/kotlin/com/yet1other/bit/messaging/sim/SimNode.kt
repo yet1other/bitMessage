@@ -151,6 +151,8 @@ class SimNode(
     }
 
     /** The reactions in [chat] as "who:emoji" ("me" for this phone), with a trailing "?" while unacked. */
+    suspend fun markRead(chat: Long) = runtime.markChatRead(chat)
+
     suspend fun reactions(chat: Long): List<String> = database.reactionQueries.reactionsOfChat(chat).awaitAsList()
         .map { (if (it.mine) "me" else "peer") + ":" + it.emoji + if (it.pending) "?" else "" }
 
@@ -162,6 +164,8 @@ class SimNode(
         database.messageQueries.allMessages().awaitAsList().filter { it.status == "RECEIVED" }.map { it.body }
 
     /** `pending_ack` rows for [other]: acks owed and not yet hop-acked (ADR-028). */
+    suspend fun owedRead(other: SimNode): ByteArray? = daos.messages.owedReadMark(other.self.toBytes())
+
     suspend fun owedAcks(other: SimNode): Int = daos.messages.pendingAcks(other.self.toBytes()).size
 
     /** Own messages by body → status. */

@@ -357,6 +357,12 @@ class DefaultMessaging(
         }
     }
 
+    override suspend fun markChatRead(chatId: Long) {
+        // Stored even before the runtime runs: an owed mark goes at the peer's next session.
+        val peer = messages.markChatRead(chatId) ?: return
+        stack?.inbox?.readMarked(PeerId.of(peer))
+    }
+
     override suspend fun chatWith(peer: PeerId): Long = chats.ensurePrivateChat(peer.toBytes(), wall.nowEpochMs())
 
     private fun fail(reason: String) {

@@ -32,6 +32,13 @@ interface Messaging {
      */
     suspend fun deleteMessages(ids: List<MessageId>, forEveryone: Boolean): DeleteMessagesResult
 
+    /**
+     * The chat is on screen: the peer is told it was read up to its newest message there (a read receipt), once
+     * its handshake announced read receipts. Cheap to call on every change of the chat; nothing goes when the
+     * mark did not move.
+     */
+    suspend fun markChatRead(chatId: Long)
+
     /** The private chat with [peer] (created when missing). */
     suspend fun chatWith(peer: PeerId): Long
 }
