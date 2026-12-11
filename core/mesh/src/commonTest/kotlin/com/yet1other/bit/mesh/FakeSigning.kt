@@ -27,7 +27,11 @@ object FakeCrypto : PacketVerifier {
 
 /** One fake identity: its keys, its `PeerId` (from [FakeCrypto.peerIdOf]) and a signer. */
 class FakeIdentity(val noiseStaticKey: ByteArray, val signingKey: ByteArray) : PacketSigner {
-    constructor(seed: Int) : this(ByteArray(32) { (seed * 7 + it).toByte() }, ByteArray(32) { (seed * 13 + it * 3).toByte() })
+    /** Distinct keys and `PeerId` for every [seed] (its 4 bytes lead the noise key). */
+    constructor(seed: Int) : this(
+        ByteArray(32) { if (it < 4) (seed ushr (24 - 8 * it)).toByte() else (seed * 7 + it).toByte() },
+        ByteArray(32) { if (it < 4) 0x55 else (seed * 13 + it * 3).toByte() },
+    )
 
     override val self: PeerId = FakeCrypto.peerIdOf(noiseStaticKey, signingKey)
 
@@ -54,6 +58,11 @@ class FakeIdentity(val noiseStaticKey: ByteArray, val signingKey: ByteArray) : P
 /** The protocol side's announce decision (ADR-033 §3), scripted by the test. */
 class FakeGate(var accepts: (PeerId) -> Boolean = { true }) : AnnounceGate {
     val asked = mutableListOf<PeerId>()
+
+    /** Peers with an established session. */
+    var sessions: Set<PeerId> = emptySet()
+
+    override fun hasSession(peer: PeerId): Boolean = peer in sessions
 
     override fun accept(sender: PeerId, noiseStaticKey: ByteArray, signingKey: ByteArray): Boolean {
         asked += sender

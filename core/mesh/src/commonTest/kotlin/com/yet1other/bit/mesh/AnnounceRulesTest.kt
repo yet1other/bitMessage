@@ -129,4 +129,39 @@ class AnnounceRulesTest {
 
         assertEquals(listOf(alex.self), gate.asked)
     }
+
+    // --- ADR-033 §4: two caches ----------------------------------------------------------------------------------
+
+    @Test
+    fun a1024ThrowawayAnnouncesLeaveAPinnedNeighbourInPlace() = runTest(UnconfinedTestDispatcher()) {
+        val r = receiver() // Alex has a Ready link to us: pinned
+        val (alexAnnounce, alexLive) = framesOf(alex, announce(alex, "Alex", 1), live(1))
+        r.links.deliver(r.link, alexAnnounce)
+
+        for (n in 0 until 1_024) {
+            val throwaway = FakeIdentity(1_000 + n)
+            r.links.deliver(r.link, framesOf(throwaway, announce(throwaway, "t$n", 1)).single())
+        }
+        r.links.deliver(r.link, alexLive)
+
+        assertEquals("Alex", assertIs<ReceivedBroadcast.LiveReceived>(r.got.last()).author.nickname)
+        assertEquals(0, r.router.counters.value.unknownSignerDrops)
+    }
+
+    @Test
+    fun aPeerWithASessionButNoLinkIsPinnedToo() = runTest(UnconfinedTestDispatcher()) {
+        val bea = FakeIdentity(5)
+        val gate = FakeGate().apply { sessions = setOf(bea.self) }
+        val r = receiver(gate)
+        val (beaAnnounce, beaLive) = framesOf(bea, announce(bea, "Bea", 1), live(2))
+        r.links.deliver(r.link, beaAnnounce)
+
+        for (n in 0 until 300) {
+            val throwaway = FakeIdentity(2_000 + n)
+            r.links.deliver(r.link, framesOf(throwaway, announce(throwaway, "t$n", 1)).single())
+        }
+        r.links.deliver(r.link, beaLive)
+
+        assertEquals("Bea", assertIs<ReceivedBroadcast.LiveReceived>(r.got.last()).author.nickname)
+    }
 }

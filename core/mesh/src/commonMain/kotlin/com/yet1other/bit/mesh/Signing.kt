@@ -44,4 +44,10 @@ interface PacketVerifier {
  */
 interface AnnounceGate {
     fun accept(sender: PeerId, noiseStaticKey: ByteArray, signingKey: ByteArray): Boolean
+
+    /**
+     * True while an established session with [peer] exists. With a Ready link, this is what "in range" means for
+     * the pinned announce cache (ADR-033 §4).
+     */
+    fun hasSession(peer: PeerId): Boolean
 }

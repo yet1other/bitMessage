@@ -73,11 +73,10 @@ class DefaultMeshRouter(
     private val broadcastFlow = MutableSharedFlow<ReceivedBroadcast>(extraBufferCapacity = 64)
 
     /**
-     * The latest verified ANNOUNCE per sender: the signing key that checks its LIVE_MESSAGEs. Insertion order = age;
-     * at most [MAX_ANNOUNCED]. The keys of a `PeerId` cannot change (the announce check binds them to it), only the
-     * nickname and the sequence. The `PeerDirectory` of phase 3 takes this over.
+     * The accepted ANNOUNCE per sender, whose signing key checks its LIVE_MESSAGEs: pinned neighbours apart from a
+     * 256-sender LRU of others (ADR-033 §4). Confined to the router's coroutine.
      */
-    private val announced = LinkedHashMap<PeerId, Announce>()
+    private val announced = AnnounceCache()
     private val mutableCounters = MutableStateFlow(MeshCounters())
 
     /** Hop acks owed per link and epoch, flushed at [HOP_ACK_BATCH] ids or [HOP_ACK_DELAY_MS] after the first. */
@@ -103,7 +102,21 @@ class DefaultMeshRouter(
 
     init {
         scope.launch { links.inbound.collect { onFrame(it) } }
+        scope.launch {
+            // A link change re-evaluates the pinned announces. A neighbour whose link just went down was in range
+            // until now, so its 24 h start here.
+            var before = emptySet<PeerId>()
+            links.links.collect { ready ->
+                val now = ready.values.mapTo(HashSet()) { it.neighborHint }
+                announced.refresh(clock.nowMs(), ::inRange, wasInRange = before - now)
+                before = now
+            }
+        }
     }
+
+    /** ADR-033 §4: a Ready link to the peer, or a session with it. */
+    private fun inRange(peer: PeerId): Boolean =
+        links.links.value.values.any { it.neighborHint == peer } || gate?.hasSession(peer) == true
 
     override fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean): MeshSendResult {
         val link = links.links.value.values.firstOrNull { it.neighborHint == to } ?: return MeshSendResult.NoRoute
@@ -294,9 +307,8 @@ class DefaultMeshRouter(
                 if (!gate.accept(packet.sender, announce.noiseStaticKey, announce.signingKey)) {
                     return count { copy(badSignatureDrops = badSignatureDrops + 1) }
                 }
-                announced.remove(packet.sender)
-                announced[packet.sender] = announce
-                if (announced.size > MAX_ANNOUNCED) announced.remove(announced.keys.first())
+                announced.put(packet.sender, announce, inRange(packet.sender), now)
+                announced.refresh(now, ::inRange)
                 ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce)
             }
             else -> {
@@ -366,9 +378,6 @@ class DefaultMeshRouter(
 
         /** ANNOUNCE, LEAVE, LIVE_MESSAGE, GROUP_MESSAGE: §5.5 routes them as broadcasts only. */
         val BROADCAST_ONLY_TYPES = setOf(0x01, 0x02, 0x03, 0x20)
-
-        /** Senders whose latest verified ANNOUNCE is kept (phase 1: neighbors only; phase 3 sizes it for 16+ peers). */
-        const val MAX_ANNOUNCED = 1_024
 
         /** Opened packet ids remembered for re-acking duplicates (well over a window of in-flight packets). */
         const val OPENED_MEMORY = 4_096
