@@ -18,6 +18,10 @@ import kotlinx.io.readByteArray
  *
  * TLV types (critical ≥ 0x80): PRIVATE_MESSAGE 0x81 messageId(16), 0x82 senderSeq(4), 0x83 sentAt(8),
  * 0x84 text (UTF-8, ≤ 4 096 B), 0x05 replyTo(16, optional); DELIVERY_ACK 0x81 messageIds (16 × 1..32).
+ *
+ * Chat extensions (ADR draft 2026-12-11), sent only to a peer whose handshake announced the feature:
+ * REACTIONS 0x81 eventId(16), 0x82 target(16), 0x83 version(8), 0x84 emoji list (count(1), then per emoji
+ * length(1) + UTF-8; 0..8 distinct, each 1..32 B). An event id is acked by DELIVERY_ACK like a message id.
  */
 sealed interface InnerPayload {
     data class PrivateMessage(
@@ -28,6 +32,18 @@ sealed interface InnerPayload {
         val replyTo: MessageId? = null,
     ) : InnerPayload
 
+    /**
+     * The sender's whole reaction set on [target] (empty: removes them all). The receiver keeps the set with the
+     * highest [version] per (target, sender); a lower or equal one is acked and dropped.
+     */
+    data class Reactions(val eventId: MessageId, val target: MessageId, val version: Long, val emoji: List<String>) : InnerPayload {
+        init {
+            require(emoji.size <= MAX_REACTIONS) { "at most $MAX_REACTIONS emoji" }
+            require(emoji.distinct().size == emoji.size) { "duplicate emoji" }
+            require(emoji.all(ReactionEmoji::isValid)) { "not a reaction emoji" }
+        }
+    }
+
     data class DeliveryAck(val messageIds: List<MessageId>) : InnerPayload {
         init {
             require(messageIds.size in 1..MAX_ACK_IDS) { "1..32 ids per ack" }
@@ -37,6 +53,8 @@ sealed interface InnerPayload {
     companion object {
         const val PRIVATE_MESSAGE = 0x01
         const val DELIVERY_ACK = 0x02
+        const val REACTIONS = 0x04
+        const val MAX_REACTIONS = 8
         const val MAX_TEXT_BYTES = 4_096
         const val MAX_ACK_IDS = 32
 
@@ -46,9 +64,19 @@ sealed interface InnerPayload {
         private const val T_TEXT = 0x84
         private const val T_REPLY_TO = 0x05
         private const val T_IDS = 0x81
+        private const val T_EVENT = 0x81
+        private const val T_TARGET = 0x82
+        private const val T_VERSION = 0x83
+        private const val T_EMOJI = 0x84
 
         private val messageLimits = mapOf(T_ID to 16, T_SEQ to 4, T_SENT_AT to 8, T_TEXT to MAX_TEXT_BYTES, T_REPLY_TO to 16)
         private val ackLimits = mapOf(T_IDS to 16 * MAX_ACK_IDS)
+        private val reactionLimits = mapOf(
+            T_EVENT to 16,
+            T_TARGET to 16,
+            T_VERSION to 8,
+            T_EMOJI to 1 + MAX_REACTIONS * (1 + ReactionEmoji.MAX_BYTES),
+        )
 
         fun encode(payload: InnerPayload): ByteArray = when (payload) {
             is PrivateMessage -> {
@@ -65,6 +93,22 @@ sealed interface InnerPayload {
             is DeliveryAck -> {
                 val ids = Buffer().apply { payload.messageIds.forEach { write(it.toBytes()) } }.readByteArray()
                 byteArrayOf(DELIVERY_ACK.toByte()) + Tlv.Writer().put(T_IDS, ids).toByteArray()
+            }
+            is Reactions -> {
+                val list = Buffer().apply {
+                    writeByte(payload.emoji.size.toByte())
+                    for (emoji in payload.emoji) {
+                        val bytes = emoji.encodeToByteArray()
+                        writeByte(bytes.size.toByte())
+                        write(bytes)
+                    }
+                }.readByteArray()
+                byteArrayOf(REACTIONS.toByte()) + Tlv.Writer()
+                    .put(T_EVENT, payload.eventId.toBytes())
+                    .put(T_TARGET, payload.target.toBytes())
+                    .put(T_VERSION, payload.version.toBytes())
+                    .put(T_EMOJI, list)
+                    .toByteArray()
             }
         }
 
@@ -94,8 +138,38 @@ sealed interface InnerPayload {
                     if (ids.isEmpty() || ids.size % 16 != 0) malformed("ids size")
                     DeliveryAck((0 until ids.size / 16).map { MessageId.of(ids.copyOfRange(it * 16, it * 16 + 16)) })
                 }
+                REACTIONS -> {
+                    val fields = readAll(reactionLimits)
+                    val event = fields.exact(T_EVENT, 16)
+                    val target = fields.exact(T_TARGET, 16)
+                    val version = fields.exact(T_VERSION, 8).readLongAt(0)
+                    val emoji = emojiList(fields[T_EMOJI] ?: malformed("no emoji list"))
+                    if (emoji.size > MAX_REACTIONS || emoji.distinct().size != emoji.size) malformed("emoji list")
+                    if (!emoji.all(ReactionEmoji::isValid)) malformed("not a reaction emoji")
+                    Reactions(MessageId.of(event), MessageId.of(target), version, emoji)
+                }
                 else -> malformed("inner code")
             }
+        }
+
+        /** count(1), then count × (length(1) + UTF-8), nothing after. */
+        private fun emojiList(bytes: ByteArray): List<String> {
+            if (bytes.isEmpty()) malformed("emoji count")
+            val count = bytes[0].toInt() and 0xFF
+            val out = ArrayList<String>(count)
+            var at = 1
+            repeat(count) {
+                if (at >= bytes.size) malformed("emoji cut")
+                val length = bytes[at].toInt() and 0xFF
+                if (length == 0 || at + 1 + length > bytes.size) malformed("emoji length")
+                val raw = bytes.copyOfRange(at + 1, at + 1 + length)
+                val text = raw.decodeToString()
+                if (!text.encodeToByteArray().contentEquals(raw)) malformed("emoji not UTF-8")
+                out += text
+                at += 1 + length
+            }
+            if (at != bytes.size) malformed("emoji list trailing bytes")
+            return out
         }
 
         private fun Map<Int, ByteArray>.exact(type: Int, size: Int): ByteArray {

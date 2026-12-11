@@ -132,6 +132,8 @@ class Inbox(
                     mutableCounters.update { it.copy(acksReceived = it.acksReceived + 1) }
                     onAck(DeliveryEvent.Acked(inner.messageIds, payload.from))
                 }
+                // Not stored yet: this phone does not announce REACTIONS, so a peer does not send them.
+                is InnerPayload.Reactions -> Log.w(TAG, "reactions before support for them")
             }
         }
     }

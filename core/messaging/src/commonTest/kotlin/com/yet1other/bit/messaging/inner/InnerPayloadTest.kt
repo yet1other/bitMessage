@@ -7,7 +7,9 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class InnerPayloadTest {
 
@@ -50,10 +52,56 @@ class InnerPayloadTest {
         val ok = InnerPayload.encode(InnerPayload.PrivateMessage(id, 1, 1, "x"))
 
         assertIs<Decoded.Malformed>(InnerPayload.decode(ok.copyOf(20)), "cut")
-        assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x09)), "unknown code")
+        assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x7F)), "unknown code")
         assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x02, 0x81.toByte(), 0x03, 1, 2, 3)), "ids not 16·n")
         assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x01, 0x84.toByte(), 0x01, 0x41)), "no id")
         assertIs<Decoded.Malformed>(InnerPayload.decode(ByteArray(0)))
+    }
+
+    @Test
+    fun reactionsMatchTheGoldenBytes() {
+        val event = MessageId(0x1111111111111111, 0x2222222222222222)
+        val reactions = InnerPayload.Reactions(event, target = id, version = 0x0102, emoji = listOf("👍", "🔥"))
+        val bytes = InnerPayload.encode(reactions)
+
+        assertEquals(
+            "04" + "8110" + "11111111111111112222222222222222" + "8210" + "0102030405060708090a0b0c0d0e0f10" +
+                "83080000000000000102" + "840b" + "02" + "04f09f918d" + "04f09f94a5",
+            bytes.toHex(),
+        )
+        assertEquals(reactions, (InnerPayload.decode(bytes) as Decoded.Ok).value)
+        // 1 + 18 + 18 + 10 + 13 = 60 B: one 256 B packet with room to spare.
+        assertEquals(60, bytes.size)
+    }
+
+    @Test
+    fun anEmptyReactionSetRemovesAllAndEightLongEmojiStillFitOnePacket() {
+        val none = InnerPayload.Reactions(id, id, 1, emptyList())
+        assertEquals(none, (InnerPayload.decode(InnerPayload.encode(none)) as Decoded.Ok).value)
+
+        val family = "👨‍👩‍👧‍👦" // 25 B
+        val eight = listOf(family, "👍", "🔥", "😂", "❤️", "🎉", "👀", "🇬🇪")
+        val bytes = InnerPayload.encode(InnerPayload.Reactions(id, id, 1, eight))
+        assertTrue(bytes.size <= 192, "inner payloads up to 192 B go in one 256 B packet; this is ${bytes.size}")
+    }
+
+    @Test
+    fun reactionsThatAreNotEmojiOrTooManyAreRejected() {
+        assertFailsWith<IllegalArgumentException> { InnerPayload.Reactions(id, id, 1, listOf("ok")) }
+        assertFailsWith<IllegalArgumentException> { InnerPayload.Reactions(id, id, 1, listOf("👍", "👍")) }
+        assertFailsWith<IllegalArgumentException> { InnerPayload.Reactions(id, id, 1, List(9) { "👍".repeat(it + 1) }) }
+        assertTrue(ReactionEmoji.isValid("1\uFE0F\u20E3"), "keycap one")
+        assertFalse(ReactionEmoji.isValid(" "))
+        assertFalse(ReactionEmoji.isValid("👍".repeat(9)), "over 32 B")
+
+        val good = InnerPayload.encode(InnerPayload.Reactions(id, id, 1, listOf("👍")))
+        // The 8-byte emoji list (84 06 01 04 + 4 B) rewritten to the word "hi".
+        val head = good.copyOf(good.size - 8)
+        val word = head + byteArrayOf(0x84.toByte(), 0x04, 0x01, 0x02, 0x68, 0x69)
+        assertIs<Decoded.Malformed>(InnerPayload.decode(word))
+        val trailing = head + byteArrayOf(0x84.toByte(), 0x05, 0x00, 0x01, 0x02, 0x03, 0x04)
+        assertIs<Decoded.Malformed>(InnerPayload.decode(trailing), "bytes after the last emoji")
+        assertIs<Decoded.Malformed>(InnerPayload.decode(head), "no emoji list")
     }
 
     @Test
