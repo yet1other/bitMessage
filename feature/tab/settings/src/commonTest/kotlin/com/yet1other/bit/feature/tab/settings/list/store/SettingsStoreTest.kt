@@ -44,6 +44,14 @@ class SettingsStoreTest {
         override suspend fun setTheme(mode: ThemeMode) {
             theme.value = mode
         }
+        override val readReceipts = MutableStateFlow(true)
+        override suspend fun setReadReceipts(on: Boolean) {
+            readReceipts.value = on
+        }
+        override val typingIndicator = MutableStateFlow(true)
+        override suspend fun setTypingIndicator(on: Boolean) {
+            typingIndicator.value = on
+        }
         override val about = AboutInfo("1.0", 1)
     }
 

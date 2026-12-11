@@ -22,9 +22,21 @@ internal class DefaultSettingsRepository(
 
     override suspend fun setTheme(mode: ThemeMode) = settings.put(THEME, mode.name.lowercase())
 
+    override val readReceipts: Flow<Boolean> = settings.value(READ_RECEIPTS).map { it != OFF }
+
+    override suspend fun setReadReceipts(on: Boolean) = settings.put(READ_RECEIPTS, if (on) ON else OFF)
+
+    override val typingIndicator: Flow<Boolean> = settings.value(TYPING_INDICATOR).map { it != OFF }
+
+    override suspend fun setTypingIndicator(on: Boolean) = settings.put(TYPING_INDICATOR, if (on) ON else OFF)
+
     override val about = AboutInfo(version = version.name, protocolVersion = SessionManager.PROTOCOL_VERSION)
 
     private companion object {
         const val THEME = "theme"
+        const val READ_RECEIPTS = "read_receipts"
+        const val TYPING_INDICATOR = "typing_indicator"
+        const val ON = "on"
+        const val OFF = "off"
     }
 }
