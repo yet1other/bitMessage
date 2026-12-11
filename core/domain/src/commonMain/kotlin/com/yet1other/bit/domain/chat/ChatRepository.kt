@@ -29,6 +29,12 @@ interface ChatRepository {
      * [forEveryone] names a message that is not yours.
      */
     suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean
+
+    /** The chat is on screen with its newest messages: the peer gets a read receipt for them. Cheap to repeat. */
+    suspend fun markRead(chat: ChatId)
+
+    /** Your composer in [chat] has text, or was cleared. Cheap to call on every change; the peer sees "typing". */
+    suspend fun setTyping(chat: ChatId, typing: Boolean)
 }
 
 sealed interface SendResult {

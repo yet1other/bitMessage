@@ -42,6 +42,8 @@ class ChatStoreTest {
     private val sentReplyTo = mutableListOf<MessageKey?>()
     private val reacted = mutableListOf<Pair<MessageKey, List<String>>>()
     private val deleted = mutableListOf<Pair<List<MessageKey>, Boolean>>()
+    private val readMarks = mutableListOf<com.yet1other.bit.domain.chat.ChatId>()
+    private val typingSent = mutableListOf<Boolean>()
     private val repository = object : ChatRepository {
         override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
         override fun chat(id: ChatId): Flow<ChatHeader?> = MutableStateFlow(ChatHeader(id, "3F2A", nearby = true))
@@ -56,6 +58,8 @@ class ChatStoreTest {
             return true
         }
 
+        override suspend fun markRead(chat: com.yet1other.bit.domain.chat.ChatId) { readMarks += chat }
+        override suspend fun setTyping(chat: com.yet1other.bit.domain.chat.ChatId, typing: Boolean) { typingSent += typing }
         override suspend fun deleteMessages(keys: List<MessageKey>, forEveryone: Boolean): Boolean {
             deleted += keys to forEveryone
             return true

@@ -43,7 +43,7 @@ internal class DefaultChatRepository(
         combine(chats.chatSummaries(), messaging.nearby) { rows, nearby -> rows.map { it.toDomain(nearby) } }
 
     override fun chat(id: ChatId): Flow<ChatHeader?> =
-        combine(chats.chat(id.value), messaging.nearby) { row, nearby -> row?.toDomain(nearby) }
+        combine(chats.chat(id.value), messaging.nearby, messaging.typing) { row, nearby, typing -> row?.toDomain(nearby, typing) }
 
     override fun messages(id: ChatId): Flow<List<ChatMessage>> =
         combine(messages.messages(id.value), messages.reactions(id.value)) { rows, reactions ->
@@ -67,6 +67,10 @@ internal class DefaultChatRepository(
             is DeleteMessagesResult.Committed -> true
             DeleteMessagesResult.NotOwn -> false
         }
+
+    override suspend fun markRead(chat: ChatId) = messaging.markChatRead(chat.value)
+
+    override suspend fun setTyping(chat: ChatId, typing: Boolean) = messaging.setTyping(chat.value, typing)
 
     override suspend fun sendText(chat: ChatId, text: String, replyTo: MessageKey?): SendResult =
         when (messaging.sendText(chat.value, text, replyTo?.toMessageId())) {
@@ -97,10 +101,15 @@ internal fun ChatSummaries.toDomain(nearby: Set<PeerId>): ChatSummary {
     )
 }
 
-internal fun ChatById.toDomain(nearby: Set<PeerId>): ChatHeader {
+internal fun ChatById.toDomain(nearby: Set<PeerId>, typing: Set<PeerId> = emptySet()): ChatHeader {
     val peer = peerOf(peer_id)
     // M2: a peer is nearby (reachable) when its session is Established over a Ready link (ADR-029).
-    return ChatHeader(ChatId(chat_id), peer?.shortCode().orEmpty(), nearby = peer != null && peer in nearby)
+    return ChatHeader(
+        ChatId(chat_id),
+        peer?.shortCode().orEmpty(),
+        nearby = peer != null && peer in nearby,
+        typing = peer != null && peer in typing,
+    )
 }
 
 internal fun MessagesOfChat.toDomain(): ChatMessage {
@@ -133,5 +142,6 @@ internal fun String.toDeliveryStatus(): DeliveryStatus = when (this) {
     MessageStatus.SENDING -> DeliveryStatus.Sending
     MessageStatus.SENT -> DeliveryStatus.Sent
     MessageStatus.DELIVERED -> DeliveryStatus.Delivered
+    MessageStatus.READ -> DeliveryStatus.Read
     else -> DeliveryStatus.Queued
 }
