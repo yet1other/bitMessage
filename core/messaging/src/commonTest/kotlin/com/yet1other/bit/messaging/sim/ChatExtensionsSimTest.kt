@@ -177,5 +177,10 @@ class ChatExtensionsSimTest {
         assertEquals(emptySet(), p.b.runtime.typing.value, "15 s with no renewal: stopped")
         p.a.typing(atA, true)
         awaitUntil("a start after 10 s goes", stepMs = 100) { p.a.self in p.b.runtime.typing.value }
+        advanceTimeBy(16_000)
+        val before = p.a.runtime.diagnostics().mesh.packetsOut
+        p.a.typing(atA, false) // B dropped it already: no stop goes
+        advanceTimeBy(1_000)
+        assertEquals(before, p.a.runtime.diagnostics().mesh.packetsOut, "no stop packet")
     }
 }

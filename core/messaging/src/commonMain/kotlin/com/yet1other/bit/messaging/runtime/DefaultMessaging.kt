@@ -380,6 +380,11 @@ class DefaultMessaging(
         val now = clock.nowMs()
         typingLock.withLock {
             val last = typingSent[peer]
+            // The peer dropped a start this old already: a stop would only cost a packet.
+            if (!typing && last?.first == true && now - last.second >= PEER_TYPING_TIMEOUT_MS) {
+                typingSent.remove(peer)
+                return
+            }
             val skip = if (typing) last?.first == true && now - last.second < TYPING_REFRESH_MS else last?.first != true
             if (skip) return
             typingSent[peer] = typing to now
@@ -406,6 +411,9 @@ class DefaultMessaging(
 
         /** A start goes again after this long while typing goes on; the peer's timeout is 15 s. */
         const val TYPING_REFRESH_MS = 10_000L
+
+        /** How long the peer shows a start without a renewal (the Inbox's typing timeout). */
+        const val PEER_TYPING_TIMEOUT_MS = 15_000L
 
         /** ADR-025 default (72 h). Not enforced before M4. */
         const val OUTBOX_PERIOD_MS = 72 * 60 * 60_000L
