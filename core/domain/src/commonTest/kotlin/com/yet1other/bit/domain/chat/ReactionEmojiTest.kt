@@ -1,6 +1,7 @@
 package com.yet1other.bit.domain.chat
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -66,7 +67,18 @@ class ReactionEmojiTest {
             "👍‍👍‍👍‍👍‍👍", // five elements: no recommended sequence is that long
             "👍‍", "‍👍", "👍‍‍👍", // a joiner at an end, or two in a row
             "🇬🇪‍🇺🇸", "1⃣‍👍", // flags and keycaps do not join
+            "🇦🇦", "🇽🇽", "🇿🇿", // regional indicators that are no recommended flag
         ).forEach { assertFalse(ReactionEmoji.isValid(it), "invalid: ${it.map { c -> c.code.toString(16) }}") }
+    }
+
+    @Test
+    fun everyRecommendedFlagPasses() {
+        val flags = ReactionEmojiData.FLAGS.chunked(2)
+        assertEquals(258, flags.size)
+        flags.forEach { code ->
+            val flag = buildString { code.forEach { appendCodePoint(0x1F1E6 + (it - 'A')) } }
+            assertTrue(ReactionEmoji.isValid(flag), "flag $code")
+        }
     }
 
     /** ASCII letters as tag characters, U+E0000 + the letter's code. */

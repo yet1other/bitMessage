@@ -7,7 +7,7 @@ package com.yet1other.bit.domain.chat
  *
  * The check is on the shape of the sequence (UTS #51), with the code point tables of Unicode 15.1. One emoji is one of:
  * - a keycap: a digit, # or *, an optional U+FE0F, then U+20E3;
- * - a flag: exactly two regional indicators;
+ * - a flag: two regional indicators that spell one of Unicode's recommended region flags (no "🇦🇦");
  * - a subdivision flag: U+1F3F4, the tag letters of England, Scotland or Wales, then the cancel tag U+E007F (the only
  *   tag sequences Unicode recommends, so tags cannot carry hidden text);
  * - one to [MAX_ZWJ_ELEMENTS] elements joined by ZWJ U+200D, where an element is one Extended_Pictographic code point
@@ -32,7 +32,10 @@ object ReactionEmoji {
             (points == listOf(points.first(), KEYCAP) || points == listOf(points.first(), VS16, KEYCAP))
 
     private fun isFlag(points: List<Int>): Boolean =
-        points.size == 2 && points[0] in REGIONAL && points[1] in REGIONAL
+        points.size == 2 && points[0] in REGIONAL && points[1] in REGIONAL &&
+            "${letter(points[0])}${letter(points[1])}" in FLAGS
+
+    private fun letter(regional: Int): Char = 'A' + (regional - REGIONAL.first)
 
     private fun isSubdivisionFlag(points: List<Int>): Boolean =
         points.size > 2 && points.first() == BLACK_FLAG && points.last() == CANCEL_TAG &&
@@ -96,6 +99,7 @@ object ReactionEmoji {
     private const val CANCEL_TAG = 0xE007F
     private val KEYCAP_BASES = setOf('#'.code, '*'.code) + ('0'.code..'9'.code)
     private val REGIONAL = 0x1F1E6..0x1F1FF
+    private val FLAGS: Set<String> = ReactionEmojiData.FLAGS.chunked(2).toHashSet()
     private val SKIN_TONES = 0x1F3FB..0x1F3FF
 
     /** England, Scotland and Wales as tag characters: each ASCII letter moved to U+E0000 + its code. */
