@@ -137,6 +137,8 @@ class Inbox(
                 }
                 is InnerPayload.Reactions -> react(payload, inner)
                 is InnerPayload.Delete -> delete(payload, inner)
+                // Not sent by anyone yet (the read and typing commits come next).
+                is InnerPayload.Read, is InnerPayload.Typing -> Unit
             }
         }
     }

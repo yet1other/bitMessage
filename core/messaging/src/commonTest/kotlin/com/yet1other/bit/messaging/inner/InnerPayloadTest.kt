@@ -148,4 +148,46 @@ class InnerPayloadTest {
             InnerPayload.decode(bytes)
         }
     }
+
+    @Test
+    fun readAndTypingMatchTheGoldenBytes() {
+        val read = InnerPayload.encode(InnerPayload.Read(id))
+        assertEquals("03" + "8110" + "0102030405060708090a0b0c0d0e0f10", read.toHex())
+        assertEquals(19, read.size)
+        assertEquals(InnerPayload.Read(id), (InnerPayload.decode(read) as Decoded.Ok).value)
+
+        assertEquals("0a" + "8101" + "01", InnerPayload.encode(InnerPayload.Typing(true)).toHex())
+        assertEquals("0a" + "8101" + "00", InnerPayload.encode(InnerPayload.Typing(false)).toHex())
+        assertEquals(InnerPayload.Typing(false), (InnerPayload.decode(byteArrayOf(0x0A, 0x81.toByte(), 1, 0)) as Decoded.Ok).value)
+        assertEquals(PeerCapabilities.READ, InnerPayload.featureOf(read))
+        assertEquals(PeerCapabilities.TYPING, InnerPayload.featureOf(byteArrayOf(0x0A, 0x81.toByte(), 1, 1)))
+    }
+
+    @Test
+    fun aReadMarkRidesOnAnAckAndAnOldBuildSkipsIt() {
+        val ack = InnerPayload.DeliveryAck(listOf(MessageId(1, 2)), readUpTo = id)
+        val bytes = InnerPayload.encode(ack)
+
+        assertEquals(1 + 2 + 16 + 2 + 16, bytes.size)
+        assertEquals("0610" + "0102030405060708090a0b0c0d0e0f10", bytes.toHex().takeLast(36))
+        assertEquals(ack, (InnerPayload.decode(bytes) as Decoded.Ok).value)
+        // The mark is an optional type, so a build that knows only the ids reads the same ack without it.
+        val plain = InnerPayload.encode(InnerPayload.DeliveryAck(listOf(MessageId(1, 2))))
+        assertEquals(plain.toHex(), bytes.toHex().dropLast(36))
+
+        val message = InnerPayload.PrivateMessage(id, 1, 1, "x", readUpTo = MessageId(7, 8))
+        assertEquals(message, (InnerPayload.decode(InnerPayload.encode(message)) as Decoded.Ok).value)
+    }
+
+    @Test
+    fun badReadAndTypingPayloadsAreMalformed() {
+        assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x03)), "no mark")
+        assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x03, 0x81.toByte(), 2, 1, 2)), "short mark")
+        assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x0A, 0x81.toByte(), 1, 2)), "unknown state")
+        assertIs<Decoded.Malformed>(InnerPayload.decode(byteArrayOf(0x0A)), "no state")
+        assertIs<Decoded.Malformed>(
+            InnerPayload.decode(byteArrayOf(0x02, 0x81.toByte(), 16) + ByteArray(16) + byteArrayOf(0x06, 3, 1, 2, 3)),
+            "short read mark on an ack",
+        )
+    }
 }

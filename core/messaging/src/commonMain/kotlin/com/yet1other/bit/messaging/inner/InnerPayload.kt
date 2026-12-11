@@ -18,10 +18,11 @@ import kotlinx.io.readByteArray
  * mode it travels as is (ADR-027). M1 has PRIVATE_MESSAGE and DELIVERY_ACK.
  *
  * TLV types (critical ≥ 0x80): PRIVATE_MESSAGE 0x81 messageId(16), 0x82 senderSeq(4), 0x83 sentAt(8),
- * 0x84 text (UTF-8, ≤ 4 096 B), 0x05 replyTo(16, optional); DELIVERY_ACK 0x81 messageIds (16 × 1..32).
+ * 0x84 text (UTF-8, ≤ 4 096 B), 0x05 replyTo(16, optional), 0x06 readUpTo(16, optional); DELIVERY_ACK 0x81 messageIds
+ * (16 × 1..32), 0x06 readUpTo(16, optional).
  *
  * Chat extensions (ADR draft 2026-12-11), sent only to a peer whose handshake announced the feature:
- * REACTIONS 0x81 eventId(16), 0x82 target(16), 0x83 version(8), 0x84 emoji list (count(1), then per emoji
+ * READ 0x81 readUpTo(16); TYPING 0x81 state(1: typing, 0: stopped); REACTIONS 0x81 eventId(16), 0x82 target(16), 0x83 version(8), 0x84 emoji list (count(1), then per emoji
  * length(1) + UTF-8; 0..8 distinct, each 1..32 B); DELETE 0x81 eventId(16), 0x82 targets (16 × 1..32). An event
  * id is acked by DELIVERY_ACK like a message id.
  */
@@ -32,7 +33,18 @@ sealed interface InnerPayload {
         val sentAtMs: Long,
         val text: String,
         val replyTo: MessageId? = null,
+        /** The reader's read mark riding along (see [Read]); null when none is owed. */
+        val readUpTo: MessageId? = null,
     ) : InnerPayload
+
+    /**
+     * Read receipt: [readUpTo] is the newest message from the receiver that the sender has seen in their chat, so
+     * every message of the receiver up to it is read. Not acked end to end: a lost mark is repaired by the next.
+     */
+    data class Read(val readUpTo: MessageId) : InnerPayload
+
+    /** Typing indicator, direct link only, never stored or resent. [typing] false: the composer was cleared. */
+    data class Typing(val typing: Boolean) : InnerPayload
 
     /**
      * The sender's whole reaction set on [target] (empty: removes them all). The receiver keeps the set with the
@@ -57,7 +69,7 @@ sealed interface InnerPayload {
         }
     }
 
-    data class DeliveryAck(val messageIds: List<MessageId>) : InnerPayload {
+    data class DeliveryAck(val messageIds: List<MessageId>, val readUpTo: MessageId? = null) : InnerPayload {
         init {
             require(messageIds.size in 1..MAX_ACK_IDS) { "1..32 ids per ack" }
         }
@@ -66,8 +78,10 @@ sealed interface InnerPayload {
     companion object {
         const val PRIVATE_MESSAGE = 0x01
         const val DELIVERY_ACK = 0x02
+        const val READ = 0x03
         const val REACTIONS = 0x04
         const val DELETE = 0x09
+        const val TYPING = 0x0A
         const val MAX_DELETE_IDS = 32
         const val MAX_REACTIONS = 8
         const val MAX_TEXT_BYTES = 4_096
@@ -78,14 +92,19 @@ sealed interface InnerPayload {
         private const val T_SENT_AT = 0x83
         private const val T_TEXT = 0x84
         private const val T_REPLY_TO = 0x05
+        private const val T_READ_UP_TO = 0x06
+        private const val T_MARK = 0x81
+        private const val T_STATE = 0x81
         private const val T_IDS = 0x81
         private const val T_EVENT = 0x81
         private const val T_TARGET = 0x82
         private const val T_VERSION = 0x83
         private const val T_EMOJI = 0x84
 
-        private val messageLimits = mapOf(T_ID to 16, T_SEQ to 4, T_SENT_AT to 8, T_TEXT to MAX_TEXT_BYTES, T_REPLY_TO to 16)
-        private val ackLimits = mapOf(T_IDS to 16 * MAX_ACK_IDS)
+        private val messageLimits = mapOf(T_ID to 16, T_SEQ to 4, T_SENT_AT to 8, T_TEXT to MAX_TEXT_BYTES, T_REPLY_TO to 16, T_READ_UP_TO to 16)
+        private val ackLimits = mapOf(T_IDS to 16 * MAX_ACK_IDS, T_READ_UP_TO to 16)
+        private val readLimits = mapOf(T_MARK to 16)
+        private val typingLimits = mapOf(T_STATE to 1)
         private val reactionLimits = mapOf(
             T_EVENT to 16,
             T_TARGET to 16,
@@ -101,6 +120,8 @@ sealed interface InnerPayload {
         fun featureOf(encoded: ByteArray): Int? = when (encoded.firstOrNull()?.toInt()?.and(0xFF)) {
             REACTIONS -> PeerCapabilities.REACTIONS
             DELETE -> PeerCapabilities.DELETE
+            READ -> PeerCapabilities.READ
+            TYPING -> PeerCapabilities.TYPING
             else -> null
         }
 
@@ -114,12 +135,18 @@ sealed interface InnerPayload {
                     .put(T_SENT_AT, payload.sentAtMs.toBytes())
                     .put(T_TEXT, text)
                 payload.replyTo?.let { tlv.put(T_REPLY_TO, it.toBytes()) }
+                payload.readUpTo?.let { tlv.put(T_READ_UP_TO, it.toBytes()) }
                 byteArrayOf(PRIVATE_MESSAGE.toByte()) + tlv.toByteArray()
             }
             is DeliveryAck -> {
                 val ids = Buffer().apply { payload.messageIds.forEach { write(it.toBytes()) } }.readByteArray()
-                byteArrayOf(DELIVERY_ACK.toByte()) + Tlv.Writer().put(T_IDS, ids).toByteArray()
+                val tlv = Tlv.Writer().put(T_IDS, ids)
+                payload.readUpTo?.let { tlv.put(T_READ_UP_TO, it.toBytes()) }
+                byteArrayOf(DELIVERY_ACK.toByte()) + tlv.toByteArray()
             }
+            is Read -> byteArrayOf(READ.toByte()) + Tlv.Writer().put(T_MARK, payload.readUpTo.toBytes()).toByteArray()
+            is Typing -> byteArrayOf(TYPING.toByte()) +
+                Tlv.Writer().put(T_STATE, byteArrayOf(if (payload.typing) 1 else 0)).toByteArray()
             is Reactions -> {
                 val list = Buffer().apply {
                     writeByte(payload.emoji.size.toByte())
@@ -155,6 +182,7 @@ sealed interface InnerPayload {
                     val sentAt = fields.exact(T_SENT_AT, 8)
                     val text = fields[T_TEXT] ?: malformed("no text")
                     val replyTo = fields[T_REPLY_TO]?.also { if (it.size != 16) malformed("replyTo size") }
+                    val readUpTo = fields[T_READ_UP_TO]?.also { if (it.size != 16) malformed("readUpTo size") }
                     val textString = text.decodeToString()
                     if (!textString.encodeToByteArray().contentEquals(text)) malformed("text not UTF-8")
                     PrivateMessage(
@@ -164,12 +192,24 @@ sealed interface InnerPayload {
                         sentAtMs = sentAt.readLongAt(0),
                         text = textString,
                         replyTo = replyTo?.let(MessageId::of),
+                        readUpTo = readUpTo?.let(MessageId::of),
                     )
                 }
                 DELIVERY_ACK -> {
-                    val ids = readAll(ackLimits)[T_IDS] ?: malformed("no ids")
+                    val fields = readAll(ackLimits)
+                    val ids = fields[T_IDS] ?: malformed("no ids")
                     if (ids.isEmpty() || ids.size % 16 != 0) malformed("ids size")
-                    DeliveryAck((0 until ids.size / 16).map { MessageId.of(ids.copyOfRange(it * 16, it * 16 + 16)) })
+                    val readUpTo = fields[T_READ_UP_TO]?.also { if (it.size != 16) malformed("readUpTo size") }
+                    DeliveryAck(
+                        (0 until ids.size / 16).map { MessageId.of(ids.copyOfRange(it * 16, it * 16 + 16)) },
+                        readUpTo?.let(MessageId::of),
+                    )
+                }
+                READ -> Read(MessageId.of(readAll(readLimits).exact(T_MARK, 16)))
+                TYPING -> when (readAll(typingLimits).exact(T_STATE, 1)[0].toInt()) {
+                    1 -> Typing(true)
+                    0 -> Typing(false)
+                    else -> malformed("typing state")
                 }
                 REACTIONS -> {
                     val fields = readAll(reactionLimits)
