@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -52,23 +51,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -86,7 +77,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
 import com.yet1other.bit.domain.chat.ChatId
@@ -194,7 +184,6 @@ import com.yet1other.bit.ui.screens.tab.main.TabHeading
 import com.yet1other.bit.ui.screens.tab.main.search.LocalOpenSearch
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
@@ -277,23 +266,8 @@ private fun HomeScreen(
     var fabExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(showFab) { if (!showFab) fabExpanded = false }
 
-    // Quick return: the bar follows the scroll up to its own height; it shows again at the top and on focus.
+    // The top row stays on screen while the list scrolls (N6 changelog, Dec 11); only the tab bar hides.
     val barHeight = remember { mutableIntStateOf(0) }
-    val barOffset = remember { mutableFloatStateOf(0f) }
-    val connection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                barOffset.floatValue =
-                    (barOffset.floatValue + available.y).coerceIn(-barHeight.intValue.toFloat(), 0f)
-                return Offset.Zero
-            }
-        }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
-            .collect { atTop -> if (atTop) barOffset.floatValue = 0f }
-    }
-    LaunchedEffect(selecting) { if (selecting) barOffset.floatValue = 0f }
 
     // Telegram-style frosted header: the list scrolls under the status bar and the search bar, blurred.
     val hazeState = rememberHazeState()
@@ -325,28 +299,20 @@ private fun HomeScreen(
                     top = top + barHeightDp,
                     bottom = bottom + barInsets.room + if (showFab) FabRoom else AppTokens.Spacing.space200,
                 ),
-                modifier = Modifier.fillMaxSize().nestedScroll(connection).hazeSource(hazeState),
+                modifier = Modifier.fillMaxSize().hazeSource(hazeState),
             )
-            // The frosted band covers the status bar and whatever part of the bar is on screen; its height
-            // follows the quick return in the layout phase, so scrolling does not recompose.
+            // The frosted band covers the status bar and the top row; the list scrolls under both.
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .layout { measurable, constraints ->
-                        val height = top.roundToPx() +
-                            (barHeight.intValue + barOffset.floatValue.roundToInt()).coerceAtLeast(0)
-                        val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                        layout(placeable.width, height) { placeable.place(0, 0) }
-                    }
+                    .height(top + barHeightDp)
                     .frostedBar(hazeState, bandColor)
                     .clearAndSetSemantics { },
             )
             Box(
                 Modifier
                     .padding(top = top)
-                    .offset { IntOffset(0, barOffset.floatValue.roundToInt()) }
                     .onSizeChanged { barHeight.intValue = it.height }
-                    .onFocusChanged { if (it.hasFocus) barOffset.floatValue = 0f }
                     .semantics {
                         isTraversalGroup = true
                         traversalIndex = -0.5f
@@ -471,6 +437,7 @@ private fun HomeTopRow(model: Model, component: ChatsComponent) {
             onClick = component::onNetworkClicked,
             count = if (error) null else chip.inArea?.toString(),
             iconTint = if (error) colors.error else colors.onSurfaceVariant,
+            glass = true,
         )
         LocalOpenSearch.current?.let { open -> SearchButton(onClick = { open(SearchComponent.Origin.Chats) }) }
     }
