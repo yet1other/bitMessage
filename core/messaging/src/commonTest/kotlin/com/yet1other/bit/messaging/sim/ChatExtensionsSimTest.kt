@@ -262,6 +262,21 @@ class ChatExtensionsSimTest {
     }
 
     @Test
+    fun typingIsNotSentToAPhoneThatDoesNotAnnounceIt() = runTest(timeout = 5.minutes) {
+        val air = SimAir(backgroundScope, 109) { testScheduler.currentTime }
+        val a = SimNode("A", air, this, 109 * 31 + 1).also { it.start() }
+        val old = SimNode("B", air, this, 109 * 31 + 2, capabilities = PeerCapabilities.NONE).also { it.start() }
+        awaitUntil("a session", maxMs = 60_000) { a.runtime.nearby.value.isNotEmpty() && old.runtime.nearby.value.isNotEmpty() }
+        advanceTimeBy(5_000) // link keepalives and hop acks settle
+
+        val before = a.runtime.diagnostics().mesh.packetsOut
+        a.typing(a.chatWith(old), true)
+        advanceTimeBy(1_000)
+        assertEquals(before, a.runtime.diagnostics().mesh.packetsOut, "no TYPING for a phone without it")
+        assertEquals(emptySet(), old.runtime.typing.value)
+    }
+
+    @Test
     fun typingIsNotSentWithoutADirectLink() = runTest(timeout = 5.minutes) {
         val air = SimAir(backgroundScope, 110) { testScheduler.currentTime }
         // A's mesh lists no neighbour, as if its session with B ran over a relay.
