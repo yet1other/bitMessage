@@ -37,3 +37,4 @@ answered during the architecture work).
 | [029](029-identity-in-handshake.md) | The signing key travels in the Noise handshake | Decided (M2) |
 | [030](030-transport-nonces-multi-hop.md) | Noise transport over multi-hop paths: explicit nonce, sliding replay window | Proposed (before M3); [amendment](030-amendment-message-3-confirmation.md) on message 3 Decided 2026-12-08 |
 | [031](031-link-liveness.md) | Link liveness: a reopened link is Ready only on the neighbor's next other frame; LINK_HELLO does not count as life | Decided 2026-12-09 (M2: B1 + B2; C measured first) |
+| [032](032-packet-signature-label.md) | A fixed label `bitmessage/pkt/1` on every packet signature; every identity-key signature has its own label | Decided 2026-12-11 (M3) |

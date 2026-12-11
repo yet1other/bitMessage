@@ -53,7 +53,7 @@ or 50 ms after the first. Outside Noise, like every control frame: it can mark a
 | 28 | 8 | `recipient` | only if HAS_RECIPIENT |
 | 28/36 | 2 | `payloadLength` | ≤ 1 024 − header − signature |
 | … | n | `payload` | |
-| … | 64 | `signature` | Ed25519 over every byte before it except `ttl`; only if SIGNED |
+| … | 64 | `signature` | Ed25519 over `"bitmessage/pkt/1"` (16 B, not sent) followed by every byte before it except `ttl` ([ADR-032](adr/032-packet-signature-label.md)); only if SIGNED |
 
 Header size: 30 B broadcast, 38 B directed. Signed broadcast overhead: 94 B.
 
