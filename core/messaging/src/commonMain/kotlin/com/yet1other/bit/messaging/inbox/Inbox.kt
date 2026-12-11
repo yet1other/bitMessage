@@ -8,6 +8,7 @@ import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.NewIncoming
 import com.yet1other.bit.database.message.PeerDelete
 import com.yet1other.bit.database.message.PeerReactions
+import com.yet1other.bit.database.message.PeerReactionsResult
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.delivery.DeliveryEvent
 import com.yet1other.bit.messaging.inner.InnerPayload
@@ -48,6 +49,13 @@ data class InboxCounters(
     val readMarksOnAcks: Long = 0,
     val readsSent: Long = 0,
     val readMarksReceived: Long = 0,
+    /**
+     * Reaction sets that came before the message they react to: held for [Inbox.EARLY_REACTION_HOLD_MS], then
+     * applied when it came, or dropped (time out, or more than [Inbox.MAX_EARLY_REACTIONS] held).
+     */
+    val earlyReactionsHeld: Long = 0,
+    val earlyReactionsApplied: Long = 0,
+    val earlyReactionsDropped: Long = 0,
 )
 
 /**
@@ -62,6 +70,10 @@ data class InboxCounters(
  * mark is owed until a packet carrying it is hop-acked. It rides on a DELIVERY_ACK when one is going, and goes as
  * a READ of its own otherwise, [READ_DELAY_MS] after the chat was read. A mark received names an own message the
  * peer has, so it also acks that message.
+ *
+ * A reaction set for a message not on this phone yet (the mesh can reorder) is acked and held in memory for
+ * [EARLY_REACTION_HOLD_MS], newest version per reactor and message, at most [MAX_EARLY_REACTIONS]; it is applied
+ * when that message arrives and dropped after that. A process death loses what is held.
  *
  * TYPING is taken only over a direct link (hops 0) and kept for [TYPING_TIMEOUT_MS] unless renewed; a message from
  * the peer or its stop ends it at once.
@@ -104,6 +116,9 @@ class Inbox(
     /** Peers typing to this phone now. The runtime keeps only those still nearby. */
     val typing: StateFlow<Set<PeerId>> = mutableTyping.asStateFlow()
     private val typingTimeouts = HashMap<PeerId, Job>()
+
+    /** Early reaction sets by target and reactor, oldest first, each with its drop timer. Confined to [scope]. */
+    private val early = LinkedHashMap<Pair<MessageId, PeerId>, Pair<PeerReactions, Job>>()
 
     init {
         scope.launch { session.received.collect { receive(it) } }
@@ -233,21 +248,48 @@ class Inbox(
         }
         // Committed: now the ack may go (architecture §8.3).
         owed.send(payload.from to message.messageId)
+        if (inserted) early.remove(message.messageId to payload.from)?.let { (set, timer) ->
+            timer.cancel()
+            // Acked when it came: no second ack.
+            if (messages.applyPeerReactions(set, oweAck = false) == PeerReactionsResult.Applied) {
+                mutableCounters.update { it.copy(earlyReactionsApplied = it.earlyReactionsApplied + 1) }
+            }
+        }
     }
 
-    /** A peer's reaction set: stored if it is newer, acked either way, so the peer stops resending it. */
+    /**
+     * A peer's reaction set: stored if it is newer, acked either way, so the peer stops resending it. One for a
+     * message not here yet is held until it comes.
+     */
     private suspend fun react(payload: InboundPayload, reactions: InnerPayload.Reactions) {
-        messages.applyPeerReactions(
-            PeerReactions(
-                eventId = reactions.eventId.toBytes(),
-                target = reactions.target.toBytes(),
-                reactor = payload.from.toBytes(),
-                version = reactions.version,
-                emoji = reactions.emoji,
-                receivedAtMs = wall.nowEpochMs(),
-            ),
+        val set = PeerReactions(
+            eventId = reactions.eventId.toBytes(),
+            target = reactions.target.toBytes(),
+            reactor = payload.from.toBytes(),
+            version = reactions.version,
+            emoji = reactions.emoji,
+            receivedAtMs = wall.nowEpochMs(),
         )
+        if (messages.applyPeerReactions(set) == PeerReactionsResult.NoMessage) hold(reactions.target, payload.from, set)
         owed.send(payload.from to reactions.eventId)
+    }
+
+    private fun hold(target: MessageId, reactor: PeerId, set: PeerReactions) {
+        val key = target to reactor
+        val older = early[key]
+        if (older != null && older.first.version >= set.version) return // a resend, or a set it replaced
+        older?.second?.cancel()
+        early.remove(key)
+        if (older == null) mutableCounters.update { it.copy(earlyReactionsHeld = it.earlyReactionsHeld + 1) }
+        if (early.size >= MAX_EARLY_REACTIONS) {
+            val oldest = early.keys.first()
+            early.remove(oldest)?.second?.cancel()
+            mutableCounters.update { it.copy(earlyReactionsDropped = it.earlyReactionsDropped + 1) }
+        }
+        early[key] = set to scope.launch {
+            delay(EARLY_REACTION_HOLD_MS)
+            if (early.remove(key) != null) mutableCounters.update { it.copy(earlyReactionsDropped = it.earlyReactionsDropped + 1) }
+        }
     }
 
     /**
@@ -348,20 +390,26 @@ class Inbox(
         // again meanwhile.
     }
 
-    private companion object {
-        const val TAG = "Inbox"
-        const val ACK_FLUSH_MS = 200L
+    companion object {
+        /** How long a reaction set waits for the message it reacts to. */
+        const val EARLY_REACTION_HOLD_MS = 5 * 60_000L
+
+        /** Early reaction sets held at once; the oldest goes when another comes. */
+        const val MAX_EARLY_REACTIONS = 64
+
+        private const val TAG = "Inbox"
+        private const val ACK_FLUSH_MS = 200L
 
         /**
          * A new read mark waits this long for an ack to ride on: longer than [ACK_FLUSH_MS], so a message read as
          * it arrives (the chat is open) sends one DELIVERY_ACK with the mark, not an ack and a READ.
          */
-        const val READ_DELAY_MS = 400L
+        private const val READ_DELAY_MS = 400L
 
         /** A typing peer that sent nothing more for this long has stopped (the sender renews every 10 s). */
-        const val TYPING_TIMEOUT_MS = 15_000L
+        private const val TYPING_TIMEOUT_MS = 15_000L
 
         /** The hop-ack timeout of a message (ADR-028): a missed link loss delays an ack by at most this. */
-        const val GONE_LINK_CHECK_MS = 5_000L
+        private const val GONE_LINK_CHECK_MS = 5_000L
     }
 }

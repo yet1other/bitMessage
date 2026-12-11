@@ -1,6 +1,7 @@
 package com.yet1other.bit.messaging.sim
 
 import com.yet1other.bit.mesh.wire.PacketType
+import com.yet1other.bit.messaging.inbox.Inbox
 import com.yet1other.bit.protocol.PeerCapabilities
 import com.yet1other.bit.testing.SimAir
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -132,6 +133,47 @@ class ChatExtensionsSimTest {
         advanceTimeBy(10 * 60_000L)
         assertEquals(emptyList(), p.b.chatRows(atB).map { it.body }, "not shown again")
         assertEquals(0, p.a.runtime.diagnostics().openDeliveries)
+    }
+
+    /** B cannot open A's packets while [blocked] says so (A resends them after its hop-ack timeout). */
+    private fun SimNode.dropFromPeerWhile(blocked: () -> Boolean) {
+        tamper = { packet ->
+            if (packet.type != PacketType.NoiseTransport || !blocked()) packet
+            else packet.copy(payload = packet.payload.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+        }
+    }
+
+    @Test
+    fun aReactionThatComesBeforeItsMessageIsHeldAndShownWhenTheMessageComes() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 110)
+        val atB = p.b.chatWith(p.a)
+        var dropped = 0
+        p.b.dropFromPeerWhile { dropped++ < 1 } // the message's first copy is lost
+        val m = p.a.send(p.a.chatWith(p.b), "look")
+        p.a.react(m, "🔥") // A reacts to its own message at once: the reaction overtakes the resend
+        awaitUntil("the message came") { p.b.received() == listOf("look") }
+        awaitUntil("the reaction shows") { p.b.reactions(atB) == listOf("peer:🔥") }
+        val inbox = p.b.runtime.diagnostics().inbox
+        assertEquals(listOf(1L, 1L, 0L), listOf(inbox.earlyReactionsHeld, inbox.earlyReactionsApplied, inbox.earlyReactionsDropped))
+    }
+
+    @Test
+    fun aReactionWhoseMessageDoesNotComeWithinFiveMinutesIsDropped() = runTest(timeout = 5.minutes) {
+        val p = linkedPair(seed = 111)
+        val atB = p.b.chatWith(p.a)
+        var blocked = true
+        var dropped = 0
+        p.b.dropFromPeerWhile { blocked && dropped++ < 1 }
+        val m = p.a.send(p.a.chatWith(p.b), "late")
+        p.a.react(m, "👍")
+        awaitUntil("held") { p.b.runtime.diagnostics().inbox.earlyReactionsHeld == 1L }
+        p.b.dropFromPeerWhile { blocked } // nothing more gets through for a while
+        advanceTimeBy(Inbox.EARLY_REACTION_HOLD_MS + 1_000)
+        assertEquals(1L, p.b.runtime.diagnostics().inbox.earlyReactionsDropped)
+        blocked = false
+        awaitUntil("the message came after all") { p.b.received() == listOf("late") }
+        advanceTimeBy(5_000)
+        assertEquals(emptyList(), p.b.reactions(atB), "dropped: it does not come back")
     }
 
     @Test
