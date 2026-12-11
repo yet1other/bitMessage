@@ -16,6 +16,12 @@ interface ChatRepository {
      * [replyTo] quotes a message of the same chat.
      */
     suspend fun sendText(chat: ChatId, text: String, replyTo: MessageKey? = null): SendResult
+
+    /**
+     * Replaces your reactions on [key] with [emoji] (empty removes them); committed when this returns, sent to the
+     * peer in the background. False when the message is gone or the set is not valid reactions.
+     */
+    suspend fun setReactions(key: MessageKey, emoji: List<String>): Boolean
 }
 
 sealed interface SendResult {

@@ -10,8 +10,8 @@ import com.yet1other.bit.feature.chat.QuickReaction
  * quick reaction row with "+" above it (private chats only) and the action list under it.
  *
  * In the code (M2): [MessageAction.Copy] (text), [MessageAction.Info] and [MessageAction.Select].
- * Beyond the code, filled only by [PreviewMessageMenuComponent]: the reaction row (REACTION, M4), "+" for any
- * emoji (Pass 5, needs the emoji as text on the wire), Reply, Forward and Delete on this phone (M4).
+ * Beyond the code, filled only by [PreviewMessageMenuComponent]: "+" for any emoji (the picker has no Default yet),
+ * Forward and Delete on this phone (M4).
  */
 interface MessageMenuComponent {
     val model: Value<Model>
@@ -79,6 +79,8 @@ interface MessageMenuComponent {
         operator fun invoke(
             componentContext: ComponentContext,
             bubble: Bubble,
+            /** Your reactions on the message (the pressed quick choices). */
+            mine: Set<String>,
             onOutput: (Output) -> Unit,
         ): MessageMenuComponent
     }

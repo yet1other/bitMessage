@@ -52,11 +52,23 @@ class ChatComponentTest {
         override fun messages(id: ChatId): Flow<List<ChatMessage>> = MutableStateFlow(
             listOf(
                 ChatMessage(MessageKey("a"), "Are you at the gate?", mine = false, status = null, at = at),
-                ChatMessage(MessageKey("b"), "On my way", mine = true, status = DeliveryStatus.Sent, at = at),
+                ChatMessage(
+                    MessageKey("b"),
+                    "On my way",
+                    mine = true,
+                    status = DeliveryStatus.Sent,
+                    at = at,
+                    reactions = com.yet1other.bit.domain.chat.MessageReactions(emptyList(), listOf("👍"), emptySet()),
+                ),
             ),
         )
         override suspend fun sendText(chat: ChatId, text: String, replyTo: com.yet1other.bit.domain.chat.MessageKey?): SendResult = SendResult.Committed
+        override suspend fun setReactions(key: com.yet1other.bit.domain.chat.MessageKey, emoji: List<String>): Boolean {
+            reacted += key to emoji
+            return true
+        }
     }
+    private val reacted = mutableListOf<Pair<MessageKey, List<String>>>()
     private val back = BackDispatcher()
     private val lifecycle = LifecycleRegistry()
     private val outputs = mutableListOf<ChatComponent.Output>()
@@ -108,7 +120,21 @@ class ChatComponentTest {
             ),
             menu.actions,
         )
-        assertEquals(emptyList(), menu.reactions, "no reaction row before REACTION (M4)")
+        assertEquals(QuickReaction.entries, menu.reactions.map { it.reaction })
+        assertEquals(listOf(QuickReaction.ThumbsUp), menu.reactions.filter { it.mine }.map { it.reaction }, "yours pressed")
+        assertFalse(menu.moreReactions, "no emoji picker yet")
+    }
+
+    @Test
+    fun aQuickReactionClosesTheMenuAndAChipTapTogglesYours() {
+        val chat = chat()
+        chat.onMessageClicked(MessageKey("b"))
+
+        chat.messageMenu().onReactionClicked(QuickReaction.RedHeart)
+        assertNull(chat.menuSlot.value.child)
+        chat.onReactionClicked(MessageKey("b"), "👍")
+
+        assertEquals(listOf(MessageKey("b") to listOf("👍", "❤️"), MessageKey("b") to emptyList()), reacted)
     }
 
     @Test

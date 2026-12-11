@@ -106,7 +106,7 @@ internal class DefaultChatComponent(
             is MenuConfig.Message -> {
                 val key = MessageKey(config.key)
                 val bubble = MessageMenuComponent.Bubble(ChatComponent.Body.Text(config.text), config.time, config.mine)
-                Menu.Message(messageMenu(context, bubble) { onMessageMenuOutput(key, it) })
+                Menu.Message(messageMenu(context, bubble, config.reactions.toSet()) { onMessageMenuOutput(key, it) })
             }
             MenuConfig.Chat -> Menu.Chat(chatMenu(context, ::onChatMenuOutput))
         }
@@ -119,6 +119,10 @@ internal class DefaultChatComponent(
 
     private fun onMessageMenuOutput(key: MessageKey, output: MessageMenuComponent.Output) {
         menuNavigation.dismiss()
+        if (output is MessageMenuComponent.Output.ReactionToggled) {
+            store.accept(ChatStore.Intent.ToggleReaction(key, output.reaction.emoji))
+            return
+        }
         if (output !is MessageMenuComponent.Output.ActionClicked) return
         when (output.action) {
             MessageMenuComponent.MessageAction.Info -> sheetNavigation.activate(SheetConfig.Info(key.value))
@@ -160,7 +164,13 @@ internal class DefaultChatComponent(
         }
         val message = store.state.messages.firstOrNull { it.key == key } ?: return
         menuNavigation.activate(
-            MenuConfig.Message(key = key.value, text = message.text, time = clockOf(message.at, zone), mine = message.mine),
+            MenuConfig.Message(
+                key = key.value,
+                text = message.text,
+                time = clockOf(message.at, zone),
+                mine = message.mine,
+                reactions = message.reactions.mine,
+            ),
         )
     }
 
@@ -177,7 +187,7 @@ internal class DefaultChatComponent(
         store.accept(ChatStore.Intent.ShowOriginal(original))
     }
 
-    override fun onReactionClicked(key: MessageKey, emoji: String) = Unit
+    override fun onReactionClicked(key: MessageKey, emoji: String) = store.accept(ChatStore.Intent.ToggleReaction(key, emoji))
 
     override fun onMoreReactionsClicked(key: MessageKey) = Unit
 
@@ -217,7 +227,14 @@ internal class DefaultChatComponent(
     private sealed interface MenuConfig {
         /** A snapshot of the pressed message, so the menu survives a config change as it was opened. */
         @Serializable
-        data class Message(val key: String, val text: String, val time: String, val mine: Boolean) : MenuConfig
+        data class Message(
+            val key: String,
+            val text: String,
+            val time: String,
+            val mine: Boolean,
+            /** Your reactions when the menu opened. */
+            val reactions: List<String> = emptyList(),
+        ) : MenuConfig
 
         @Serializable
         data object Chat : MenuConfig

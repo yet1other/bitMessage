@@ -9,23 +9,27 @@ import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent.MessageA
 import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent.Output
 import dev.zacsweers.metro.Inject
 
-/** What the domain can do today: Reply, Copy (text), Info and Select. No reaction row until REACTION (M4). */
+/**
+ * What the domain can do today: the quick reaction row (yours pressed), Reply, Copy (text), Info and Select. No "+"
+ * until the emoji picker has a Default.
+ */
 internal class DefaultMessageMenuComponent(
     componentContext: ComponentContext,
     bubble: MessageMenuComponent.Bubble,
+    mine: Set<String>,
     private val onOutput: (Output) -> Unit,
 ) : MessageMenuComponent, ComponentContext by componentContext {
 
     override val model: Value<MessageMenuComponent.Model> = MutableValue(
         MessageMenuComponent.Model(
             bubble = bubble,
-            reactions = emptyList(),
+            reactions = QuickReaction.entries.map { MessageMenuComponent.QuickChoice(it, mine = it.emoji in mine) },
             moreReactions = false,
             actions = actionsOf(bubble),
         ),
     )
 
-    override fun onReactionClicked(reaction: QuickReaction) = Unit
+    override fun onReactionClicked(reaction: QuickReaction) = onOutput(Output.ReactionToggled(reaction))
 
     override fun onMoreReactionsClicked() = Unit
 
@@ -50,6 +54,7 @@ internal class DefaultMessageMenuComponentFactory : MessageMenuComponent.Factory
     override fun invoke(
         componentContext: ComponentContext,
         bubble: MessageMenuComponent.Bubble,
+        mine: Set<String>,
         onOutput: (Output) -> Unit,
-    ): MessageMenuComponent = DefaultMessageMenuComponent(componentContext, bubble, onOutput)
+    ): MessageMenuComponent = DefaultMessageMenuComponent(componentContext, bubble, mine, onOutput)
 }

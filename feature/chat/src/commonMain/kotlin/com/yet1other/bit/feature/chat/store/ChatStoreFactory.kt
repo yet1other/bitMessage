@@ -8,6 +8,8 @@ import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineExecutor
 import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.domain.chat.ChatMessage
 import com.yet1other.bit.domain.chat.ChatRepository
+import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.MessageReactions
 import com.yet1other.bit.domain.chat.MessageText
 import com.yet1other.bit.domain.chat.SendResult
 import dev.zacsweers.metro.Inject
@@ -60,7 +62,19 @@ internal class ChatStoreFactory(
                 ChatStore.Intent.CancelReply -> dispatch(ChatStore.Msg.ReplyChanged(null))
                 is ChatStore.Intent.ShowOriginal ->
                     if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.OriginalShown(intent.key))
+                is ChatStore.Intent.ToggleReaction -> toggleReaction(intent.key, intent.emoji)
             }
+        }
+
+        /** The whole new set goes to the repository; the list shows it once it is committed (the messages flow). */
+        private fun toggleReaction(key: MessageKey, emoji: String) {
+            val mine = state().messages.firstOrNull { it.key == key }?.reactions?.mine ?: return
+            val next = when {
+                emoji in mine -> mine - emoji
+                mine.size < MessageReactions.MAX_PER_PERSON -> mine + emoji
+                else -> return
+            }
+            scope.launch { chats.setReactions(key, next) }
         }
 
         /** The draft follows every change, so leaving the chat keeps it. */

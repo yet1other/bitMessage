@@ -199,6 +199,31 @@ class ChatStateMapperTest {
         assertEquals(listOf("b"), searching.items.filterIsInstance<Item.Message>().filter { it.highlighted }.map { it.key.value })
     }
 
+    @Test
+    fun aMessagesReactionsBecomeItsChips() {
+        val reacted = message("a").copy(
+            reactions = com.yet1other.bit.domain.chat.MessageReactions(
+                peer = listOf("🔥"),
+                mine = listOf("👍", "🔥"),
+                pending = setOf("👍"),
+            ),
+        )
+        val items = ChatStore.State(messages = listOf(reacted, message("b"))).toModel(TimeZone.UTC, NOW)
+            .items.filterIsInstance<Item.Message>()
+
+        assertEquals(
+            com.yet1other.bit.feature.chat.ChatComponent.Reactions(
+                listOf(
+                    com.yet1other.bit.feature.chat.ChatComponent.ReactionChip("🔥", count = 2, mine = true, pending = false),
+                    com.yet1other.bit.feature.chat.ChatComponent.ReactionChip("👍", count = 1, mine = true, pending = true),
+                ),
+                more = 0,
+            ),
+            items.first().reactions,
+        )
+        assertNull(items.last().reactions, "nobody reacted")
+    }
+
     private fun state(
         header: ChatHeader? = ChatHeader(ChatId(1), "3F2A", nearby = true),
         messages: List<ChatMessage> = emptyList(),

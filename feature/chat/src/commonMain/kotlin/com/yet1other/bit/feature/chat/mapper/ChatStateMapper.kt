@@ -107,6 +107,7 @@ private fun itemsOf(
             quote = message.replyTo?.let { quoted ->
                 quoted.text?.let { Quote(quoted.key, quoted.mine == true, Body.Text(it)) }
             },
+            reactions = message.reactions.let { reactionsOf(it.peer, it.mine, it.pending) },
             selected = message.key in selection,
             // The current search match or a quote's original: outlined, and the list scrolls to it.
             highlighted = message.key == match,

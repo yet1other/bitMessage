@@ -9,6 +9,7 @@ import com.yet1other.bit.domain.chat.ChatRepository
 import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.MessageReactions
 import com.yet1other.bit.domain.chat.SendResult
 import com.yet1other.bit.feature.chat.ChatComponent
 import com.yet1other.bit.feature.chat.MessageStatus
@@ -39,6 +40,7 @@ class ChatStoreTest {
     private var commit = CompletableDeferred<SendResult>()
     private val sent = mutableListOf<String>()
     private val sentReplyTo = mutableListOf<MessageKey?>()
+    private val reacted = mutableListOf<Pair<MessageKey, List<String>>>()
     private val repository = object : ChatRepository {
         override fun chats(): Flow<List<ChatSummary>> = emptyFlow()
         override fun chat(id: ChatId): Flow<ChatHeader?> = MutableStateFlow(ChatHeader(id, "3F2A", nearby = true))
@@ -47,6 +49,10 @@ class ChatStoreTest {
             sent += text
             sentReplyTo += replyTo
             return commit.await()
+        }
+        override suspend fun setReactions(key: MessageKey, emoji: List<String>): Boolean {
+            reacted += key to emoji
+            return true
         }
     }
     private val drafts = ChatDrafts()
@@ -311,5 +317,31 @@ class ChatStoreTest {
         messages.value = emptyList()
 
         assertNull(store.state.replyTo)
+    }
+
+    @Test
+    fun aReactionIsAddedAfterYoursAndRemovedWhenItIsYours() {
+        messages.value = listOf(message("a", "lunch?").copy(reactions = MessageReactions(listOf("😂"), listOf("👍"), emptySet())))
+
+        store.accept(ChatStore.Intent.ToggleReaction(MessageKey("a"), "🔥"))
+        store.accept(ChatStore.Intent.ToggleReaction(MessageKey("a"), "👍"))
+        store.accept(ChatStore.Intent.ToggleReaction(MessageKey("gone"), "👍"))
+
+        assertEquals(
+            listOf(MessageKey("a") to listOf("👍", "🔥"), MessageKey("a") to emptyList()),
+            reacted,
+            "the whole set each time; the peer's 😂 is not yours to send",
+        )
+    }
+
+    @Test
+    fun aNinthReactionIsNotAdded() {
+        val eight = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎉")
+        messages.value = listOf(message("a", "lunch?").copy(reactions = MessageReactions(emptyList(), eight, emptySet())))
+
+        store.accept(ChatStore.Intent.ToggleReaction(MessageKey("a"), "👀"))
+        store.accept(ChatStore.Intent.ToggleReaction(MessageKey("a"), "🎉"))
+
+        assertEquals(listOf(MessageKey("a") to eight.dropLast(1)), reacted, "removing one still works")
     }
 }

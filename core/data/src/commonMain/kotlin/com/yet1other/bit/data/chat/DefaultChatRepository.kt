@@ -5,6 +5,7 @@ import com.yet1other.bit.common.bytes.toHex
 import com.yet1other.bit.database.ChatById
 import com.yet1other.bit.database.ChatSummaries
 import com.yet1other.bit.database.MessagesOfChat
+import com.yet1other.bit.database.ReactionsOfChat
 import com.yet1other.bit.database.chat.ChatDao
 import com.yet1other.bit.database.message.MessageDao
 import com.yet1other.bit.database.message.MessageStatus
@@ -16,11 +17,13 @@ import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.LastMessage
 import com.yet1other.bit.domain.chat.MessageKey
+import com.yet1other.bit.domain.chat.MessageReactions
 import com.yet1other.bit.domain.chat.QuotedMessage
 import com.yet1other.bit.domain.chat.SendResult
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.messaging.Messaging
 import com.yet1other.bit.messaging.SendTextResult
+import com.yet1other.bit.messaging.SetReactionsResult
 import com.yet1other.bit.transport.PeerId
 import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.flow.Flow
@@ -42,7 +45,21 @@ internal class DefaultChatRepository(
         combine(chats.chat(id.value), messaging.nearby) { row, nearby -> row?.toDomain(nearby) }
 
     override fun messages(id: ChatId): Flow<List<ChatMessage>> =
-        messages.messages(id.value).map { rows -> rows.map { it.toDomain() } }
+        combine(messages.messages(id.value), messages.reactions(id.value)) { rows, reactions ->
+            val byMessage = reactions.groupBy { it.message_id.toHex() }
+            rows.map { row ->
+                val message = row.toDomain()
+                byMessage[message.key.value]?.let { message.copy(reactions = it.toDomain()) } ?: message
+            }
+        }
+
+    override suspend fun setReactions(key: MessageKey, emoji: List<String>): Boolean {
+        val id = key.toMessageId() ?: return false
+        return when (messaging.setReactions(id, emoji)) {
+            is SetReactionsResult.Committed, SetReactionsResult.Unchanged -> true
+            SetReactionsResult.NoSuchMessage, SetReactionsResult.Invalid -> false
+        }
+    }
 
     override suspend fun sendText(chat: ChatId, text: String, replyTo: MessageKey?): SendResult =
         when (messaging.sendText(chat.value, text, replyTo?.toMessageId())) {
@@ -92,6 +109,13 @@ internal fun MessagesOfChat.toDomain(): ChatMessage {
         },
     )
 }
+
+/** The rows of one message, already in the order chosen (reactionsOfChat). */
+internal fun List<ReactionsOfChat>.toDomain(): MessageReactions = MessageReactions(
+    peer = filter { !it.mine }.map { it.emoji },
+    mine = filter { it.mine }.map { it.emoji },
+    pending = filter { it.pending }.map { it.emoji }.toSet(),
+)
 
 /** A key of this chat's messages (hex of the 16-byte id); null for anything else. */
 private fun MessageKey.toMessageId(): MessageId? =

@@ -38,6 +38,12 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
 
         /** A tap on a quote: its original is highlighted, if this chat has it. */
         data class ShowOriginal(val key: MessageKey) : Intent
+
+        /**
+         * Removes [emoji] from your reactions on [key], or adds it after the others. Nothing when you already have
+         * [com.yet1other.bit.domain.chat.MessageReactions.MAX_PER_PERSON] and it is not one of them.
+         */
+        data class ToggleReaction(val key: MessageKey, val emoji: String) : Intent
     }
 
     data class State(
