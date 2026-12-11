@@ -35,4 +35,14 @@ class SeenSetTest {
         assertTrue(seen.firstSeen(PeerId(1), PacketId(1), nowMs = 5), "the oldest was evicted")
         assertFalse(seen.firstSeen(PeerId(1), PacketId(4), nowMs = 5))
     }
+
+    @Test
+    fun containsRecordsNothingAndExpires() {
+        val seen = SeenSet()
+
+        assertFalse(seen.contains(PeerId(1), PacketId(9), nowMs = 0))
+        assertTrue(seen.firstSeen(PeerId(1), PacketId(9), nowMs = 0), "contains did not record it")
+        assertTrue(seen.contains(PeerId(1), PacketId(9), nowMs = 1))
+        assertFalse(seen.contains(PeerId(1), PacketId(9), nowMs = 15 * 60_000L))
+    }
 }

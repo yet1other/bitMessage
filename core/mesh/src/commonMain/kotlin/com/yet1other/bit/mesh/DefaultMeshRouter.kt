@@ -5,9 +5,11 @@ import com.yet1other.bit.common.bytes.readLongAt
 import com.yet1other.bit.common.state.MonotonicClock
 import com.yet1other.bit.common.state.RandomBytes
 import com.yet1other.bit.common.state.WallClock
+import com.yet1other.bit.mesh.wire.Announce
 import com.yet1other.bit.mesh.wire.FragmentAssembler
 import com.yet1other.bit.mesh.wire.FragmentPayload
 import com.yet1other.bit.mesh.wire.Fragments
+import com.yet1other.bit.mesh.wire.LiveMessage
 import com.yet1other.bit.mesh.wire.MeshPacket
 import com.yet1other.bit.mesh.wire.PacketCodec
 import com.yet1other.bit.mesh.wire.PacketId
@@ -64,6 +66,14 @@ class DefaultMeshRouter(
     private val seen = SeenSet()
     private val assembler = FragmentAssembler()
     private val receivedFlow = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 64)
+    private val broadcastFlow = MutableSharedFlow<ReceivedBroadcast>(extraBufferCapacity = 64)
+
+    /**
+     * The latest verified ANNOUNCE per sender: the signing key that checks its LIVE_MESSAGEs. Insertion order = age;
+     * at most [MAX_ANNOUNCED]. The keys of a `PeerId` cannot change (the announce check binds them to it), only the
+     * nickname and the sequence. The `PeerDirectory` of phase 3 takes this over.
+     */
+    private val announced = LinkedHashMap<PeerId, Announce>()
     private val mutableCounters = MutableStateFlow(MeshCounters())
 
     /** Hop acks owed per link and epoch, flushed at [HOP_ACK_BATCH] ids or [HOP_ACK_DELAY_MS] after the first. */
@@ -76,6 +86,7 @@ class DefaultMeshRouter(
     private val writtenFlow = MutableSharedFlow<Long>(extraBufferCapacity = 1_024)
     override val written: Flow<Long> = writtenFlow.asSharedFlow()
     override val received: Flow<ReceivedPacket> = receivedFlow.asSharedFlow()
+    override val broadcasts: Flow<ReceivedBroadcast> = broadcastFlow.asSharedFlow()
     override val hopAcks: Flow<HopAck> = links.hopAcks.onEach { ack ->
         count { copy(hopAcksReceived = hopAcksReceived + ack.packetIds.size) }
     }
@@ -177,6 +188,10 @@ class DefaultMeshRouter(
             return
         }
         val now = clock.nowMs()
+        if (packet.recipient == null) {
+            onBroadcast(packet, frame.link, now)
+            return
+        }
         if (!seen.firstSeen(packet.sender, packet.packetId, now)) {
             count { copy(dedupDrops = dedupDrops + 1) }
             // The sender did not get our first hop ack, or it would not have sent this again.
@@ -184,7 +199,7 @@ class DefaultMeshRouter(
             return
         }
         if (packet.recipient != self) {
-            // M1 has no relay: a packet for someone else (or a broadcast) is not ours to process.
+            // No relay before M3 phase 3: a packet for someone else is not ours to process.
             count { copy(notForMeDrops = notForMeDrops + 1) }
             return
         }
@@ -205,6 +220,69 @@ class DefaultMeshRouter(
             ReceivedPacket(packet.type, packet.sender, packet.packetId, packet.hops, frame.link, packet.payload, packet.timestampMs)
         }
         receivedFlow.emit(received)
+    }
+
+    /**
+     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, signature, then the seen-set. The pair
+     * enters the seen-set only once the packet verified, so a forged copy that arrives first (a tampered relay copy,
+     * phase 3) cannot make the genuine packet with the same id a duplicate. A duplicate is dropped before any
+     * signature check.
+     */
+    private suspend fun onBroadcast(packet: MeshPacket, ingress: LinkId, now: Long) {
+        if (packet.type != PacketType.Announce && packet.type != PacketType.LiveMessage) {
+            // LEAVE, GROUP_MESSAGE and unknown types: not processed in phase 1 (§5.9: relayed per flags from phase 3).
+            count { copy(notForMeDrops = notForMeDrops + 1) }
+            return
+        }
+        if (packet.sender == self || seen.contains(packet.sender, packet.packetId, now)) {
+            count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
+            return
+        }
+        val signature = packet.signature
+        if (signature == null) {
+            count { copy(badSignatureDrops = badSignatureDrops + 1) }
+            return
+        }
+        val verifier = verifier
+        if (verifier == null) {
+            count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
+            return
+        }
+        val signed = PacketCodec.signedBytes(packet)
+        val received = when (packet.type) {
+            PacketType.Announce -> {
+                val announce = when (val decoded = Announce.decode(packet.payload)) {
+                    is Decoded.Ok -> decoded.value
+                    is Decoded.Malformed -> return count { copy(malformedDrops = malformedDrops + 1) }
+                }
+                if (verifier.peerIdOf(announce.noiseStaticKey, announce.signingKey) != packet.sender ||
+                    !verifier.verify(announce.signingKey, signed, signature)
+                ) {
+                    return count { copy(badSignatureDrops = badSignatureDrops + 1) }
+                }
+                announced.remove(packet.sender)
+                announced[packet.sender] = announce
+                if (announced.size > MAX_ANNOUNCED) announced.remove(announced.keys.first())
+                ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce)
+            }
+            else -> {
+                val author = announced[packet.sender]
+                    ?: return count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
+                if (!verifier.verify(author.signingKey, signed, signature)) {
+                    return count { copy(badSignatureDrops = badSignatureDrops + 1) }
+                }
+                val message = when (val decoded = LiveMessage.decode(packet.payload)) {
+                    is Decoded.Ok -> decoded.value
+                    is Decoded.Malformed -> return count { copy(malformedDrops = malformedDrops + 1) }
+                }
+                ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author)
+            }
+        }
+        seen.firstSeen(packet.sender, packet.packetId, now)
+        count { copy(packetsIn = packetsIn + 1) }
+        // M3 phase 1: no relay. A verified broadcast is delivered here and goes no further; this is the one place
+        // phase 3 forwards it (hops + 1 while hops < initial TTL, ADR-020 suppression and TTL clamp).
+        broadcastFlow.emit(received)
     }
 
     /**
@@ -251,6 +329,9 @@ class DefaultMeshRouter(
         /** ADR-028: one LINK_ACK carries up to 32 ids; owed acks wait at most 50 ms. */
         const val HOP_ACK_BATCH = 32
         const val HOP_ACK_DELAY_MS = 50L
+
+        /** Senders whose latest verified ANNOUNCE is kept (phase 1: neighbors only; phase 3 sizes it for 16+ peers). */
+        const val MAX_ANNOUNCED = 1_024
 
         /** Opened packet ids remembered for re-acking duplicates (well over a window of in-flight packets). */
         const val OPENED_MEMORY = 4_096

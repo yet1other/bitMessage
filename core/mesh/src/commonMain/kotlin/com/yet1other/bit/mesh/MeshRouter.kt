@@ -1,5 +1,7 @@
 package com.yet1other.bit.mesh
 
+import com.yet1other.bit.mesh.wire.Announce
+import com.yet1other.bit.mesh.wire.LiveMessage
 import com.yet1other.bit.mesh.wire.PacketId
 import com.yet1other.bit.mesh.wire.PacketType
 import com.yet1other.bit.mesh.wire.SignedBroadcast
@@ -10,6 +12,7 @@ import com.yet1other.bit.transport.PeerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * Packet codec, dedup, fragments (architecture §2.2). M1: one hop, directed packets only, no relay
@@ -18,6 +21,14 @@ import kotlinx.coroutines.flow.StateFlow
 interface MeshRouter {
     /** After dedup, the clock-skew check and reassembly; only packets for this phone. */
     val received: Flow<ReceivedPacket>
+
+    /**
+     * Signed broadcasts for everyone (ANNOUNCE, LIVE_MESSAGE) that passed the checks: version, the 15 min clock
+     * window, dedup by `(sender, packetId)`, the signature, and for ANNOUNCE its keys naming its sender. A
+     * LIVE_MESSAGE is taken only from a sender whose ANNOUNCE this router verified before. The default (for test
+     * doubles of other modules) is empty.
+     */
+    val broadcasts: Flow<ReceivedBroadcast> get() = emptyFlow()
 
     /** Peers with a Ready link, by their LINK_HELLO hint (unauthenticated; the `PeerDirectory` of M3 replaces it). */
     val neighbors: StateFlow<Set<PeerId>>
@@ -76,6 +87,38 @@ data class ReceivedPacket(
     val parts: List<PacketId> = listOf(packetId),
 )
 
+/** A verified broadcast (see [MeshRouter.broadcasts]). */
+sealed interface ReceivedBroadcast {
+    val sender: PeerId
+    val packetId: PacketId
+
+    /** 0 = came straight from the sender (nearby). Always 0 in M3 phase 1 (no relay). */
+    val hops: Int
+    val ingress: LinkId
+    val sentAtEpochMs: Long
+
+    /** [announce]'s keys name [sender] and its signing key signed the packet. */
+    data class AnnounceReceived(
+        override val sender: PeerId,
+        override val packetId: PacketId,
+        override val hops: Int,
+        override val ingress: LinkId,
+        override val sentAtEpochMs: Long,
+        val announce: Announce,
+    ) : ReceivedBroadcast
+
+    /** Signed by the signing key of [author], the latest ANNOUNCE this router verified from [sender]. */
+    data class LiveReceived(
+        override val sender: PeerId,
+        override val packetId: PacketId,
+        override val hops: Int,
+        override val ingress: LinkId,
+        override val sentAtEpochMs: Long,
+        val message: LiveMessage,
+        val author: Announce,
+    ) : ReceivedBroadcast
+}
+
 sealed interface MeshSendResult {
     /**
      * Queued on [link] toward the peer. [packetIds]: every packet of this attempt (one unless fragmented); the
@@ -86,14 +129,27 @@ sealed interface MeshSendResult {
     data object Backpressure : MeshSendResult
 }
 
-/** The mesh counters of architecture §9.3 that M1 has. */
+/** The mesh counters of architecture §9.3 that M1 and M3 phase 1 have. */
 data class MeshCounters(
+    /** Directed packets for us and verified broadcasts, after dedup. */
     val packetsIn: Long = 0,
+    /** Frames queued: a broadcast counts once per link. */
     val packetsOut: Long = 0,
+    /** Duplicate directed packets. */
     val dedupDrops: Long = 0,
+    /** Duplicate broadcasts (`(sender, packetId)` seen before), and our own broadcasts coming back. */
+    val broadcastDedupDrops: Long = 0,
+    /**
+     * `bad_signature_drops`: a broadcast that is unsigned, whose signature fails, or an ANNOUNCE whose keys do not
+     * name its sender (ADR-011, ADR-018).
+     */
+    val badSignatureDrops: Long = 0,
+    /** A LIVE_MESSAGE from a sender with no verified ANNOUNCE yet (nothing to check it with), or no verifier. */
+    val unknownSignerDrops: Long = 0,
     val versionDrops: Long = 0,
     val clockSkewDrops: Long = 0,
     val malformedDrops: Long = 0,
+    /** A directed packet for someone else, or a broadcast of a type this phone does not take (no relay yet). */
     val notForMeDrops: Long = 0,
     val fragmentTimeouts: Long = 0,
     val hopAcksSent: Long = 0,
