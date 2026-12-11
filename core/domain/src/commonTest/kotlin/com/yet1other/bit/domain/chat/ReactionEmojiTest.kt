@@ -23,6 +23,7 @@ class ReactionEmojiTest {
     fun everyShapeOfOneEmojiPasses() {
         listOf(
             "👩‍❤️‍💋‍👨", // kiss: four elements, the longest chain
+            "🧑🏻‍❤️‍💋‍🧑🏿", // kiss with two skin tones: 35 B, the longest emoji
             "👩‍❤️‍👨", // couple with heart
             "👨‍👩‍👧", "👩‍👩‍👦‍👦", "🧑‍🧑‍🧒‍🧒", // families, people repeated
             "🧑🏻‍🤝‍🧑🏿", "🫱🏻‍🫲🏼", // two skin tones in one sequence
@@ -45,7 +46,7 @@ class ReactionEmojiTest {
             "1x⃣", "1⃣⃣", "11⃣", // broken keycaps
             "\uD83D", // a lone surrogate
             "", " ",
-            "👍".repeat(9), // over 32 B
+            "👍".repeat(9), // 36 B, over the limit
         ).forEach { assertFalse(ReactionEmoji.isValid(it), "invalid: ${it.map { c -> c.code.toString(16) }}") }
     }
 

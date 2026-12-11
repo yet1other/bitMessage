@@ -17,7 +17,8 @@ package com.yet1other.bit.domain.chat
  * new kind of sequence does not until this check changes, which is a change to the decoder.
  */
 object ReactionEmoji {
-    const val MAX_BYTES = 32
+    /** The longest recommended emoji of Unicode 15.1, a kiss with two skin tones, is 35 B. */
+    const val MAX_BYTES = 35
 
     fun isValid(emoji: String): Boolean {
         if (emoji.encodeToByteArray().size !in 1..MAX_BYTES) return false
