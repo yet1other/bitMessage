@@ -111,7 +111,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
         motion.defaultSpatial(),
     )
     val barInsets = FloatingBarInsets(
-        reserved = if (barShown) FloatingTabBarDefaults.Reserved else 0.dp,
+        room = if (barShown) FloatingTabBarDefaults.Room else 0.dp,
         current = barRoom,
     )
 

@@ -64,9 +64,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -178,8 +180,10 @@ import com.yet1other.bit.ui.common.AvatarSize
 import com.yet1other.bit.ui.common.CircleIconButton
 import com.yet1other.bit.ui.common.EmptyState
 import com.yet1other.bit.ui.common.EmptyStateDefaults
+import com.yet1other.bit.ui.common.LocalFloatingBarInsets
 import com.yet1other.bit.ui.common.NetworkChip
 import com.yet1other.bit.ui.common.SectionHeader
+import com.yet1other.bit.ui.common.frostedBar
 import com.yet1other.bit.ui.common.rememberAppMotion
 import com.yet1other.bit.ui.screens.tab.chats.component.ChatRow
 import com.yet1other.bit.ui.screens.tab.chats.component.SwipeAction
@@ -187,17 +191,14 @@ import com.yet1other.bit.ui.screens.tab.chats.component.rowAnimation
 import com.yet1other.bit.ui.screens.tab.chats.page.archive.ArchiveContent
 import com.yet1other.bit.ui.screens.tab.chats.sheet.network.NetworkSheet
 import com.yet1other.bit.ui.screens.tab.main.TabHeading
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import com.yet1other.bit.ui.common.frostedBar
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.graphics.Color
 
 /**
  * C2 Home, the Chats tab's list: the search bar with the network chip (it slides away while the list scrolls
@@ -295,6 +296,7 @@ private fun HomeScreen(
 
     // Telegram-style frosted header: the list scrolls under the status bar and the search bar, blurred.
     val hazeState = rememberHazeState()
+    val barInsets = LocalFloatingBarInsets.current
     val bandColor = if (selecting) colors.surfaceContainer else colors.surface
 
     Scaffold(
@@ -320,7 +322,7 @@ private fun HomeScreen(
                 state = listState,
                 contentPadding = PaddingValues(
                     top = top + barHeightDp,
-                    bottom = bottom + if (showFab) FabRoom else AppTokens.Spacing.space200,
+                    bottom = bottom + barInsets.room + if (showFab) FabRoom else AppTokens.Spacing.space200,
                 ),
                 modifier = Modifier.fillMaxSize().nestedScroll(connection).hazeSource(hazeState),
             )
@@ -369,7 +371,7 @@ private fun HomeScreen(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = bottom + if (showFab) FabRoom else 0.dp)
+                    .padding(bottom = bottom + barInsets.current + if (showFab) FabRoom else 0.dp)
                     .semantics { traversalIndex = 1f },
                 snackbar = { data -> Snackbar(data, modifier = Modifier.padding(AppTokens.Spacing.space200)) },
             )
@@ -381,7 +383,8 @@ private fun HomeScreen(
                     onAction = component::onFabActionClicked,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(bottom = bottom)
+                        // 16 dp above the floating bar, and down with it when it hides (design N6).
+                        .padding(bottom = bottom + barInsets.current)
                         .semantics {
                             isTraversalGroup = true
                             traversalIndex = 1f

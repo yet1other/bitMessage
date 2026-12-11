@@ -70,6 +70,7 @@ import com.yet1other.bit.resources.tab_people
 import com.yet1other.bit.ui.common.AppSearchBar
 import com.yet1other.bit.ui.common.AppSearchBarDefaults
 import com.yet1other.bit.ui.common.EmptyState
+import com.yet1other.bit.ui.common.LocalFloatingBarInsets
 import com.yet1other.bit.ui.common.SectionHeader
 import com.yet1other.bit.ui.common.isLargeText
 import com.yet1other.bit.ui.screens.tab.chats.component.rowAnimation
@@ -113,7 +114,9 @@ fun PeopleContent(
             TabHeading(stringResource(Res.string.tab_people))
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + AppTokens.Spacing.space200),
+                contentPadding = PaddingValues(
+                    bottom = padding.calculateBottomPadding() + LocalFloatingBarInsets.current.room + AppTokens.Spacing.space200,
+                ),
             ) {
                 if (!model.empty) {
                     item(key = "search", contentType = "search") {

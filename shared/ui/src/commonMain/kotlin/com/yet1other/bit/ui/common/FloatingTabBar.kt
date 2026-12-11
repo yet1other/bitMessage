@@ -118,13 +118,14 @@ internal class FloatingTabItem(
 )
 
 /**
- * Room the floating tab bar takes above the system navigation inset, for the content under it:
- * [reserved] is what a list keeps clear at its end so its last row can scroll above the bar (bar, gap and 16 dp
- * of air: 88 dp), [current] follows the bar as it hides and shows (72 dp or 0), for things that ride on it such
- * as the New chat button (16 dp above [current]). Both are 0 where the rail is shown instead.
+ * Room the floating tab bar takes above the system navigation inset, for the content under it. [room] is what a
+ * list adds to its end padding so its last row can scroll above the bar (bar and gap: 72 dp; the list keeps its
+ * own 16 dp of air, or the New chat button's room, on top). [current] follows the bar as it hides and shows
+ * (72 dp or 0), for things that ride on it such as the New chat button. Both are 0 where the rail is shown
+ * instead, and while a subpage covers the tab.
  */
 @Immutable
-internal class FloatingBarInsets(val reserved: Dp, val current: Dp) {
+internal class FloatingBarInsets(val room: Dp, val current: Dp) {
     companion object {
         val None = FloatingBarInsets(0.dp, 0.dp)
     }
@@ -144,11 +145,8 @@ internal object FloatingTabBarDefaults {
     /** Between the bar and the system navigation inset. */
     val BottomGap = 8.dp
 
-    /** Bar plus its gap: what [FloatingBarInsets.current] is while the bar shows. */
+    /** Bar plus its gap: [FloatingBarInsets.room], and [FloatingBarInsets.current] while the bar shows. */
     val Room = Height + BottomGap
-
-    /** Room plus 16 dp of air: [FloatingBarInsets.reserved]. */
-    val Reserved = Room + 16.dp
 
     /** The bottom haze band is the inset plus this while the bar shows, the inset plus 16 dp when it hides. */
     val BandAboveInset = BottomGap + Height + 40.dp
