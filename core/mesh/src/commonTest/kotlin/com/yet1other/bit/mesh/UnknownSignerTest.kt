@@ -135,6 +135,35 @@ class UnknownSignerTest {
     }
 
     @Test
+    fun withTheHoldFullOfForgedCopiesTheSendersOwnLinkIsStillAskedAtOnce() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, S3: the request for a new (sender, link) goes out before the hold's cap check.
+        val p = phone() // p.link is the forger's link here
+        val alexLink = p.links.ready(2, alex.self)
+        val genuine = framesOf(alex, *Array(10) { live(it) })
+        for (frame in genuine.take(8)) {
+            p.links.deliver(p.link, frame.copyOf().also { it[it.size - 70] = (it[it.size - 70] + 1).toByte() })
+        }
+        p.links.deliver(alexLink, genuine[8])
+        p.links.deliver(alexLink, genuine[9])
+
+        assertEquals(2, p.router.counters.value.unknownSignerDrops, "over the cap: dropped, not waiting")
+        assertEquals(listOf(p.link to alex.self, alexLink to alex.self), p.links.announceRequestsSent)
+    }
+
+    @Test
+    fun theSameSenderAndLinkIsAskedAgainOnlyAfterTheHoldTime() = runTest(UnconfinedTestDispatcher()) {
+        val p = phone()
+        val (m1, m2, m3) = framesOf(alex, live(1), live(2), live(3))
+        p.links.deliver(p.link, m1)
+        mono += AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS - 1
+        p.links.deliver(p.link, m2)
+        mono += 1
+        p.links.deliver(p.link, m3)
+
+        assertEquals(listOf(p.link to alex.self, p.link to alex.self), p.links.announceRequestsSent)
+    }
+
+    @Test
     fun theHoldIsBoundedPerSenderAndInAll() = runTest(UnconfinedTestDispatcher()) {
         val p = phone()
         val many = framesOf(alex, *Array(10) { live(it) })

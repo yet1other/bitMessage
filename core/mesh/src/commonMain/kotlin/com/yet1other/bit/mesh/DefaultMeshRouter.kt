@@ -87,6 +87,11 @@ class DefaultMeshRouter(
     /** Live messages waiting for their sender's announce (ADR-033 §6), and their count. Router coroutine only. */
     private val held = LinkedHashMap<PeerId, MutableList<Held>>()
     private var heldCount = 0
+    /**
+     * (sender, link) pairs asked for an announce in the last [AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS], in time order,
+     * at most [MAX_ASKED]. Kept apart from [held] so a full hold still asks a new link once (review 1.2, S3).
+     */
+    private val asked = LinkedHashMap<Pair<PeerId, LinkId>, Long>()
 
     /** When we last answered an ANNOUNCE_REQUEST, per link (ADR-033 §7). Router coroutine only. */
     private val lastAnswer = HashMap<LinkId, Long>()
@@ -319,7 +324,7 @@ class DefaultMeshRouter(
             onAnnounce(packet, signature, ingress, now, near, verifier, gate)
         } else {
             val author = announced[packet.sender]
-            if (author == null) hold(packet, ingress) else deliverLive(packet, signature, ingress, author, now, near, verifier)
+            if (author == null) hold(packet, ingress, now) else deliverLive(packet, signature, ingress, author, now, near, verifier)
         }
     }
 
@@ -415,7 +420,7 @@ class DefaultMeshRouter(
      * link it came on for the announce (once per sender and link). It changes no state until verified: not recorded,
      * not counted as received.
      */
-    private fun hold(packet: MeshPacket, ingress: LinkId) {
+    private fun hold(packet: MeshPacket, ingress: LinkId, now: Long) {
         val waiting = held[packet.sender]
         // The same packet: every signed byte and the signature equal (hops may differ). A forged copy (same id, other
         // bytes or another signature) held first must not make the genuine one a duplicate (review 1.2 R1): the
@@ -423,17 +428,17 @@ class DefaultMeshRouter(
         if (waiting != null && waiting.any { it.samePacket(packet) }) {
             return count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
         }
+        // One request per (sender, link) per hold time: the first copy may have come from a forger that never answers
+        // (R1). Sent before the cap check (S3): with the hold full of forged copies, the sender's own link is still
+        // asked, so the loss lasts one request's round trip, not until the sender's next scheduled announce.
+        askOnce(packet.sender, ingress, now)
         if (heldCount >= AnnounceTiming.MAX_HELD || (waiting?.size ?: 0) >= AnnounceTiming.MAX_HELD_PER_SENDER) {
+            // Over the cap the message is lost (Live has no retry); only the held ones wait for the announce.
             return count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
         }
-        // One request per (sender, link): the first copy may have come from a forger that never answers (R1).
-        val firstOnLink = waiting.orEmpty().none { it.ingress == ingress }
         val entry = Held(packet, ingress)
         held.getOrPut(packet.sender) { mutableListOf() } += entry
         heldCount++
-        if (firstOnLink && links.sendAnnounceRequest(ingress, packet.sender) == SendResult.Queued) {
-            count { copy(announceRequestsSent = announceRequestsSent + 1) }
-        }
         scope.launch {
             delay(AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS)
             val list = held[packet.sender] ?: return@launch
@@ -441,6 +446,21 @@ class DefaultMeshRouter(
             heldCount--
             if (list.isEmpty()) held.remove(packet.sender)
             count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
+        }
+    }
+
+    private fun askOnce(sender: PeerId, link: LinkId, now: Long) {
+        val iterator = asked.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.value < AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS && asked.size < MAX_ASKED) break
+            iterator.remove()
+        }
+        val key = sender to link
+        if (asked.containsKey(key)) return
+        asked[key] = now
+        if (links.sendAnnounceRequest(link, sender) == SendResult.Queued) {
+            count { copy(announceRequestsSent = announceRequestsSent + 1) }
         }
     }
 
@@ -507,6 +527,9 @@ class DefaultMeshRouter(
     private inline fun count(change: MeshCounters.() -> MeshCounters) = mutableCounters.update(change)
 
     private companion object {
+        /** Recent (sender, link) announce requests remembered; past it the oldest goes and may be asked again. */
+        const val MAX_ASKED = 256
+
         /** Architecture §5.7: packets more than 15 min from local time are dropped. */
         const val MAX_SKEW_MS = 15 * 60_000L
 
