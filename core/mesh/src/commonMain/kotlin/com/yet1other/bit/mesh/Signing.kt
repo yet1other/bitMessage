@@ -50,4 +50,13 @@ interface AnnounceGate {
      * the pinned announce cache (ADR-033 §4).
      */
     fun hasSession(peer: PeerId): Boolean
+
+    /**
+     * True for a peer the user knows: chat history with it, or a key the protocol side pinned for it. Such a peer is
+     * never evicted from the broadcast seen-set; everyone else is, the newest first-seen first, when a pool or the
+     * set is full. Called on the router's coroutine for each eviction candidate: O(1), thread-safe, no suspension,
+     * no database read (an in-memory set kept by the protocol side). The default answers false until 1.3 implements
+     * it; until then a neighbour is protected only by having been seen before the flood.
+     */
+    fun isKnownPeer(peer: PeerId): Boolean = false
 }

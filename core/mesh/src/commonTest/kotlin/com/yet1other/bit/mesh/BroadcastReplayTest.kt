@@ -275,4 +275,61 @@ class BroadcastReplayTest {
         links.deliver(link, alexLive)
         assertEquals(c.packetsIn + 1, router.counters.value.packetsIn, "Alex, seen first, is never the one evicted")
     }
+
+    @Test
+    fun sixteenConcurrentThrowawayLinksCannotPushOutANeighbourSeenFirst() = runTest(UnconfinedTestDispatcher()) {
+        // Ruslan's rule: 16 throwaway identities on links Ready at once fill the in-range pool; the newest go first.
+        val alexFrames = frames(alex, NOW, announce(alex), *Array(11) { live(it) })
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
+        val got = mutableListOf<ReceivedBroadcast>()
+        backgroundScope.launch { router.broadcasts.collect { if (it.sender == alex.self) got += it } }
+        for (frame in alexFrames.dropLast(1)) links.deliver(link, frame) // seen first: announce + 10
+
+        val throwawayFrames = (0 until 16).map { t ->
+            val throwaway = FakeIdentity(500 + t)
+            val own = links.ready(10L + t, throwaway.self) // all stay Ready
+            frames(throwaway, NOW, announce(throwaway), *Array(1_023) { live(100_000 * (t + 1) + it) })
+                .also { for (frame in it) links.deliver(own, frame) }
+        }
+        assertTrue(router.counters.value.broadcastSendersEvicted > 0, "the in-range pool overflowed")
+
+        links.deliver(link, alexFrames.last())
+        assertEquals(11, got.count { it is ReceivedBroadcast.LiveReceived }, "Alex's new text after the flood")
+        links.deliver(link, alexFrames[1])
+        assertEquals(1, router.counters.value.broadcastDedupDrops, "Alex's entries were kept: his replay is a duplicate")
+        // The 16th throwaway found the pool full and evicted the newest one before it (the 15th), not Alex.
+        assertEquals(1, router.counters.value.broadcastSendersEvicted)
+        links.deliver(link, throwawayFrames[14][1])
+        assertEquals(1, router.counters.value.evictedReplayDrops, "an evicted throwaway's replay is still refused")
+    }
+
+    @Test
+    fun aKnownPeerIsNeverEvictedEvenWhenItIsTheNewest() = runTest(UnconfinedTestDispatcher()) {
+        // AnnounceGate.isKnownPeer: Kim appears after the throwaways (the newest), but has chat history.
+        val kim = FakeIdentity(42)
+        val kimFrames = frames(kim, NOW, announce(kim), *Array(1_023) { live(it) })
+        val links = FakeLinks(me.self)
+        val gate = FakeGate().apply { known = setOf(kim.self) }
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, gate)
+        val throwawayFrames = (0 until 15).map { t -> // 15 x 1 024 in range
+            val throwaway = FakeIdentity(500 + t)
+            val own = links.ready(10L + t, throwaway.self)
+            frames(throwaway, NOW, announce(throwaway), *Array(1_023) { live(100_000 * (t + 1) + it) })
+                .also { for (frame in it) links.deliver(own, frame) }
+        }
+        val kimLink = links.ready(1, kim.self)
+        for (frame in kimFrames) links.deliver(kimLink, frame) // the in-range pool is full now
+        assertEquals(0, router.counters.value.broadcastSendersEvicted)
+
+        val late = FakeIdentity(600) // newer still, on its own link: it needs room in the in-range pool
+        links.deliver(links.ready(30, late.self), frames(late, NOW, announce(late)).single())
+
+        assertEquals(1, router.counters.value.broadcastSendersEvicted)
+        links.deliver(kimLink, kimFrames[1])
+        assertEquals(1, router.counters.value.broadcastDedupDrops, "Kim kept: a duplicate, not an evicted replay")
+        links.deliver(kimLink, throwawayFrames[14][1])
+        assertEquals(1, router.counters.value.evictedReplayDrops, "the newest throwaway went instead")
+    }
 }

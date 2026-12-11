@@ -427,8 +427,8 @@ class DefaultMeshRouter(
         return true
     }
 
-    /** Never evicted from the broadcast seen-set. Until the hook exists, nobody: first-seen order protects. */
-    private fun isKnownPeer(peer: PeerId): Boolean = false
+    /** Never evicted from the broadcast seen-set ([AnnounceGate.isKnownPeer]). */
+    private fun isKnownPeer(peer: PeerId): Boolean = gate?.isKnownPeer(peer) == true
 
     private fun budgetDrop(inRange: Boolean, now: Long) {
         val full = broadcastSeen.isFull(now)
