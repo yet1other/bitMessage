@@ -76,4 +76,16 @@ class AnnounceCacheTest {
         assertTrue(cache.isPinned(PeerId(1)))
         assertEquals(0, cache.othersCount)
     }
+
+    @Test
+    fun putAlonePinsASenderInRangeAndMovesItOutOfTheOthers() {
+        val cache = AnnounceCache()
+        cache.put(PeerId(1), announce(1), inRange = false, nowMs = 0)
+        assertFalse(cache.isPinned(PeerId(1)))
+
+        cache.put(PeerId(1), announce(1), inRange = true, nowMs = 1)
+
+        assertTrue(cache.isPinned(PeerId(1)))
+        assertEquals(0, cache.othersCount)
+    }
 }

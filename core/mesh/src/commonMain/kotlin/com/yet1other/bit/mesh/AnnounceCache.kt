@@ -11,8 +11,9 @@ import com.yet1other.bit.transport.PeerId
  * - **others**: every other sender, least recently used first out, at most [othersCapacity] (256). It can evict only
  *   its own entries.
  *
- * "In range" is a predicate of the caller, evaluated at [put] and [refresh]; the last time a pinned peer was in range
- * is the last such call that found it so. Time is the monotonic clock. Not thread-safe: the router's coroutine owns it.
+ * "In range" is a predicate of the caller. [put] (every accepted announce) pins a sender in range and stamps a pinned
+ * one; [refresh] (every link change) re-evaluates all entries. The last time a pinned peer was in range is the last
+ * such call that found it so. Time is the monotonic clock. Not thread-safe: the router's coroutine owns it.
  */
 class AnnounceCache(
     private val othersCapacity: Int = 256,
