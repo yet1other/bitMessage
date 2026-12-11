@@ -19,7 +19,10 @@ import kotlinx.coroutines.flow.emptyFlow
  * (relay, announces and the peer directory are M3). Knows nothing about Noise or the database.
  */
 interface MeshRouter {
-    /** After dedup, the clock-skew check and reassembly; only packets for this phone. */
+    /**
+     * After dedup, the clock-skew check and reassembly; only directed packets for this phone. Never a broadcast-only
+     * type (§5.5): those come only through [broadcasts], verified.
+     */
     val received: Flow<ReceivedPacket>
 
     /**
@@ -153,6 +156,7 @@ data class MeshCounters(
     val unknownSignerDrops: Long = 0,
     val versionDrops: Long = 0,
     val clockSkewDrops: Long = 0,
+    /** Bad header or payload, a signed payload that does not decode, or a broadcast-only type with a recipient. */
     val malformedDrops: Long = 0,
     /** A directed packet for someone else, or a broadcast of a type this phone does not take (no relay yet). */
     val notForMeDrops: Long = 0,

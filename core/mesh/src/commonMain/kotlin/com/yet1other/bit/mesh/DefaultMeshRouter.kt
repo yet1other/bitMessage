@@ -194,6 +194,12 @@ class DefaultMeshRouter(
             onBroadcast(packet, frame.link, now)
             return
         }
+        if (packet.type.code in BROADCAST_ONLY_TYPES) {
+            // §5.5: these types are broadcast only. With a recipient they would skip every signature check and reach
+            // `received` (review 1.2, finding 5).
+            count { copy(malformedDrops = malformedDrops + 1) }
+            return
+        }
         if (!seen.firstSeen(packet.sender, packet.packetId, now)) {
             count { copy(dedupDrops = dedupDrops + 1) }
             // The sender did not get our first hop ack, or it would not have sent this again.
@@ -337,6 +343,9 @@ class DefaultMeshRouter(
         /** ADR-028: one LINK_ACK carries up to 32 ids; owed acks wait at most 50 ms. */
         const val HOP_ACK_BATCH = 32
         const val HOP_ACK_DELAY_MS = 50L
+
+        /** ANNOUNCE, LEAVE, LIVE_MESSAGE, GROUP_MESSAGE: §5.5 routes them as broadcasts only. */
+        val BROADCAST_ONLY_TYPES = setOf(0x01, 0x02, 0x03, 0x20)
 
         /** Senders whose latest verified ANNOUNCE is kept (phase 1: neighbors only; phase 3 sizes it for 16+ peers). */
         const val MAX_ANNOUNCED = 1_024

@@ -239,6 +239,26 @@ class BroadcastReceiveTest {
         assertTrue(got.isEmpty())
     }
 
+    @Test
+    fun aBroadcastOnlyTypeWithARecipientIsMalformedAndNeverReachesReceived() = runTest(UnconfinedTestDispatcher()) {
+        val link = myLinks.ready(1, alex.self)
+        val mine = backgroundScope.phone(me, myLinks)
+        val directed = mutableListOf<ReceivedPacket>()
+        backgroundScope.launch { mine.router.received.collect { directed += it } }
+
+        for ((n, type) in listOf(0x01, 0x02, 0x03, 0x20).withIndex()) {
+            val forged = MeshPacket(
+                PacketType(type), MeshPacket.MAX_TTL, 0, padded = false, fragmentOfSigned = false, timestampMs = NOW,
+                packetId = PacketId(100L + n), sender = PeerId(77), recipient = me.self, payload = hello.encode(), signature = null,
+            )
+            myLinks.deliver(link, PacketCodec.encode(forged))
+        }
+
+        assertTrue(directed.isEmpty(), "an unsigned LIVE_MESSAGE addressed to us is not a directed packet")
+        assertEquals(4, mine.router.counters.value.malformedDrops)
+        assertEquals(0, mine.router.counters.value.packetsIn)
+    }
+
     private fun broadcast(type: PacketType, sender: PeerId, payload: ByteArray, signature: ByteArray?) = MeshPacket(
         type, MeshPacket.MAX_TTL, 0, padded = false, fragmentOfSigned = false, timestampMs = NOW,
         packetId = PacketId(0x4242), sender = sender, recipient = null, payload = payload, signature = signature,
