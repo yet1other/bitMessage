@@ -332,4 +332,24 @@ class BroadcastReplayTest {
         links.deliver(kimLink, throwawayFrames[14][1])
         assertEquals(1, router.counters.value.evictedReplayDrops, "the newest throwaway went instead")
     }
+
+    @Test
+    fun aStaleAnnounceIsRecordedOnlyIfThereIsRoomAndEvictsNobody() = runTest(UnconfinedTestDispatcher()) {
+        // Re-review 5, U3: an announce that changes nothing (equal or lower sequence) is not worth an eviction.
+        val (newer, older) = frames(alex, NOW, Announce("x", alex.noiseStaticKey, alex.signingKey, 2), announce(alex))
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self)
+        val seen = BroadcastSeenSet(capacity = 4, perSender = 4)
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate(), seen)
+        links.deliver(link, newer)
+        val throwaway = FakeIdentity(500)
+        val own = links.ready(10, throwaway.self)
+        for (frame in frames(throwaway, NOW, announce(throwaway), live(1), live(2))) links.deliver(own, frame) // pool full
+
+        links.deliver(link, older) // a replayed older announce of a real neighbour
+
+        assertEquals(1, router.counters.value.staleAnnounceDrops)
+        assertEquals(0, router.counters.value.broadcastSendersEvicted, "nobody evicted for it")
+        assertEquals(4, seen.size, "not recorded: no room")
+    }
 }

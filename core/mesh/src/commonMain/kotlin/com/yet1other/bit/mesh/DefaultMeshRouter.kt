@@ -360,8 +360,12 @@ class DefaultMeshRouter(
             return count { copy(badSignatureDrops = badSignatureDrops + 1) }
         }
         if (known != null && announce.announceSeq <= known.announceSeq) {
-            // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
-            if (!admit(packet, near, now)) return
+            // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate, but only if
+            // there is room: an announce that changes nothing evicts nobody (re-review 5, U3). Refused, it costs one
+            // more verify if it comes again.
+            if (broadcastSeen.hasRoom(packet.sender, near, now)) {
+                broadcastSeen.record(packet.sender, packet.packetId, near, now, packet.timestampMs)
+            }
             return if (announce.announceSeq == known.announceSeq) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             } else {
