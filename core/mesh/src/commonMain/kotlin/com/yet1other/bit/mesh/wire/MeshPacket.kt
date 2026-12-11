@@ -50,6 +50,11 @@ class MeshPacket(
         require(signature == null || signature.size == SIGNATURE_SIZE) { "signature is 64 bytes" }
     }
 
+    /** This packet with [signature] (and SIGNED on the wire). */
+    fun withSignature(signature: ByteArray): MeshPacket = MeshPacket(
+        type, initialTtl, hops, padded, fragmentOfSigned, timestampMs, packetId, sender, recipient, payload, signature,
+    )
+
     val headerSize: Int get() = if (recipient != null) DIRECTED_HEADER else BROADCAST_HEADER
     val encodedSize: Int get() = headerSize + payload.size + (signature?.size ?: 0)
 
