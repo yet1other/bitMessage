@@ -1,5 +1,6 @@
 package com.yet1other.bit.feature.chat.sheet.emoji
 
+import com.yet1other.bit.domain.chat.ReactionEmoji
 import com.yet1other.bit.feature.chat.QuickReaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,16 +10,10 @@ class EmojiCatalogTest {
 
     private val all = EmojiCatalog.categories.values.flatten()
 
-    /** The wire rule (ReactionEmoji in core:messaging): 1..32 bytes, no whitespace, control or ASCII letter. */
+    /** The wire rule: every emoji the picker offers can be sent. */
     @Test
     fun everyEmojiIsAValidReaction() {
-        val invalid = all.filterNot { entry ->
-            val e = entry.emoji
-            val keycap = e.length in 2..3 && e.last() == '⃣'
-            e.encodeToByteArray().size in 1..32 &&
-                e.none { it.isWhitespace() || it.isISOControl() } &&
-                (keycap || e.none { it.code < 0x80 && it.isLetterOrDigit() })
-        }
+        val invalid = all.filterNot { ReactionEmoji.isValid(it.emoji) }
         assertTrue(invalid.isEmpty(), "invalid: ${invalid.map { it.name }}")
     }
 

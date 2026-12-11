@@ -2,6 +2,7 @@ package com.yet1other.bit.messaging.inner
 
 import com.yet1other.bit.common.bytes.Decoded
 import com.yet1other.bit.common.bytes.toHex
+import com.yet1other.bit.domain.chat.ReactionEmoji
 import com.yet1other.bit.messaging.MessageId
 import com.yet1other.bit.protocol.PeerCapabilities
 import kotlin.random.Random
@@ -100,6 +101,12 @@ class InnerPayloadTest {
         val head = good.copyOf(good.size - 8)
         val word = head + byteArrayOf(0x84.toByte(), 0x04, 0x01, 0x02, 0x68, 0x69)
         assertIs<Decoded.Malformed>(InnerPayload.decode(word))
+        val privet = "привет".encodeToByteArray() // 12 B
+        val word2 = head + byteArrayOf(0x84.toByte(), (2 + privet.size).toByte(), 0x01, privet.size.toByte()) + privet
+        assertIs<Decoded.Malformed>(InnerPayload.decode(word2), "a Cyrillic word is not a reaction")
+        val override = "\u202E".encodeToByteArray()
+        val rtl = head + byteArrayOf(0x84.toByte(), (2 + override.size).toByte(), 0x01, override.size.toByte()) + override
+        assertIs<Decoded.Malformed>(InnerPayload.decode(rtl), "a direction override is not a reaction")
         val trailing = head + byteArrayOf(0x84.toByte(), 0x05, 0x00, 0x01, 0x02, 0x03, 0x04)
         assertIs<Decoded.Malformed>(InnerPayload.decode(trailing), "bytes after the last emoji")
         assertIs<Decoded.Malformed>(InnerPayload.decode(head), "no emoji list")

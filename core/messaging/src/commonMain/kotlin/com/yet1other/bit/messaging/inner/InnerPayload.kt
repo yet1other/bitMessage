@@ -7,6 +7,7 @@ import com.yet1other.bit.common.bytes.readLongAt
 import com.yet1other.bit.common.bytes.toBytes
 import com.yet1other.bit.common.bytes.u8
 import com.yet1other.bit.domain.chat.MessageReactions
+import com.yet1other.bit.domain.chat.ReactionEmoji
 import com.yet1other.bit.mesh.wire.Tlv
 import com.yet1other.bit.mesh.wire.Tlv.readAll
 import com.yet1other.bit.messaging.MessageId

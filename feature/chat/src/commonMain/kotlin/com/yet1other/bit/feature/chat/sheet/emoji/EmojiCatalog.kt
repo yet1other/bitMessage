@@ -5,9 +5,9 @@ import com.yet1other.bit.feature.chat.sheet.emoji.EmojiPickerComponent.EmojiCate
 
 /**
  * The emoji the picker offers, by category, each with its Unicode name in English (for the screen reader and the
- * search). About 1 000 common emoji, no skin tones; every one is a valid reaction on the wire (ReactionEmoji, at most
- * 32 bytes). Recent is the quick six until the app keeps a history of your reactions. Names in the app language
- * and skin tones come later.
+ * search). About 1 000 common emoji, no skin tones; every one is a valid reaction on the wire
+ * ([com.yet1other.bit.domain.chat.ReactionEmoji]). Recent is the quick six until the app keeps a history of your
+ * reactions. Names in the app language and skin tones come later.
  */
 internal object EmojiCatalog {
 
