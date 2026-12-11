@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
 import com.yet1other.bit.domain.chat.ChatId
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.feature.tab.people.PeopleComponent
 import com.yet1other.bit.feature.tab.people.PreviewPeopleComponent
 import com.yet1other.bit.resources.AppTheme
@@ -57,7 +58,6 @@ import com.yet1other.bit.resources.people_no_one_refresh
 import com.yet1other.bit.resources.people_no_results
 import com.yet1other.bit.resources.people_open_profile
 import com.yet1other.bit.resources.people_scan_qr
-import com.yet1other.bit.resources.people_search
 import com.yet1other.bit.resources.people_section_favorites
 import com.yet1other.bit.resources.people_section_in_area
 import com.yet1other.bit.resources.people_section_in_area_empty
@@ -67,14 +67,15 @@ import com.yet1other.bit.resources.people_section_results
 import com.yet1other.bit.resources.people_section_verified
 import com.yet1other.bit.resources.settings_my_qr
 import com.yet1other.bit.resources.tab_people
-import com.yet1other.bit.ui.common.AppSearchBar
 import com.yet1other.bit.ui.common.AppSearchBarDefaults
 import com.yet1other.bit.ui.common.EmptyState
 import com.yet1other.bit.ui.common.LocalFloatingBarInsets
+import com.yet1other.bit.ui.common.SearchButton
 import com.yet1other.bit.ui.common.SectionHeader
 import com.yet1other.bit.ui.common.isLargeText
 import com.yet1other.bit.ui.screens.tab.chats.component.rowAnimation
 import com.yet1other.bit.ui.screens.tab.main.TabHeading
+import com.yet1other.bit.ui.screens.tab.main.search.LocalOpenSearch
 import com.yet1other.bit.ui.screens.tab.people.component.PersonRow
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -112,20 +113,22 @@ fun PeopleContent(
             enabled = model.canRefresh,
         ) {
             TabHeading(stringResource(Res.string.tab_people))
+            val openSearch = LocalOpenSearch.current
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     bottom = padding.calculateBottomPadding() + LocalFloatingBarInsets.current.room + AppTokens.Spacing.space200,
                 ),
             ) {
-                if (!model.empty) {
+                // N3: the round search button alone at the right; search opens its own page, starting on People.
+                openSearch?.let { open ->
                     item(key = "search", contentType = "search") {
-                        AppSearchBar(
-                            query = model.query,
-                            onQueryChange = component::onSearchChanged,
-                            placeholder = stringResource(Res.string.people_search),
-                            modifier = Modifier.fillMaxWidth().padding(AppSearchBarDefaults.OuterPadding),
-                        )
+                        Box(
+                            Modifier.fillMaxWidth().padding(AppSearchBarDefaults.OuterPadding),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            SearchButton(onClick = { open(SearchComponent.Origin.People) })
+                        }
                     }
                 }
                 if (model.canShowMyQrCode || model.canScanQrCode) {

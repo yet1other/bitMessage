@@ -97,6 +97,7 @@ import com.yet1other.bit.feature.tab.chats.ChatsComponent.FabAction
 import com.yet1other.bit.feature.tab.chats.ChatsComponent.Model
 import com.yet1other.bit.feature.tab.chats.ChatsComponent.SectionKind
 import com.yet1other.bit.feature.tab.chats.PreviewChatsComponent
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.resources.AppTheme
 import com.yet1other.bit.resources.AppTokens
 import com.yet1other.bit.resources.Res
@@ -144,7 +145,6 @@ import com.yet1other.bit.resources.home_location_off_body
 import com.yet1other.bit.resources.home_location_off_title
 import com.yet1other.bit.resources.home_no_results_body
 import com.yet1other.bit.resources.home_no_results_title
-import com.yet1other.bit.resources.home_search
 import com.yet1other.bit.resources.home_section_count
 import com.yet1other.bit.resources.home_section_groups
 import com.yet1other.bit.resources.home_section_pinned
@@ -174,7 +174,6 @@ import com.yet1other.bit.resources.ic_radar
 import com.yet1other.bit.resources.ic_search
 import com.yet1other.bit.resources.tab_chats
 import com.yet1other.bit.ui.common.AppMotion
-import com.yet1other.bit.ui.common.AppSearchBar
 import com.yet1other.bit.ui.common.AppSearchBarDefaults
 import com.yet1other.bit.ui.common.AvatarSize
 import com.yet1other.bit.ui.common.CircleIconButton
@@ -182,6 +181,7 @@ import com.yet1other.bit.ui.common.EmptyState
 import com.yet1other.bit.ui.common.EmptyStateDefaults
 import com.yet1other.bit.ui.common.LocalFloatingBarInsets
 import com.yet1other.bit.ui.common.NetworkChip
+import com.yet1other.bit.ui.common.SearchButton
 import com.yet1other.bit.ui.common.SectionHeader
 import com.yet1other.bit.ui.common.frostedBar
 import com.yet1other.bit.ui.common.rememberAppMotion
@@ -191,6 +191,7 @@ import com.yet1other.bit.ui.screens.tab.chats.component.rowAnimation
 import com.yet1other.bit.ui.screens.tab.chats.page.archive.ArchiveContent
 import com.yet1other.bit.ui.screens.tab.chats.sheet.network.NetworkSheet
 import com.yet1other.bit.ui.screens.tab.main.TabHeading
+import com.yet1other.bit.ui.screens.tab.main.search.LocalOpenSearch
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
@@ -355,7 +356,7 @@ private fun HomeScreen(
                 if (selection != null) {
                     SelectionBar(model, selection, component)
                 } else {
-                    HomeSearchBar(model, component)
+                    HomeTopRow(model, component)
                 }
             }
             if (fabExpanded) {
@@ -444,32 +445,35 @@ private fun HomeList(
 /** The empty state takes most of the viewport, so it sits in the middle of the free space. */
 private const val EmptyHeightFraction = 0.7f
 
+/**
+ * N3 top row: the network chip on the left, the round search button on the right. Search used to be a bar here;
+ * it now opens its own page over the tabs.
+ */
 @Composable
-private fun HomeSearchBar(model: Model, component: ChatsComponent) {
+private fun HomeTopRow(model: Model, component: ChatsComponent) {
     val chip = model.network
     val colors = MaterialTheme.colorScheme
     val error = chip.bluetooth != Bluetooth.On
-    AppSearchBar(
-        query = model.query,
-        onQueryChange = component::onSearchChanged,
-        placeholder = stringResource(Res.string.home_search),
+    Row(
         modifier = Modifier.fillMaxWidth().padding(AppSearchBarDefaults.OuterPadding),
-        trailing = {
-            NetworkChip(
-                icon = painterResource(
-                    when (chip.bluetooth) {
-                        Bluetooth.On -> Res.drawable.ic_radar
-                        Bluetooth.Off, Bluetooth.NotAllowed -> Res.drawable.ic_bluetooth_disabled
-                        Bluetooth.LocationOff -> Res.drawable.ic_location_off
-                    },
-                ),
-                contentDescription = chipLabel(chip),
-                onClick = component::onNetworkClicked,
-                count = if (error) null else chip.inArea?.toString(),
-                iconTint = if (error) colors.error else colors.onSurfaceVariant,
-            )
-        },
-    )
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NetworkChip(
+            icon = painterResource(
+                when (chip.bluetooth) {
+                    Bluetooth.On -> Res.drawable.ic_radar
+                    Bluetooth.Off, Bluetooth.NotAllowed -> Res.drawable.ic_bluetooth_disabled
+                    Bluetooth.LocationOff -> Res.drawable.ic_location_off
+                },
+            ),
+            contentDescription = chipLabel(chip),
+            onClick = component::onNetworkClicked,
+            count = if (error) null else chip.inArea?.toString(),
+            iconTint = if (error) colors.error else colors.onSurfaceVariant,
+        )
+        LocalOpenSearch.current?.let { open -> SearchButton(onClick = { open(SearchComponent.Origin.Chats) }) }
+    }
 }
 
 /** "12 peers in this area. Bluetooth mesh on." or "Bluetooth is off." */
