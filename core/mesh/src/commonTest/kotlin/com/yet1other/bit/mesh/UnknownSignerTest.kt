@@ -48,6 +48,7 @@ class UnknownSignerTest {
         return Phone(router, links, link, got)
     }
 
+    private fun decode(bytes: ByteArray) = (PacketCodec.decode(bytes) as Decoded.Ok).value
     private fun announce(id: FakeIdentity, seq: Long = 1) = Announce("n${id.self.value and 0xFF}", id.noiseStaticKey, id.signingKey, seq)
     private fun live(n: Int) = LiveMessage(ByteArray(16) { n.toByte() }, "m$n", null)
 
@@ -92,6 +93,23 @@ class UnknownSignerTest {
         val p = phone()
         val (announce, m1) = framesOf(alex, announce(alex), live(1))
         val forged = m1.copyOf().also { it[m1.size - 70] = (it[m1.size - 70] + 1).toByte() } // same id, bad signature
+
+        p.links.deliver(p.link, forged)
+        p.links.deliver(p.link, m1)
+        p.links.deliver(p.link, announce)
+
+        assertEquals(live(1), assertIs<ReceivedBroadcast.LiveReceived>(p.got.last()).message)
+        assertEquals(1, p.router.counters.value.badSignatureDrops)
+        assertEquals(0, p.router.counters.value.broadcastDedupDrops)
+    }
+
+    @Test
+    fun aHeldCopyThatDiffersOnlyInItsSignatureDoesNotSuppressTheGenuineOne() = runTest(UnconfinedTestDispatcher()) {
+        // Phase 3: a forger relays the genuine packet, every signed byte kept, with another signature (review S1).
+        val p = phone()
+        val (announce, m1) = framesOf(alex, announce(alex), live(1))
+        val forged = m1.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() } // the signature's last byte
+        assertTrue(PacketCodec.signedBytes(decode(forged)).contentEquals(PacketCodec.signedBytes(decode(m1))))
 
         p.links.deliver(p.link, forged)
         p.links.deliver(p.link, m1)
