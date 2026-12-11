@@ -16,6 +16,8 @@ import com.yet1other.bit.domain.chat.ChatSummary
 import com.yet1other.bit.domain.chat.DeliveryStatus
 import com.yet1other.bit.domain.chat.MessageKey
 import com.yet1other.bit.domain.chat.SendResult
+import com.yet1other.bit.feature.chat.dialog.delete.DefaultDeleteMessagesComponentFactory
+import com.yet1other.bit.feature.chat.dialog.delete.DeleteMessagesComponent
 import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
 import com.yet1other.bit.feature.chat.menu.chat.DefaultChatMenuComponentFactory
 import com.yet1other.bit.feature.chat.menu.message.DefaultMessageMenuComponentFactory
@@ -102,6 +104,7 @@ class ChatComponentTest {
             messageMenu = DefaultMessageMenuComponentFactory(),
             chatMenu = DefaultChatMenuComponentFactory(),
             messageInfo = DefaultMessageInfoComponentFactory(MessageInfoStoreFactory(storeFactory, repository), wallClock),
+            deleteMessages = DefaultDeleteMessagesComponentFactory(),
         )(DefaultComponentContext(lifecycle, backHandler = back), ChatId(1)) { outputs += it }
     }
 
@@ -123,6 +126,7 @@ class ChatComponentTest {
                 MessageMenuComponent.MessageAction.Copy,
                 MessageMenuComponent.MessageAction.Info,
                 MessageMenuComponent.MessageAction.Select,
+                MessageMenuComponent.MessageAction.Delete,
             ),
             menu.actions,
         )
@@ -241,8 +245,53 @@ class ChatComponentTest {
         assertEquals(listOf<ChatComponent.Output>(ChatComponent.Output.Back), outputs)
     }
 
+    private fun ChatComponent.deleteDialog(): DeleteMessagesComponent =
+        assertIs<ChatComponent.Dialog.DeleteMessages>(dialogSlot.value.child?.instance).component
+
     @Test
-    fun theDefaultHasNoDialogOrRecorder() {
+    fun deleteFromTheMenuOffersDeleteForEveryoneForYourMessage() {
+        val chat = chat()
+        chat.onMessageClicked(MessageKey("b"))
+
+        chat.messageMenu().onActionClicked(MessageMenuComponent.MessageAction.Delete)
+
+        assertNull(chat.menuSlot.value.child)
+        val dialog = chat.deleteDialog()
+        assertEquals(DeleteMessagesComponent.Model(1, PeerName(null, "3F2A"), forEveryoneOffered = true), dialog.model.value)
+        dialog.onForEveryoneToggled()
+        assertTrue(dialog.model.value.forEveryone)
+        dialog.onDeleteClicked()
+
+        assertNull(chat.dialogSlot.value.child)
+        assertEquals(listOf(listOf(MessageKey("b")) to true), deleted)
+    }
+
+    @Test
+    fun aSelectionWithThePeersMessageIsDeletedOnThisPhoneOnly() {
+        val chat = chat()
+        chat.onMessageLongPressed(MessageKey("a"))
+        chat.onMessageLongPressed(MessageKey("b"))
+
+        chat.onSelectionActionClicked(ChatComponent.SelectionAction.Delete)
+
+        val dialog = chat.deleteDialog()
+        assertEquals(2, dialog.model.value.count)
+        assertFalse(dialog.model.value.forEveryoneOffered, "Sam's message cannot be deleted on Sam's phone")
+        dialog.onForEveryoneToggled()
+        assertFalse(dialog.model.value.forEveryone)
+        dialog.onCancelClicked()
+        assertNull(chat.dialogSlot.value.child)
+        assertEquals(2, chat.model.value.selection?.count, "cancel keeps the selection")
+        assertEquals(emptyList(), deleted)
+
+        chat.onSelectionActionClicked(ChatComponent.SelectionAction.Delete)
+        chat.deleteDialog().onDeleteClicked()
+        assertEquals(listOf(listOf(MessageKey("a"), MessageKey("b")) to false), deleted)
+        assertNull(chat.model.value.selection)
+    }
+
+    @Test
+    fun theDefaultHasNoRecorder() {
         val chat = chat()
         chat.onMicPressed()
 

@@ -21,6 +21,7 @@ import com.yet1other.bit.feature.chat.ChatComponent.Menu
 import com.yet1other.bit.feature.chat.ChatComponent.Output
 import com.yet1other.bit.feature.chat.ChatComponent.SelectionAction
 import com.yet1other.bit.feature.chat.ChatComponent.Sheet
+import com.yet1other.bit.feature.chat.dialog.delete.DeleteMessagesComponent
 import com.yet1other.bit.feature.chat.mapper.clockOf
 import com.yet1other.bit.feature.chat.mapper.toModel
 import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
@@ -35,9 +36,9 @@ import kotlinx.serialization.Serializable
 import kotlin.time.Instant
 
 /**
- * The chat as M2 can do it: text, the composer, selection with Copy, search in the chat, and the overlays that have
- * a Default (the message menu, the chat menu, message info). [dialogSlot] and [recorderSlot] stay empty: their children are
- * Preview only. Intents for what the Model does not offer do nothing.
+ * The chat as M2 can do it: text, the composer, selection with Copy and Delete, search in the chat, and the overlays
+ * that have a Default (the message menu, the chat menu, message info, the delete dialog). [recorderSlot] stays empty:
+ * its child is Preview only. Intents for what the Model does not offer do nothing.
  */
 internal class DefaultChatComponent(
     componentContext: ComponentContext,
@@ -46,6 +47,7 @@ internal class DefaultChatComponent(
     private val messageMenu: MessageMenuComponent.Factory,
     private val chatMenu: ChatMenuComponent.Factory,
     private val messageInfo: MessageInfoComponent.Factory,
+    private val deleteMessages: DeleteMessagesComponent.Factory,
     private val chat: ChatId,
     private val onOutput: (Output) -> Unit,
 ) : ChatComponent, ComponentContext by componentContext {
@@ -54,6 +56,7 @@ internal class DefaultChatComponent(
     private val zone = TimeZone.currentSystemDefault()
     private val menuNavigation = SlotNavigation<MenuConfig>()
     private val sheetNavigation = SlotNavigation<SheetConfig>()
+    private val dialogNavigation = SlotNavigation<DialogConfig>()
 
     override val model: Value<ChatComponent.Model> = store.asValue().map { it.toModel(zone, now()) }
 
@@ -73,8 +76,13 @@ internal class DefaultChatComponent(
         childFactory = ::sheet,
     )
 
-    /** Delete on this phone is M4. */
-    override val dialogSlot: Value<ChildSlot<*, Dialog>> = MutableValue(ChildSlot<Any, Dialog>())
+    override val dialogSlot: Value<ChildSlot<*, Dialog>> = childSlot(
+        source = dialogNavigation,
+        serializer = DialogConfig.serializer(),
+        key = "DialogSlot",
+        handleBackButton = true,
+        childFactory = ::dialog,
+    )
 
     /** Voice messages come after the beta (ADR-017). */
     override val recorderSlot: Value<ChildSlot<*, VoiceRecorderComponent>> =
@@ -117,6 +125,29 @@ internal class DefaultChatComponent(
                 Sheet.Info(messageInfo(context, chat, MessageKey(config.key), onDismissed = sheetNavigation::dismiss))
         }
 
+    private fun dialog(config: DialogConfig, context: ComponentContext): Dialog =
+        when (config) {
+            is DialogConfig.Delete -> {
+                val keys = config.keys.map(::MessageKey)
+                val peer = model.value.peer.name
+                Dialog.DeleteMessages(
+                    deleteMessages(context, keys.size, peer, forEveryoneOffered = config.allMine) { output ->
+                        dialogNavigation.dismiss()
+                        if (output is DeleteMessagesComponent.Output.Deleted) {
+                            store.accept(ChatStore.Intent.Delete(keys, output.forEveryone))
+                        }
+                    },
+                )
+            }
+        }
+
+    /** Delete for everyone is offered only when every message is yours (and still here). */
+    private fun openDelete(keys: Collection<MessageKey>) {
+        val messages = store.state.messages.filter { it.key in keys }
+        if (messages.isEmpty()) return
+        dialogNavigation.activate(DialogConfig.Delete(messages.map { it.key.value }, allMine = messages.all { it.mine }))
+    }
+
     private fun onMessageMenuOutput(key: MessageKey, output: MessageMenuComponent.Output) {
         menuNavigation.dismiss()
         if (output is MessageMenuComponent.Output.ReactionToggled) {
@@ -128,10 +159,10 @@ internal class DefaultChatComponent(
             MessageMenuComponent.MessageAction.Info -> sheetNavigation.activate(SheetConfig.Info(key.value))
             MessageMenuComponent.MessageAction.Select -> store.accept(ChatStore.Intent.ToggleSelection(key))
             MessageMenuComponent.MessageAction.Reply -> store.accept(ChatStore.Intent.StartReply(key))
-            // Copy: the UI has put the text on the clipboard. The rest is not offered by the Default menu.
+            MessageMenuComponent.MessageAction.Delete -> openDelete(listOf(key))
+            // Copy: the UI has put the text on the clipboard. Forward is not offered by the Default menu.
             MessageMenuComponent.MessageAction.Copy,
             MessageMenuComponent.MessageAction.Forward,
-            MessageMenuComponent.MessageAction.Delete,
             -> Unit
         }
     }
@@ -211,7 +242,8 @@ internal class DefaultChatComponent(
         when (action) {
             // The UI has put Selection.copyText on the clipboard.
             SelectionAction.Copy -> store.accept(ChatStore.Intent.ClearSelection)
-            SelectionAction.Forward, SelectionAction.Delete -> Unit
+            SelectionAction.Delete -> openDelete(store.state.selection)
+            SelectionAction.Forward -> Unit
         }
     }
 
@@ -241,6 +273,12 @@ internal class DefaultChatComponent(
     }
 
     @Serializable
+    private sealed interface DialogConfig {
+        @Serializable
+        data class Delete(val keys: List<String>, val allMine: Boolean) : DialogConfig
+    }
+
+    @Serializable
     private sealed interface SheetConfig {
         @Serializable
         data class Info(val key: String) : SheetConfig
@@ -254,7 +292,8 @@ internal class DefaultChatComponentFactory(
     private val messageMenu: MessageMenuComponent.Factory,
     private val chatMenu: ChatMenuComponent.Factory,
     private val messageInfo: MessageInfoComponent.Factory,
+    private val deleteMessages: DeleteMessagesComponent.Factory,
 ) : ChatComponent.Factory {
     override fun invoke(componentContext: ComponentContext, chat: ChatId, onOutput: (Output) -> Unit): ChatComponent =
-        DefaultChatComponent(componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, chat, onOutput)
+        DefaultChatComponent(componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, deleteMessages, chat, onOutput)
 }

@@ -63,7 +63,15 @@ internal class ChatStoreFactory(
                 is ChatStore.Intent.ShowOriginal ->
                     if (state().messages.any { it.key == intent.key }) dispatch(ChatStore.Msg.OriginalShown(intent.key))
                 is ChatStore.Intent.ToggleReaction -> toggleReaction(intent.key, intent.emoji)
+                is ChatStore.Intent.Delete -> delete(intent.keys, intent.forEveryone)
             }
+        }
+
+        private fun delete(keys: List<MessageKey>, forEveryone: Boolean) {
+            if (keys.isEmpty()) return
+            dispatch(ChatStore.Msg.SelectionCleared)
+            if (state().replyTo in keys) dispatch(ChatStore.Msg.ReplyChanged(null))
+            scope.launch { chats.deleteMessages(keys, forEveryone) }
         }
 
         /** The whole new set goes to the repository; the list shows it once it is committed (the messages flow). */

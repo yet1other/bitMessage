@@ -45,6 +45,7 @@ internal class DefaultMessageMenuComponent(
             MessageAction.Copy.takeIf { bubble.body is ChatComponent.Body.Text },
             MessageAction.Info,
             MessageAction.Select,
+            MessageAction.Delete,
         )
     }
 }

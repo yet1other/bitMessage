@@ -44,6 +44,9 @@ internal interface ChatStore : Store<ChatStore.Intent, ChatStore.State, Nothing>
          * [com.yet1other.bit.domain.chat.MessageReactions.MAX_PER_PERSON] and it is not one of them.
          */
         data class ToggleReaction(val key: MessageKey, val emoji: String) : Intent
+
+        /** Ends selection mode and deletes; the list drops them once committed (the messages flow). */
+        data class Delete(val keys: List<MessageKey>, val forEveryone: Boolean) : Intent
     }
 
     data class State(

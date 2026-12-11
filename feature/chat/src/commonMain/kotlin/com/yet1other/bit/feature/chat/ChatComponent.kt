@@ -376,7 +376,7 @@ interface ChatComponent {
 
     data class Selection(
         val count: Int,
-        /** The selection bar's actions; Default: Copy. Delete on this phone is M4; Forward is not in the milestones. */
+        /** The selection bar's actions; Default: Copy and Delete. Forward is not in the milestones. */
         val actions: List<SelectionAction>,
         /** The selected texts in list order, one per line: what Copy puts on the clipboard. */
         val copyText: String,
@@ -407,7 +407,6 @@ interface ChatComponent {
     }
 
     sealed interface Dialog {
-        /** M4: Preview only. */
         class DeleteMessages(val component: DeleteMessagesComponent) : Dialog
     }
 

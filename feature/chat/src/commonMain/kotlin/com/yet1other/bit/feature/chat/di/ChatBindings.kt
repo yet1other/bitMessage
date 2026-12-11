@@ -2,6 +2,8 @@ package com.yet1other.bit.feature.chat.di
 
 import com.yet1other.bit.feature.chat.ChatComponent
 import com.yet1other.bit.feature.chat.DefaultChatComponentFactory
+import com.yet1other.bit.feature.chat.dialog.delete.DefaultDeleteMessagesComponentFactory
+import com.yet1other.bit.feature.chat.dialog.delete.DeleteMessagesComponent
 import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
 import com.yet1other.bit.feature.chat.menu.chat.DefaultChatMenuComponentFactory
 import com.yet1other.bit.feature.chat.menu.message.DefaultMessageMenuComponentFactory
@@ -13,7 +15,7 @@ import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Binds
 import dev.zacsweers.metro.ContributesTo
 
-/** The children without a Default (emoji, reactions, attach, forward, delete, recorder) have no binding yet. */
+/** The children without a Default (emoji, reactions, attach, forward, recorder) have no binding yet. */
 @ContributesTo(AppScope::class)
 @BindingContainer
 abstract class ChatBindings {
@@ -28,4 +30,7 @@ abstract class ChatBindings {
 
     @Binds
     internal abstract val DefaultMessageInfoComponentFactory.bindMessageInfoComponentFactory: MessageInfoComponent.Factory
+
+    @Binds
+    internal abstract val DefaultDeleteMessagesComponentFactory.bindDeleteMessagesComponentFactory: DeleteMessagesComponent.Factory
 }

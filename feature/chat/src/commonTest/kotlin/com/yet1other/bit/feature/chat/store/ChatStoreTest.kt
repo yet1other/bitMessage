@@ -225,7 +225,20 @@ class ChatStoreTest {
         val selection = store.state.toModel(TimeZone.UTC, NOW).selection
 
         assertEquals("first\nthird", selection?.copyText)
-        assertEquals(listOf(ChatComponent.SelectionAction.Copy), selection?.actions)
+        assertEquals(listOf(ChatComponent.SelectionAction.Copy, ChatComponent.SelectionAction.Delete), selection?.actions)
+    }
+
+    @Test
+    fun deleteEndsSelectionDropsAReplyToADeletedMessageAndAsksTheRepository() {
+        messages.value = listOf(message("a", "first"), message("b", "second"))
+        store.accept(ChatStore.Intent.StartReply(MessageKey("a")))
+        store.accept(ChatStore.Intent.ToggleSelection(MessageKey("a")))
+
+        store.accept(ChatStore.Intent.Delete(listOf(MessageKey("a")), forEveryone = true))
+
+        assertEquals(emptySet(), store.state.selection)
+        assertEquals(null, store.state.replyTo)
+        assertEquals(listOf(listOf(MessageKey("a")) to true), deleted)
     }
 
     @Test
