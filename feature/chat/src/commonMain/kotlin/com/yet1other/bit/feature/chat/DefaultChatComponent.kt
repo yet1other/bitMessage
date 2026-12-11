@@ -27,6 +27,7 @@ import com.yet1other.bit.feature.chat.mapper.clockOf
 import com.yet1other.bit.feature.chat.mapper.toModel
 import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
 import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
+import com.yet1other.bit.feature.chat.sheet.emoji.EmojiPickerComponent
 import com.yet1other.bit.feature.chat.sheet.info.MessageInfoComponent
 import com.yet1other.bit.feature.chat.store.ChatStore
 import com.yet1other.bit.feature.chat.store.ChatStoreFactory
@@ -38,7 +39,7 @@ import kotlin.time.Instant
 
 /**
  * The chat as M2 can do it: text, the composer, selection with Copy and Delete, search in the chat, and the overlays
- * that have a Default (the message menu, the chat menu, message info, the delete dialog). [recorderSlot] stays empty:
+ * that have a Default (the message menu, the chat menu, message info, the emoji picker, the delete dialog). [recorderSlot] stays empty:
  * its child is Preview only. Intents for what the Model does not offer do nothing.
  */
 internal class DefaultChatComponent(
@@ -48,6 +49,7 @@ internal class DefaultChatComponent(
     private val messageMenu: MessageMenuComponent.Factory,
     private val chatMenu: ChatMenuComponent.Factory,
     private val messageInfo: MessageInfoComponent.Factory,
+    private val emojiPicker: EmojiPickerComponent.Factory,
     private val deleteMessages: DeleteMessagesComponent.Factory,
     private val chat: ChatId,
     private val onOutput: (Output) -> Unit,
@@ -129,6 +131,18 @@ internal class DefaultChatComponent(
         when (config) {
             is SheetConfig.Info ->
                 Sheet.Info(messageInfo(context, chat, MessageKey(config.key), onDismissed = sheetNavigation::dismiss))
+            is SheetConfig.EmojiPicker -> {
+                val key = MessageKey(config.key)
+                val mine = store.state.messages.firstOrNull { it.key == key }?.reactions?.mine.orEmpty().toSet()
+                Sheet.EmojiPicker(
+                    emojiPicker(context, mine) { output ->
+                        sheetNavigation.dismiss()
+                        if (output is EmojiPickerComponent.Output.Toggled) {
+                            store.accept(ChatStore.Intent.ToggleReaction(key, output.emoji))
+                        }
+                    },
+                )
+            }
         }
 
     private fun dialog(config: DialogConfig, context: ComponentContext): Dialog =
@@ -158,6 +172,10 @@ internal class DefaultChatComponent(
         menuNavigation.dismiss()
         if (output is MessageMenuComponent.Output.ReactionToggled) {
             store.accept(ChatStore.Intent.ToggleReaction(key, output.reaction.emoji))
+            return
+        }
+        if (output is MessageMenuComponent.Output.MoreReactions) {
+            sheetNavigation.activate(SheetConfig.EmojiPicker(key.value))
             return
         }
         if (output !is MessageMenuComponent.Output.ActionClicked) return
@@ -288,6 +306,9 @@ internal class DefaultChatComponent(
     private sealed interface SheetConfig {
         @Serializable
         data class Info(val key: String) : SheetConfig
+
+        @Serializable
+        data class EmojiPicker(val key: String) : SheetConfig
     }
 }
 
@@ -298,8 +319,11 @@ internal class DefaultChatComponentFactory(
     private val messageMenu: MessageMenuComponent.Factory,
     private val chatMenu: ChatMenuComponent.Factory,
     private val messageInfo: MessageInfoComponent.Factory,
+    private val emojiPicker: EmojiPickerComponent.Factory,
     private val deleteMessages: DeleteMessagesComponent.Factory,
 ) : ChatComponent.Factory {
     override fun invoke(componentContext: ComponentContext, chat: ChatId, onOutput: (Output) -> Unit): ChatComponent =
-        DefaultChatComponent(componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, deleteMessages, chat, onOutput)
+        DefaultChatComponent(
+            componentContext, storeFactory, wallClock, messageMenu, chatMenu, messageInfo, emojiPicker, deleteMessages, chat, onOutput,
+        )
 }

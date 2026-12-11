@@ -22,6 +22,8 @@ import com.yet1other.bit.feature.chat.menu.chat.ChatMenuComponent
 import com.yet1other.bit.feature.chat.menu.chat.DefaultChatMenuComponentFactory
 import com.yet1other.bit.feature.chat.menu.message.DefaultMessageMenuComponentFactory
 import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent
+import com.yet1other.bit.feature.chat.sheet.emoji.DefaultEmojiPickerComponentFactory
+import com.yet1other.bit.feature.chat.sheet.emoji.store.EmojiPickerStoreFactory
 import com.yet1other.bit.feature.chat.sheet.info.DefaultMessageInfoComponentFactory
 import com.yet1other.bit.feature.chat.sheet.info.store.MessageInfoStoreFactory
 import com.yet1other.bit.feature.chat.store.ChatDrafts
@@ -108,6 +110,7 @@ class ChatComponentTest {
             messageMenu = DefaultMessageMenuComponentFactory(),
             chatMenu = DefaultChatMenuComponentFactory(),
             messageInfo = DefaultMessageInfoComponentFactory(MessageInfoStoreFactory(storeFactory, repository), wallClock),
+            emojiPicker = DefaultEmojiPickerComponentFactory(EmojiPickerStoreFactory(storeFactory)),
             deleteMessages = DefaultDeleteMessagesComponentFactory(),
         )(DefaultComponentContext(lifecycle, backHandler = back), ChatId(1)) { outputs += it }
     }
@@ -136,7 +139,7 @@ class ChatComponentTest {
         )
         assertEquals(QuickReaction.entries, menu.reactions.map { it.reaction })
         assertEquals(listOf(QuickReaction.ThumbsUp), menu.reactions.filter { it.mine }.map { it.reaction }, "yours pressed")
-        assertFalse(menu.moreReactions, "no emoji picker yet")
+        assertTrue(menu.moreReactions, "the \"+\" opens the emoji picker")
     }
 
     @Test
@@ -149,6 +152,39 @@ class ChatComponentTest {
         chat.onReactionClicked(MessageKey("b"), "👍")
 
         assertEquals(listOf(MessageKey("b") to listOf("👍", "❤️"), MessageKey("b") to emptyList()), reacted)
+    }
+
+    @Test
+    fun thePlusOpensTheEmojiPickerAndAnEmojiReactsAndClosesIt() {
+        val chat = chat()
+        chat.onMessageClicked(MessageKey("b"))
+
+        chat.messageMenu().onMoreReactionsClicked()
+
+        assertNull(chat.menuSlot.value.child, "the menu closes")
+        val picker = assertIs<ChatComponent.Sheet.EmojiPicker>(chat.sheetSlot.value.child?.instance).component
+        val recent = picker.model.value.groups.first().emoji
+        assertEquals("👍", recent.first().emoji)
+        assertTrue(recent.first().mine, "yours are highlighted, so a tap removes them")
+
+        picker.onQueryChanged("fire")
+        val fire = picker.model.value.groups.single().emoji.first { it.name == "fire" }
+        picker.onEmojiClicked(fire.emoji)
+
+        assertNull(chat.sheetSlot.value.child, "the sheet closes after a tap")
+        assertEquals(listOf(MessageKey("b") to listOf("👍", "🔥")), reacted)
+    }
+
+    @Test
+    fun dismissingTheEmojiPickerChangesNothing() {
+        val chat = chat()
+        chat.onMessageClicked(MessageKey("b"))
+        chat.messageMenu().onMoreReactionsClicked()
+
+        assertIs<ChatComponent.Sheet.EmojiPicker>(chat.sheetSlot.value.child?.instance).component.onDismissed()
+
+        assertNull(chat.sheetSlot.value.child)
+        assertTrue(reacted.isEmpty())
     }
 
     @Test

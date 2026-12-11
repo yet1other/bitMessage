@@ -395,7 +395,7 @@ interface ChatComponent {
     sealed interface Sheet {
         class Info(val component: MessageInfoComponent) : Sheet
 
-        /** Pass 5: Preview only. */
+        /** Every emoji, from the "+" in the message menu's reaction row. */
         class EmojiPicker(val component: EmojiPickerComponent) : Sheet
 
         /** Pass 5: Preview only. */

@@ -72,6 +72,7 @@ interface MessageMenuComponent {
         /** Adds [reaction], or removes it when it is yours. */
         data class ReactionToggled(val reaction: QuickReaction) : Output
 
+        /** The "+": the parent closes the menu and opens the emoji picker for this message. */
         data object MoreReactions : Output
     }
 

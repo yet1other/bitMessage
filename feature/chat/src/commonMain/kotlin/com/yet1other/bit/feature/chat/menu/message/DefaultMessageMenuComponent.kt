@@ -10,8 +10,8 @@ import com.yet1other.bit.feature.chat.menu.message.MessageMenuComponent.Output
 import dev.zacsweers.metro.Inject
 
 /**
- * What the domain can do today: the quick reaction row (yours pressed), Reply, Copy (text), Info and Select. No "+"
- * until the emoji picker has a Default.
+ * What the domain can do today: the quick reaction row (yours pressed) with its "+" for the emoji picker, Reply, Copy
+ * (text), Info, Select and Delete.
  */
 internal class DefaultMessageMenuComponent(
     componentContext: ComponentContext,
@@ -24,14 +24,14 @@ internal class DefaultMessageMenuComponent(
         MessageMenuComponent.Model(
             bubble = bubble,
             reactions = QuickReaction.entries.map { MessageMenuComponent.QuickChoice(it, mine = it.emoji in mine) },
-            moreReactions = false,
+            moreReactions = true,
             actions = actionsOf(bubble),
         ),
     )
 
     override fun onReactionClicked(reaction: QuickReaction) = onOutput(Output.ReactionToggled(reaction))
 
-    override fun onMoreReactionsClicked() = Unit
+    override fun onMoreReactionsClicked() = onOutput(Output.MoreReactions)
 
     override fun onActionClicked(action: MessageAction) {
         if (action in model.value.actions) onOutput(Output.ActionClicked(action))
