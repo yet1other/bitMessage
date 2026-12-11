@@ -23,7 +23,17 @@ object MessageStatus {
     const val RECEIVED = "RECEIVED"
 }
 
-class NewOutgoing(val messageId: ByteArray, val chatId: Long, val recipient: ByteArray, val body: String, val nowMs: Long, val expiresAtMs: Long, val status: String)
+class NewOutgoing(
+    val messageId: ByteArray,
+    val chatId: Long,
+    val recipient: ByteArray,
+    val body: String,
+    val nowMs: Long,
+    val expiresAtMs: Long,
+    val status: String,
+    /** The message this one replies to, or null. */
+    val replyTo: ByteArray? = null,
+)
 
 class NewIncoming(
     val messageId: ByteArray,
@@ -34,6 +44,8 @@ class NewIncoming(
     val receivedAtMs: Long,
     val body: String,
     val hops: Int,
+    /** The message this one replies to, or null. It may name a message this phone never got. */
+    val replyTo: ByteArray? = null,
 )
 
 /**
@@ -96,6 +108,7 @@ internal class DefaultMessageDao(
                 sort_key = message.nowMs,
                 body = message.body,
                 status = message.status,
+                reply_to = message.replyTo,
             )
             outbox.insert(message.messageId, message.recipient, message.expiresAtMs)
             database.chatQueries.touchChat(message.nowMs, message.chatId)
@@ -121,6 +134,7 @@ internal class DefaultMessageDao(
                 sort_key = sortKey,
                 body = message.body,
                 hops = message.hops.toLong(),
+                reply_to = message.replyTo,
             )
             database.chatQueries.touchChat(sortKey, message.chatId)
             true

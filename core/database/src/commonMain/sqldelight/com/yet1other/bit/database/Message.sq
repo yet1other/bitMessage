@@ -12,18 +12,20 @@ CREATE TABLE message (
     body TEXT NOT NULL,
     status TEXT NOT NULL,
     delivered_at INTEGER,
-    hops INTEGER
+    hops INTEGER,
+    -- The message this one replies to (PRIVATE_MESSAGE replyTo, ADR draft 2026-12-11); schema 2.
+    reply_to BLOB
 );
 
 CREATE INDEX message_chat_sort ON message(chat_id, sort_key);
 
 insertOutgoing:
-INSERT INTO message(message_id, chat_id, sender, sender_seq, sent_at, received_at, sort_key, kind, body, status, delivered_at, hops)
-VALUES (?, ?, NULL, ?, ?, NULL, ?, 'TEXT', ?, ?, NULL, NULL);
+INSERT INTO message(message_id, chat_id, sender, sender_seq, sent_at, received_at, sort_key, kind, body, status, delivered_at, hops, reply_to)
+VALUES (?, ?, NULL, ?, ?, NULL, ?, 'TEXT', ?, ?, NULL, NULL, ?);
 
 insertIncoming:
-INSERT INTO message(message_id, chat_id, sender, sender_seq, sent_at, received_at, sort_key, kind, body, status, delivered_at, hops)
-VALUES (?, ?, ?, ?, ?, ?, ?, 'TEXT', ?, 'RECEIVED', NULL, ?);
+INSERT INTO message(message_id, chat_id, sender, sender_seq, sent_at, received_at, sort_key, kind, body, status, delivered_at, hops, reply_to)
+VALUES (?, ?, ?, ?, ?, ?, ?, 'TEXT', ?, 'RECEIVED', NULL, ?, ?);
 
 countById:
 SELECT count(*) FROM message WHERE message_id = ?;
@@ -35,16 +37,19 @@ SELECT CAST(COALESCE(MAX(sender_seq), 0) + 1 AS INTEGER) FROM message WHERE send
 maxSortKeyBefore:
 SELECT MAX(sort_key) AS max_key FROM message WHERE chat_id = ? AND sender = ? AND sender_seq < ?;
 
+-- reply_body is null (and reply_mine false) when the quoted message is not on this phone (never received or deleted).
 messagesOfChat:
-SELECT message_id, sender IS NULL AS mine, body, status, sort_key, sent_at, delivered_at
-FROM message WHERE chat_id = ? ORDER BY sort_key, sender_seq, message_id;
+SELECT m.message_id, m.sender IS NULL AS mine, m.body, m.status, m.sort_key, m.sent_at, m.delivered_at,
+       m.reply_to, q.body AS reply_body, q.message_id IS NOT NULL AND q.sender IS NULL AS reply_mine
+FROM message m LEFT JOIN message q ON q.message_id = m.reply_to AND q.chat_id = m.chat_id
+WHERE m.chat_id = ? ORDER BY m.sort_key, m.sender_seq, m.message_id;
 
 -- Every message in display order (diagnostics and the simulated-mesh tests).
 allMessages:
 SELECT message_id, chat_id, sender IS NULL AS mine, body, status, sort_key FROM message ORDER BY sort_key, sender_seq, message_id;
 
 outgoingForSend:
-SELECT m.message_id, m.body, m.sender_seq, m.sent_at, c.peer_id
+SELECT m.message_id, m.body, m.sender_seq, m.sent_at, m.reply_to, c.peer_id
 FROM message m JOIN chat c ON c.chat_id = m.chat_id
 WHERE m.message_id = ? AND m.sender IS NULL;
 

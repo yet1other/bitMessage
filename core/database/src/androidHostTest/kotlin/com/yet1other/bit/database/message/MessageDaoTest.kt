@@ -113,4 +113,55 @@ class MessageDaoTest {
         assertEquals(listOf("one", "two"), rows.map { it.body })
         assertEquals(listOf(500L, 500L), rows.map { it.sort_key })
     }
+
+    @Test
+    fun aReplyCarriesTheQuotedMessageWhenThisPhoneHasIt() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        messages.insertIncoming(NewIncoming(id(1), chat, peer, 1, sentAtMs = 100, receivedAtMs = 100, body = "lunch?", hops = 0))
+        messages.insertOutgoing(NewOutgoing(id(2), chat, peer, "yes", 200, 999, MessageStatus.QUEUED, replyTo = id(1)))
+        messages.insertIncoming(
+            NewIncoming(id(3), chat, peer, 2, sentAtMs = 300, receivedAtMs = 300, body = "?", hops = 0, replyTo = id(7)),
+        )
+
+        val (question, answer, orphan) = messages.messages(chat).first()
+        assertEquals(null, question.reply_to)
+        assertContentEquals(id(1), answer.reply_to)
+        assertEquals("lunch?", answer.reply_body)
+        assertEquals(false, answer.reply_mine)
+        assertContentEquals(id(7), orphan.reply_to, "the id is kept even when the quoted message never arrived")
+        assertEquals(null, orphan.reply_body)
+        assertContentEquals(id(1), messages.outgoingForSend(id(2))!!.reply_to)
+    }
+
+    @Test
+    fun schemaOneMigratesToTwoAndKeepsItsMessages() {
+        val old = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        // The message table as schema 1 created it (M2, before replies).
+        old.execute(
+            null,
+            """
+            CREATE TABLE message (
+                message_id BLOB NOT NULL PRIMARY KEY, chat_id INTEGER NOT NULL, sender BLOB, sender_seq INTEGER NOT NULL,
+                sent_at INTEGER NOT NULL, received_at INTEGER, sort_key INTEGER NOT NULL, kind TEXT NOT NULL,
+                body TEXT NOT NULL, status TEXT NOT NULL, delivered_at INTEGER, hops INTEGER
+            )
+            """.trimIndent(),
+            0,
+        )
+        old.execute(null, "INSERT INTO message VALUES (X'01', 1, NULL, 1, 10, NULL, 10, 'TEXT', 'old', 'SENT', NULL, NULL)", 0)
+
+        AppDatabase.Schema.synchronous().migrate(old, oldVersion = 1, newVersion = AppDatabase.Schema.version)
+
+        val replyTo = old.executeQuery(
+            null,
+            "SELECT body, reply_to FROM message",
+            { cursor ->
+                cursor.next()
+                app.cash.sqldelight.db.QueryResult.Value(cursor.getString(0) to cursor.getBytes(1))
+            },
+            0,
+        ).value
+        assertEquals("old" to null, replyTo)
+    }
 }
