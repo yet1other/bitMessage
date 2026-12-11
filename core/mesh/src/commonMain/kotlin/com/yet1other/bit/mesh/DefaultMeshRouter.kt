@@ -13,6 +13,7 @@ import com.yet1other.bit.mesh.wire.PacketCodec
 import com.yet1other.bit.mesh.wire.PacketId
 import com.yet1other.bit.mesh.wire.PacketType
 import com.yet1other.bit.mesh.wire.SeenSet
+import com.yet1other.bit.mesh.wire.SignedBroadcast
 import com.yet1other.bit.transport.Channel
 import com.yet1other.bit.transport.HopAck
 import com.yet1other.bit.transport.InboundFrame
@@ -38,9 +39,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * The M1 router. One coroutine in [scope] consumes the inbound frames, so the seen-set and the fragment
- * assembler are confined to it (they are never shared or published). [sendDirected] runs on the caller's
- * coroutine and touches only immutable snapshots and the link manager's non-blocking send.
+ * The router: directed packets (M1) and signed broadcasts over direct links (M3 phase 1, no relay yet). One
+ * coroutine in [scope] consumes the inbound frames, so the seen-set, the fragment assembler and the announced keys
+ * are confined to it (they are never shared or published). [sendDirected] and [broadcast] run on the caller's
+ * coroutine and touch only immutable snapshots, the signer and the link manager's non-blocking send.
  */
 class DefaultMeshRouter(
     private val self: PeerId,
@@ -49,7 +51,15 @@ class DefaultMeshRouter(
     private val clock: MonotonicClock,
     private val wall: WallClock,
     private val random: RandomBytes,
+    /** Signs our broadcasts; null = this router cannot broadcast (M1, M2 wiring). */
+    private val signer: PacketSigner? = null,
+    /** Checks received broadcasts; null = every broadcast is dropped unverified. */
+    private val verifier: PacketVerifier? = null,
 ) : MeshRouter {
+
+    init {
+        require(signer == null || signer.self == self) { "the signer signs for another peer" }
+    }
 
     private val seen = SeenSet()
     private val assembler = FragmentAssembler()
@@ -96,6 +106,44 @@ class DefaultMeshRouter(
             }
         }
         return MeshSendResult.Sent(packets.map { it.packetId }, link.id)
+    }
+
+    override fun broadcast(payload: SignedBroadcast): BroadcastResult {
+        val signer = checkNotNull(signer) { "this router was made without a PacketSigner" }
+        val ready = links.links.value.values
+        if (ready.isEmpty()) return BroadcastResult.NoNeighbors
+        val unsigned = MeshPacket(
+            type = payload.type,
+            initialTtl = MeshPacket.MAX_TTL,
+            hops = 0,
+            padded = false,
+            fragmentOfSigned = false,
+            timestampMs = wall.nowEpochMs(),
+            packetId = PacketId(newId()),
+            sender = self,
+            recipient = null,
+            payload = payload.encode(),
+            signature = null,
+        )
+        val packet = unsigned.withSignature(signer.sign(PacketCodec.signedBytes(unsigned)))
+        val frame = PacketCodec.encode(packet)
+        val queued = ArrayList<LinkId>(ready.size)
+        var full = false
+        for (link in ready) {
+            when (links.send(link.id, Channel.Mesh, frame, TrafficClass.Broadcast)) {
+                SendResult.Queued -> {
+                    queued += link.id
+                    count { copy(packetsOut = packetsOut + 1) }
+                }
+                SendResult.QueueFull -> full = true
+                SendResult.LinkGone -> Unit
+            }
+        }
+        return when {
+            queued.isNotEmpty() -> BroadcastResult.Sent(packet.packetId, queued)
+            full -> BroadcastResult.Backpressure
+            else -> BroadcastResult.NoNeighbors
+        }
     }
 
     private fun packet(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean = false) = MeshPacket(

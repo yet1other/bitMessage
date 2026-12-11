@@ -16,14 +16,16 @@ class LiveMessage(
     val messageId: ByteArray,
     val text: String,
     val replyTo: ByteArray?,
-) {
+) : SignedBroadcast {
+    override val type: PacketType get() = PacketType.LiveMessage
+
     init {
         require(messageId.size == ID_SIZE) { "message id is $ID_SIZE bytes" }
         require(text.isNotEmpty() && text.encodeToByteArray().size <= MAX_TEXT_BYTES) { "text is 1..$MAX_TEXT_BYTES B" }
         require(replyTo == null || replyTo.size == ID_SIZE) { "replyTo is $ID_SIZE bytes" }
     }
 
-    fun encode(): ByteArray = Tlv.Writer().apply {
+    override fun encode(): ByteArray = Tlv.Writer().apply {
         put(MESSAGE_ID, messageId)
         put(TEXT, text.encodeToByteArray())
         replyTo?.let { put(REPLY_TO, it) }

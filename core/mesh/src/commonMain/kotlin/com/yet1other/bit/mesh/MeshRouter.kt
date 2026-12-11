@@ -2,6 +2,7 @@ package com.yet1other.bit.mesh
 
 import com.yet1other.bit.mesh.wire.PacketId
 import com.yet1other.bit.mesh.wire.PacketType
+import com.yet1other.bit.mesh.wire.SignedBroadcast
 import com.yet1other.bit.transport.HopAck
 import com.yet1other.bit.transport.LinkId
 import com.yet1other.bit.transport.LinkManager
@@ -40,6 +41,26 @@ interface MeshRouter {
 
     /** Directed send to a neighbor; fragments when the packet would exceed 1 024 B. Never suspends. */
     fun sendDirected(to: PeerId, type: PacketType, payload: ByteArray, padded: Boolean = false): MeshSendResult
+
+    /**
+     * Signs [payload] with the router's [PacketSigner] and queues it once on every Ready link, initial TTL 7
+     * (architecture §5.5, §5.7). Never suspends. No hop ack, no retry: a broadcast is fire and forget (ADR-011:
+     * never in the Outbox). Throws [IllegalStateException] on a router made without a signer (a wiring error).
+     * The default (for test doubles of other modules) throws [UnsupportedOperationException].
+     */
+    fun broadcast(payload: SignedBroadcast): BroadcastResult =
+        throw UnsupportedOperationException("this MeshRouter does not broadcast")
+}
+
+sealed interface BroadcastResult {
+    /** Queued on [links] (every Ready link whose queue took it) as the one packet [packetId]. */
+    data class Sent(val packetId: PacketId, val links: List<LinkId>) : BroadcastResult
+
+    /** No Ready link: nobody nearby to hear it. */
+    data object NoNeighbors : BroadcastResult
+
+    /** Every Ready link's broadcast queue was full. */
+    data object Backpressure : BroadcastResult
 }
 
 data class ReceivedPacket(
@@ -81,5 +102,14 @@ data class MeshCounters(
 
 /** One router per runtime run, for the identity the vault returned. */
 fun interface MeshRouterFactory {
+    /** A router without signing: it cannot [MeshRouter.broadcast] and delivers no broadcast (M1, M2). */
     fun create(self: PeerId, links: LinkManager, scope: CoroutineScope): MeshRouter
+
+    /**
+     * A router that signs its broadcasts with [signer] (its `self` is [PacketSigner.self]) and delivers only
+     * broadcasts that [verifier] accepts (M3). The default refuses, so a test factory written as a lambda fails
+     * loudly instead of building an unsigned router; the app's factory overrides it.
+     */
+    fun createSigned(signer: PacketSigner, verifier: PacketVerifier, links: LinkManager, scope: CoroutineScope): MeshRouter =
+        throw UnsupportedOperationException("this MeshRouterFactory makes unsigned routers only")
 }

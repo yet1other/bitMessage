@@ -20,7 +20,9 @@ class Announce(
     val signingKey: ByteArray,
     /** 0..2^32-1. */
     val announceSeq: Long?,
-) {
+) : SignedBroadcast {
+    override val type: PacketType get() = PacketType.Announce
+
     init {
         require(nickname == null || nickname.encodeToByteArray().size <= MAX_NICKNAME_BYTES) { "nickname over $MAX_NICKNAME_BYTES B" }
         require(noiseStaticKey.size == KEY_SIZE) { "noise static key is $KEY_SIZE bytes" }
@@ -28,7 +30,7 @@ class Announce(
         require(announceSeq == null || announceSeq in 0..MAX_SEQ) { "announce seq is 4 bytes unsigned" }
     }
 
-    fun encode(): ByteArray = Tlv.Writer().apply {
+    override fun encode(): ByteArray = Tlv.Writer().apply {
         nickname?.let { put(NICKNAME, it.encodeToByteArray()) }
         put(NOISE_STATIC_KEY, noiseStaticKey)
         put(SIGNING_KEY, signingKey)
