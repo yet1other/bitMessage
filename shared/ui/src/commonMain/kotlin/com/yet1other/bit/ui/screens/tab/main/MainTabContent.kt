@@ -53,6 +53,8 @@ import com.yet1other.bit.ui.common.rememberAppMotion
 import com.yet1other.bit.ui.common.rememberAppNavigationType
 import com.yet1other.bit.ui.common.rememberFloatingTabBarState
 import com.yet1other.bit.ui.screens.tab.chats.ChatsPanelContent
+import com.yet1other.bit.ui.screens.tab.main.search.LocalOpenSearch
+import com.yet1other.bit.ui.screens.tab.main.search.SearchOverlay
 import com.yet1other.bit.ui.screens.tab.outbox.OutboxContent
 import com.yet1other.bit.ui.screens.tab.people.PeoplePanelContent
 import com.yet1other.bit.ui.screens.tab.settings.SettingsPanelContent
@@ -73,7 +75,8 @@ import org.jetbrains.compose.resources.stringResource
  * growing at 150 % so the rail keeps its shape.
  *
  * On one pane an open chat, profile or subpage (and the Archived page) takes the whole screen, so the navigation
- * hides while it is shown. The bar also hides on downward scroll and while the keyboard is up.
+ * hides while it is shown. The bar also hides on downward scroll, while the keyboard is up and while search (N3) is
+ * open; search draws over the tab ([SearchOverlay]).
  */
 @Composable
 fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
@@ -91,8 +94,11 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
 
     val navigation = rememberNavigationSuiteScaffoldState()
     val detailsOnly = active.showsDetailsOnly()
-    LaunchedEffect(navigation, detailsOnly) {
-        if (detailsOnly) navigation.hide() else navigation.show()
+    // Search covers the tab and the floating bar slides away under it (N3); the rail stays beside it.
+    val searchOpen = component.searchSlot.subscribeAsState().value.child != null
+    val hideNavigation = detailsOnly || (searchOpen && type == AppNavigationType.FloatingBar)
+    LaunchedEffect(navigation, hideNavigation) {
+        if (hideNavigation) navigation.hide() else navigation.show()
     }
     val barState = rememberFloatingTabBarState()
     LaunchedEffect(selected) { barState.show() }
@@ -145,7 +151,10 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
             )
         },
     ) {
-        CompositionLocalProvider(LocalFloatingBarInsets provides barInsets) {
+        CompositionLocalProvider(
+            LocalFloatingBarInsets provides barInsets,
+            LocalOpenSearch provides component::openSearch,
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -160,6 +169,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
                         is MainChild.SettingsChild -> SettingsPanelContent(instance.component)
                     }
                 }
+                SearchOverlay(component.searchSlot)
             }
         }
     }

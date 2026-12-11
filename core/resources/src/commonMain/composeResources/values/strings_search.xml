@@ -1,0 +1,17 @@
+<resources>
+    <!-- N3 Search. shared/ui screens/tab/main/search and the search button on Chats and People. -->
+    <string name="search_open">Search</string>
+    <string name="search_field_all">Search chats and people</string>
+    <string name="search_close">Close search</string>
+    <string name="search_nearby_now">Nearby now</string>
+    <string name="search_nearby_person">%1$s, in range</string>
+    <string name="search_recent">Recent</string>
+    <string name="search_recent_clear_all">Clear all</string>
+    <string name="search_recent_remove">Remove %1$s from recent</string>
+    <string name="search_no_results">No results for “%1$s”</string>
+    <string name="search_no_results_hint">Search looks at chat names and last messages on this phone. Searching message text comes later.</string>
+    <plurals name="search_results_count">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+</resources>

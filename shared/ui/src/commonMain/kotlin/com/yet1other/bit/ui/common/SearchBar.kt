@@ -16,8 +16,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -35,6 +37,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yet1other.bit.resources.AppTokens
 import com.yet1other.bit.resources.Res
@@ -42,6 +45,7 @@ import com.yet1other.bit.resources.common_clear_search
 import com.yet1other.bit.resources.common_network_details
 import com.yet1other.bit.resources.ic_close
 import com.yet1other.bit.resources.ic_search
+import com.yet1other.bit.resources.search_open
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -53,7 +57,8 @@ internal object AppSearchBarDefaults {
 /**
  * The tab screens' search app bar (M3 baseline search bar): 56 dp pill on surface-container-high, search
  * icon, the field, a clear button while there is a query, then [trailing] (usually a [NetworkChip]).
- * Grows with large text. [placeholder] ("Search chats") is the visible and spoken hint.
+ * Grows with large text. [placeholder] ("Search chats") is the visible and spoken hint. The search page (N3) uses it at
+ * 48 dp ([minHeight]).
  */
 @Composable
 internal fun AppSearchBar(
@@ -66,6 +71,7 @@ internal fun AppSearchBar(
     trailing: (@Composable () -> Unit)? = null,
     textFieldModifier: Modifier = Modifier,
     interactionSource: MutableInteractionSource? = null,
+    minHeight: Dp = AppTokens.Size.searchBar,
 ) {
     val interactions = interactionSource ?: remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
@@ -73,7 +79,7 @@ internal fun AppSearchBar(
     val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
     Row(
         modifier = modifier
-            .heightIn(min = AppTokens.Size.searchBar)
+            .heightIn(min = minHeight)
             .focusRing(focused, CircleShape, colors.primary)
             .clip(CircleShape)
             .background(colors.surfaceContainerHigh)
@@ -174,5 +180,28 @@ internal fun NetworkChip(
                 modifier = Modifier.clearAndSetSemantics { },
             )
         }
+    }
+}
+
+/**
+ * N3: the closed search, a 40 dp circle on surface-container-high with the search icon (48 dp touch target) at the
+ * top right of Chats and People. Tapping it opens the search page, which grows out of it.
+ */
+@Composable
+internal fun SearchButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    FilledIconButton(
+        onClick = onClick,
+        modifier = modifier,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
+        ),
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_search),
+            contentDescription = stringResource(Res.string.search_open),
+            modifier = Modifier.size(AppTokens.Size.icon),
+        )
     }
 }
