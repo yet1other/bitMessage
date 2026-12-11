@@ -692,3 +692,67 @@ approximate, ±0.5 s). Latency (send to ack): the sender's database. iPhone figu
 A1, R1, R2, R3b and R4 meet their pass rules on `e449c55`, debug, Blue Falcon 3.8.2, 3 m; R5 delivered 20 / 0 / 0
 after the reboot but not in the planned role. 440 texts, 0 stored twice, 0 lost, no FATAL EXCEPTION. **M2 is not
 done**: R5 as planned and blocks R and E have not run.
+
+### Block R: release builds (S1, T1-T6), 2026-12-10 23:13 to 2026-12-11 00:42
+
+| | |
+|---|---|
+| Build | **release at `e449c55`** on both phones, Blue Falcon 3.8.2, no build change for blocks R and E. Android: `assembleRelease` from the worktree, signed with the local debug keystore, installed by Ruslan with `dt.sh install a --release` at 23:28:51 over debug (not debuggable; APK SHA-256 prefix 9978dbd3, the same as the worktree APK; signing certificate the same as the debug APK). iOS: Release from `e449c55`, installed over debug at 23:15:22. Not used: Ruslan's Android Studio APK from `main` (with 1e05895, his own key), not installed |
+| Identity | kept on both phones (Ruslan: the iPhone shows the chat; the Pixel kept its chat) |
+| Distance | about 3 m in every row |
+| Roles | the iPhone was the central in every row (link up 23:29:15 after the install); the Pixel never was |
+| Logs | `build/device-test/runs/S1/`, `runs/T/` (Pixel logcat, `ucfeed.log`, iPhone database pulls `pull-002947`, `pull-003924`), `wake.log` (not committed) |
+
+Clocks: S1 and the link lines are on the Pixel's clock; T1-T6 delivery figures are from the iPhone's database
+(its clock); `ucfeed.log` is the Mac's clock. No row mixes them. A release Android build cannot be pulled with
+`run-as`, so the Pixel's database (T1-T3 sender, T4-T6 receiver) waits for block E.
+
+| Run | Scenario | Sender | Measured | Result |
+|---|---|---|---|---|
+| S1 | Pixel screen off and locked about 40 min (23:39:03 to 00:19:33, keyguard 23:39:04, unlocked 00:19:37); wake loop stopped 23:38:52, restarted 00:19:49 (logged in `wake.log`). iPhone app killed from the Mac at 00:14:20 and relaunched at 00:14:32 | - | Pixel GATT disconnect 00:14:20.8, GATT connect 00:14:34.2 with the iPhone as the central: 13.4 s disconnect to reconnect, including the 10 s wait. BtScan "cannot start unfiltered scan in screen-off, resumed later" for our app at 23:54:07 and 00:19:08 | no pass rule. **Pixel scan while locked not exercised** (the iPhone reconnected as central). Radio lines 23:39 to 00:14:20 not recorded (see gap) |
+| UC | Universal Clipboard check, one short text, Mac to iPhone | iPhone | text loaded 00:32:54 (Mac), pasted by Ruslan | **pass** ("UC ok"). The text was also sent: delivered 00:33:33 (iPhone clock), one 14-byte row in the chat |
+| T1-T3 | 3 bursts of 5 texts of 4096 bytes (TPa1-1..TPa3-5), pasted by Ruslan from files on the Pixel | Pixel | iPhone received 15 / 15, all 4096 bytes, 0 stored twice. Receive gaps (iPhone clock): burst 1 21.8-37.8 s, burst 2 19.8-36.8 s, burst 3 9.9-19.4 s; between bursts 32.3 and 13.7 s | received 15 / 0 dup / 0 missing on the iPhone. Sender delivery state and send to ack: block E |
+| T4-T6 | 3 bursts of 5 texts of 4096 bytes (TPi1-1..TPi3-5), via `ucfeed.sh` and Universal Clipboard | iPhone | iPhone sent 16 rows for 15 tags, all 4096 bytes, all DELIVERED; send to delivered 0.91-1.09 s. Send gaps (iPhone clock): burst 1 5.6-7.3 s, burst 2 4.4-6.2 s, burst 3 4.0-6.5 s; between bursts 57.4 and 38.0 s | 16 / 0 / 0 from the iPhone side. TPi3-5 sent twice by the operator (two message ids, 3.4 s apart; the clipboard still held it after the feed ended): not a protocol duplicate. Pixel stored count: block E |
+
+- Gaps in T1-T6 were set by the paste pace, not by the radio: these were not tight bursts. Block E throughput
+  figures will be labelled that way.
+- Link ends on the Pixel (our process only; the same tag also carries Google Play services' GATT server):
+  - T1 start: three connect callbacks within 44 ms at 00:23:58.8, priority HIGH 00:23:59.1, `close link: Duplicate`
+    00:24:01.3 and 00:24:04.9, GATT disconnects 00:24:05.3 and 00:24:09.0, reconnect 00:24:09.5. TPa1-1 was
+    delivered (received 00:24:02.3, iPhone clock). No link end from 00:24:09.5 to the end of T3 (00:29:32).
+  - Before T4: link up 00:34:22.6, `close link: Duplicate` 00:34:25.8, GATT disconnect 00:34:30.0. No link end
+    during T4-T6 (00:36:06 to 00:38:55, iPhone clock), no BleRadio warning or error, 0 AndroidRuntime errors.
+  - Pixel process unchanged from 23:29:05 to the end; 1 connected device at 00:40.
+- Priority: 16 HIGH requests for the 15 Pixel-sent texts (one extra after the 00:24:09 reconnect), each followed
+  by BALANCED about 5.6 s later; 0 requests during T4-T6. Priority on send: **not tested (Pixel not central)**.
+- Capture gap: the S1 logcat filter expected a space after the tag (threadtime writes a colon), so BleRadio,
+  LinkManager and GATT lines from 23:39 to 00:14:20 were not recorded. Recovered from the buffer from 00:14:20; the
+  T capture holds tagged lines from 00:23:10 (nothing tagged was logged about 00:20 to 00:23:10).
+
+**Operator events (not failures):**
+
+| Time | Event |
+|---|---|
+| 23:13:07, 23:14:22 | Pixel locked with the power button (reason 2); unlocked 23:13:15 and 23:15:19 |
+| 23:37:57 | `close link: Duplicate` with no text in flight (idle) |
+| from 23:38:02 | the Pixel listed twice in adb (USB and wireless debugging); scripts pinned to USB |
+| 00:16:46 | `close link: Duplicate`, GATT disconnect 00:16:50.57 and connect 00:16:50.74, HIGH 00:16:52, BALANCED 00:16:58 |
+| 00:33:33 | the Universal Clipboard test text was sent into the chat (plan: delete it unsent) |
+| 00:38:54 | TPi3-5 sent a second time from the clipboard |
+| 00:42:10 | testing ended for the night: wake loop and T capture stopped; both phones left on the release builds |
+
+### Not run (block R)
+
+| Item | Reason |
+|---|---|
+| I1: 10 min idle on the release builds | not run (skipped by Ruslan) |
+| Block E: debug reinstall over release and the database readout | run on 2026-12-11, see block E below |
+| Priority on send with the Pixel as the central | not tested (Pixel not central); the role stays as it is (Ruslan's condition) |
+| S1 Pixel scan while locked | not exercised: the iPhone reconnected as the central |
+
+### Verdict for block R
+
+On `e449c55` release, 3 m: S1 recovered in 13.4 s (iPhone central); the iPhone received 15 / 15 TPa texts at
+4096 bytes and sent 16 TPi rows, all delivered; no link end during T2-T6. I1 was skipped by Ruslan. The Pixel's
+side is read out in block E; the M2 verdict follows it.
+

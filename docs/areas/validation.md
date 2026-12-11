@@ -129,6 +129,20 @@
   "as planned".
 - A pulled SQLite copy can be torn when the app writes during the copy ("database disk image is malformed").
   The next pull is fine. Do not read a single failed poll as a missing trigger: pull again.
+- Logcat `-v threadtime` puts a colon right after the tag ("D BluetoothGattServer: ..."). A grep that expects a
+  space after the tag matches nothing, and the radio lines are lost (V3 S1, 23:39 to 00:14:20). Filter with tag
+  specs (`BleRadio:V LinkManager:V BluetoothGattServer:D AndroidRuntime:E '*:S'`) and check the first lines.
+- With wireless debugging on, `adb devices` can list the Pixel twice (USB and wireless). Pin `ANDROID_SERIAL` to the
+  USB entry before any run.
+- `timeout N adb logcat` ends with exit 124. That is the planned end, not a failure.
+- `BluetoothGattServer` lines from Google Play services (another process) appear in the same tag. Split the
+  callbacks by process ID before you count link ends for our app.
+- A release Android build is not debuggable, so `run-as` cannot pull its database. The iPhone release build
+  (development-signed) can still be pulled with `dt.sh pull`. Sender-side numbers for the Pixel wait for the debug
+  reinstall.
+- The clipboard keeps the last text after a feed ends, and an operator can paste and send it again (V3 T6: TPi3-5
+  sent twice, two message ids). Tell the operator to stop after the last text, and count by tag and message id.
+- Universal Clipboard check: tell the operator to delete the test text, or it is sent into the chat (V3: sent).
 
 ## Open items
 - 2026-12-08 (V1, superseded): matrix at `6c6fee7`; K3 failed (36 s).
