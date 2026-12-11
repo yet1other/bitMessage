@@ -11,7 +11,7 @@ class BroadcastSeenSetTest {
     @Test
     fun anEntryLasts30Minutes() {
         val seen = BroadcastSeenSet()
-        seen.record(PeerId(1), PacketId(9), nowMs = 0)
+        seen.record(PeerId(1), PacketId(9), inRange = false, nowMs = 0)
 
         assertTrue(seen.contains(PeerId(1), PacketId(9), nowMs = 30 * 60_000L - 1))
         assertFalse(seen.contains(PeerId(1), PacketId(9), nowMs = 30 * 60_000L))
@@ -20,22 +20,46 @@ class BroadcastSeenSetTest {
     @Test
     fun aFullSetRefusesInsteadOfEvicting() {
         val seen = BroadcastSeenSet(capacity = 3, perSender = 3)
-        repeat(3) { seen.record(PeerId(it.toLong()), PacketId(1), nowMs = 0) }
+        repeat(3) { seen.record(PeerId(it.toLong()), PacketId(1), inRange = false, nowMs = 0) }
 
-        assertFalse(seen.hasRoom(PeerId(7), nowMs = 1))
+        assertFalse(seen.hasRoom(PeerId(7), inRange = false, nowMs = 1))
         assertTrue(seen.contains(PeerId(0), PacketId(1), nowMs = 1), "the oldest entry stays")
-        assertTrue(seen.hasRoom(PeerId(7), nowMs = 30 * 60_000L), "room again once entries expire")
+        assertTrue(seen.hasRoom(PeerId(7), inRange = false, nowMs = 30 * 60_000L), "room again once entries expire")
     }
 
     @Test
     fun aSenderOverItsBudgetIsRefusedAndOthersAreNot() {
         val seen = BroadcastSeenSet(capacity = 10, perSender = 2)
-        seen.record(PeerId(1), PacketId(1), nowMs = 0)
-        seen.record(PeerId(1), PacketId(2), nowMs = 0)
+        seen.record(PeerId(1), PacketId(1), inRange = false, nowMs = 0)
+        seen.record(PeerId(1), PacketId(2), inRange = false, nowMs = 0)
 
-        assertFalse(seen.hasRoom(PeerId(1), nowMs = 1))
-        assertTrue(seen.hasRoom(PeerId(2), nowMs = 1))
+        assertFalse(seen.hasRoom(PeerId(1), inRange = false, nowMs = 1))
+        assertTrue(seen.hasRoom(PeerId(2), inRange = false, nowMs = 1))
         assertEquals(2, seen.size)
-        assertTrue(seen.hasRoom(PeerId(1), nowMs = 30 * 60_000L), "the budget frees with expiry")
+        assertTrue(seen.hasRoom(PeerId(1), inRange = false, nowMs = 30 * 60_000L), "the budget frees with expiry")
+    }
+
+    @Test
+    fun theInRangePoolIsApartFromTheSharedOne() {
+        val seen = BroadcastSeenSet(capacity = 2, perSender = 2)
+        seen.record(PeerId(1), PacketId(1), inRange = false, nowMs = 0)
+        seen.record(PeerId(2), PacketId(1), inRange = false, nowMs = 0)
+
+        assertFalse(seen.hasRoom(PeerId(3), inRange = false, nowMs = 1), "the shared pool is full")
+        assertTrue(seen.hasRoom(PeerId(3), inRange = true, nowMs = 1), "a neighbour still has room")
+        seen.record(PeerId(3), PacketId(1), inRange = true, nowMs = 1)
+        seen.record(PeerId(4), PacketId(1), inRange = true, nowMs = 1)
+        assertFalse(seen.hasRoom(PeerId(5), inRange = true, nowMs = 2), "the in-range pool has its own cap")
+        assertTrue(seen.hasRoom(PeerId(5), inRange = true, nowMs = 30 * 60_000L + 1), "the in-range pool frees with expiry")
+    }
+
+    @Test
+    fun aSenderInRangeIsStillBoundedByItsBudget() {
+        val seen = BroadcastSeenSet(capacity = 10, perSender = 2)
+        seen.record(PeerId(1), PacketId(1), inRange = true, nowMs = 0)
+        seen.record(PeerId(1), PacketId(2), inRange = true, nowMs = 0)
+
+        assertFalse(seen.hasRoom(PeerId(1), inRange = true, nowMs = 1))
+        assertTrue(seen.hasRoom(PeerId(2), inRange = true, nowMs = 1))
     }
 }

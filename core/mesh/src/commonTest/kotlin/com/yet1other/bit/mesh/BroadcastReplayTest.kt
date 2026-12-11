@@ -91,4 +91,29 @@ class BroadcastReplayTest {
         assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived })
         assertEquals(16_384 + 1 - 1_024, router.counters.value.broadcastBudgetDrops, "Mallory past her budget")
     }
+
+    @Test
+    fun throwawayIdentitiesFillingTheSharedPoolDoNotShutOutANeighbourInRange() = runTest(UnconfinedTestDispatcher()) {
+        val (alexAnnounce, alexLive) = frames(alex, NOW, announce(alex), live(1))
+        val links = FakeLinks(me.self)
+        val link = links.ready(1, alex.self) // Alex is in range: a Ready link names him
+        val router = DefaultMeshRouter(me.self, links, backgroundScope, { mono }, { wall }, counting(), me, FakeCrypto, FakeGate())
+        val got = mutableListOf<ReceivedBroadcast>()
+        backgroundScope.launch { router.broadcasts.collect { if (it.sender == alex.self) got += it } }
+        links.deliver(link, alexAnnounce)
+
+        // 16 throwaway identities x 1 024 broadcasts each (an announce, then live messages) over the same link.
+        for (t in 0 until 16) {
+            val throwaway = FakeIdentity(500 + t)
+            for (frame in frames(throwaway, NOW, announce(throwaway), *Array(1_023) { live(100_000 * (t + 1) + it) })) {
+                links.deliver(link, frame)
+            }
+        }
+        val oneMore = FakeIdentity(600)
+        links.deliver(link, frames(oneMore, NOW, announce(oneMore)).single()) // the shared pool is full now
+        links.deliver(link, alexLive)
+
+        assertEquals(1, got.count { it is ReceivedBroadcast.LiveReceived }, "Alex's text after the flood")
+        assertEquals(1, router.counters.value.broadcastBudgetDrops, "only the 17th throwaway identity")
+    }
 }

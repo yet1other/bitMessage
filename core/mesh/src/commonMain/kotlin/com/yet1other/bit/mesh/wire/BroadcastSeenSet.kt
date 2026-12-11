@@ -13,7 +13,11 @@ import com.yet1other.bit.transport.PeerId
  *   broadcasts and then replay a captured one. When the set is full, a new broadcast is refused instead
  *   ([hasRoom] false): a flood can delay broadcasts, never make a replay pass.
  * - **Per-sender budget** [perSender]: one sender (one identity) cannot use more than this, so a single flooder
- *   cannot fill the set and shut others out. Many throwaway identities still can, which is a jam, not a replay.
+ *   cannot fill the set and shut others out.
+ * - **Two pools** of [capacity] each (review 1.2, R2): one for senders in range (a Ready link or a session, decided
+ *   by the caller), one shared by everyone else. Throwaway identities are not in range, so they can fill only the
+ *   shared pool (a jam of strangers' broadcasts, never a replay), and a real neighbour keeps its Live messages.
+ *   An entry stays in the pool it was recorded in until it expires.
  *
  * Time is the monotonic clock. Not thread-safe: the router's coroutine owns it.
  */
@@ -27,8 +31,11 @@ class BroadcastSeenSet(
         override fun hashCode() = sender.hashCode() * 31 + packetId.hashCode()
     }
 
-    private val seenAt = LinkedHashMap<Key, Long>() // insertion order = age = expiry order (one lifetime)
+    private class Seen(val atMs: Long, val inRange: Boolean)
+
+    private val seenAt = LinkedHashMap<Key, Seen>() // insertion order = age = expiry order (one lifetime)
     private val bySender = HashMap<Long, Int>()
+    private var inRangeCount = 0
 
     val size: Int get() = seenAt.size
 
@@ -37,17 +44,22 @@ class BroadcastSeenSet(
         return seenAt.containsKey(Key(sender.value, packetId.value))
     }
 
-    /** False when the set is full or [sender] used its budget: the broadcast must be dropped, not recorded. */
-    fun hasRoom(sender: PeerId, nowMs: Long): Boolean {
+    /**
+     * False when [sender]'s pool ([inRange] or shared) is full or [sender] used its budget: the broadcast must be
+     * dropped, not recorded.
+     */
+    fun hasRoom(sender: PeerId, inRange: Boolean, nowMs: Long): Boolean {
         expire(nowMs)
-        return seenAt.size < capacity && (bySender[sender.value] ?: 0) < perSender
+        val pool = if (inRange) inRangeCount else seenAt.size - inRangeCount
+        return pool < capacity && (bySender[sender.value] ?: 0) < perSender
     }
 
-    /** Records a verified broadcast. The caller checked [contains] and [hasRoom] at the same [nowMs]. */
-    fun record(sender: PeerId, packetId: PacketId, nowMs: Long) {
+    /** Records a verified broadcast in the pool [inRange] picks. The caller checked [contains] and [hasRoom]. */
+    fun record(sender: PeerId, packetId: PacketId, inRange: Boolean, nowMs: Long) {
         val key = Key(sender.value, packetId.value)
         if (seenAt.containsKey(key)) return
-        seenAt[key] = nowMs
+        seenAt[key] = Seen(nowMs, inRange)
+        if (inRange) inRangeCount++
         bySender[sender.value] = (bySender[sender.value] ?: 0) + 1
     }
 
@@ -55,10 +67,12 @@ class BroadcastSeenSet(
         val iterator = seenAt.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (nowMs - entry.value < lifetimeMs) break
+            if (nowMs - entry.value.atMs < lifetimeMs) break
             // Read the entry before removing it: Kotlin/Native invalidates an entry once its map changes.
             val sender = entry.key.sender
+            val wasInRange = entry.value.inRange
             iterator.remove()
+            if (wasInRange) inRangeCount--
             val left = (bySender[sender] ?: 1) - 1
             if (left == 0) bySender.remove(sender) else bySender[sender] = left
         }

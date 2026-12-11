@@ -175,10 +175,15 @@ data class MeshCounters(
     /** Duplicate broadcasts (`(sender, packetId)` seen in the last 30 min), and our own broadcasts coming back. */
     val broadcastDedupDrops: Long = 0,
     /**
-     * Broadcasts refused because the broadcast seen-set is full or their sender used its budget (1 024 per 30 min):
-     * a flood, never a replay (review 1.2, finding 1).
+     * Broadcasts from senders not in range refused because the shared pool of the broadcast seen-set is full or their
+     * sender used its budget (1 024 per 30 min): a flood, never a replay (review 1.2, finding 1).
      */
     val broadcastBudgetDrops: Long = 0,
+    /**
+     * The same for senders in range (a Ready link or a session), who have their own pool (review 1.2, R2). Above zero
+     * only if a neighbour itself floods past its 1 024 budget, or 16 in-range senders fill their pool.
+     */
+    val broadcastBudgetDropsInRange: Long = 0,
     /**
      * `bad_signature_drops`: a broadcast that is unsigned, whose signature fails, or an ANNOUNCE whose keys do not
      * name its sender (ADR-011, ADR-018).

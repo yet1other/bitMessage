@@ -296,9 +296,10 @@ class DefaultMeshRouter(
             count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             return
         }
-        if (!broadcastSeen.hasRoom(packet.sender, now)) {
-            // Full, or this sender used its budget: refusing is safe, evicting would let a replay through.
-            count { copy(broadcastBudgetDrops = broadcastBudgetDrops + 1) }
+        val near = inRange(packet.sender)
+        if (!broadcastSeen.hasRoom(packet.sender, near, now)) {
+            // Its pool is full, or this sender used its budget: refusing is safe, evicting would let a replay through.
+            budgetDrop(near)
             return
         }
         val signature = packet.signature
@@ -344,7 +345,7 @@ class DefaultMeshRouter(
         }
         if (known != null && announce.announceSeq <= known.announceSeq) {
             // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
-            broadcastSeen.record(packet.sender, packet.packetId, now)
+            broadcastSeen.record(packet.sender, packet.packetId, inRange(packet.sender), now)
             return if (announce.announceSeq == known.announceSeq) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             } else {
@@ -363,8 +364,8 @@ class DefaultMeshRouter(
         for (h in waiting) {
             if (broadcastSeen.contains(h.packet.sender, h.packet.packetId, now)) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
-            } else if (!broadcastSeen.hasRoom(h.packet.sender, now)) {
-                count { copy(broadcastBudgetDrops = broadcastBudgetDrops + 1) }
+            } else if (!broadcastSeen.hasRoom(h.packet.sender, inRange(h.packet.sender), now)) {
+                budgetDrop(inRange(h.packet.sender))
             } else {
                 deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, verifier)
             }
@@ -389,8 +390,13 @@ class DefaultMeshRouter(
         deliver(packet, now, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
     }
 
+    private fun budgetDrop(inRange: Boolean) = count {
+        if (inRange) copy(broadcastBudgetDropsInRange = broadcastBudgetDropsInRange + 1)
+        else copy(broadcastBudgetDrops = broadcastBudgetDrops + 1)
+    }
+
     private suspend fun deliver(packet: MeshPacket, now: Long, received: ReceivedBroadcast) {
-        broadcastSeen.record(packet.sender, packet.packetId, now)
+        broadcastSeen.record(packet.sender, packet.packetId, inRange(packet.sender), now)
         count { copy(packetsIn = packetsIn + 1) }
         // M3 phase 1: no relay. A verified broadcast is delivered here and goes no further; this is the one place
         // phase 3 forwards it (hops + 1 while hops < initial TTL, ADR-020 suppression and TTL clamp).
