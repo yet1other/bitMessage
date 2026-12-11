@@ -9,32 +9,31 @@ import com.yet1other.bit.mesh.wire.Tlv.readAll
  * The payload of an ANNOUNCE packet (architecture §5.5, ADR-018): who the sender is, signed by the sender.
  * No neighbor lists, capabilities, status text or avatar (ADR-018).
  *
- * TLV: 0x01 nickname (≤ 32 B UTF-8), 0x82 noiseStaticKey (32), 0x83 signingKey (32), 0x04 announceSeq (4,
- * unsigned big-endian). The critical keys are required. The nickname and the sequence carry optional numbers, so
- * v1 decodes an announce without them (null) and leaves the meaning of a missing one to the messaging layer;
- * [encode] always writes both.
+ * TLV: 0x01 nickname (1..32 B UTF-8), 0x82 noiseStaticKey (32), 0x83 signingKey (32), 0x04 announceSeq (4,
+ * unsigned big-endian). All four are required (ADR-033 §1): the TLV number class only says what an older receiver
+ * does with an unknown type.
  */
 class Announce(
-    val nickname: String?,
+    val nickname: String,
     val noiseStaticKey: ByteArray,
     val signingKey: ByteArray,
-    /** 0..2^32-1. */
-    val announceSeq: Long?,
+    /** 0..2^32-1; strictly increasing per sender across restarts (ADR-033 §2, kept by messaging). */
+    val announceSeq: Long,
 ) : SignedBroadcast {
     override val type: PacketType get() = PacketType.Announce
 
     init {
-        require(nickname == null || nickname.encodeToByteArray().size <= MAX_NICKNAME_BYTES) { "nickname over $MAX_NICKNAME_BYTES B" }
+        require(nickname.isNotEmpty() && nickname.encodeToByteArray().size <= MAX_NICKNAME_BYTES) { "nickname is 1..$MAX_NICKNAME_BYTES B" }
         require(noiseStaticKey.size == KEY_SIZE) { "noise static key is $KEY_SIZE bytes" }
         require(signingKey.size == KEY_SIZE) { "signing key is $KEY_SIZE bytes" }
-        require(announceSeq == null || announceSeq in 0..MAX_SEQ) { "announce seq is 4 bytes unsigned" }
+        require(announceSeq in 0..MAX_SEQ) { "announce seq is 4 bytes unsigned" }
     }
 
     override fun encode(): ByteArray = Tlv.Writer().apply {
-        nickname?.let { put(NICKNAME, it.encodeToByteArray()) }
+        put(NICKNAME, nickname.encodeToByteArray())
         put(NOISE_STATIC_KEY, noiseStaticKey)
         put(SIGNING_KEY, signingKey)
-        announceSeq?.let { seq -> put(ANNOUNCE_SEQ, ByteArray(4) { i -> (seq ushr (24 - 8 * i)).toByte() }) }
+        put(ANNOUNCE_SEQ, ByteArray(4) { i -> (announceSeq ushr (24 - 8 * i)).toByte() })
     }.toByteArray()
 
     override fun equals(other: Any?): Boolean =
@@ -44,7 +43,7 @@ class Announce(
     override fun hashCode(): Int = signingKey.contentHashCode()
 
     /** No key bytes: logs may print it. */
-    override fun toString(): String = "Announce(nickname=${nickname?.length}, seq=$announceSeq)"
+    override fun toString(): String = "Announce(nickname=${nickname.length} chars, seq=$announceSeq)"
 
     companion object {
         const val NICKNAME = 0x01
@@ -65,16 +64,16 @@ class Announce(
 
         fun decode(bytes: ByteArray): Decoded<Announce> = decodeTotal(bytes) {
             val tlv = readAll(LIMITS)
+            val nickname = tlv[NICKNAME] ?: malformed("missing nickname")
+            if (nickname.isEmpty()) malformed("empty nickname")
             val noise = tlv[NOISE_STATIC_KEY] ?: malformed("missing noise static key")
             val signing = tlv[SIGNING_KEY] ?: malformed("missing signing key")
-            val seq = tlv[ANNOUNCE_SEQ]?.exactly(4, "announce seq")?.let { b ->
-                b.fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xFF) }
-            }
+            val seq = (tlv[ANNOUNCE_SEQ] ?: malformed("missing announce seq")).exactly(4, "announce seq")
             Announce(
-                nickname = tlv[NICKNAME]?.let { utf8(it, "nickname") },
+                nickname = utf8(nickname, "nickname"),
                 noiseStaticKey = noise.exactly(KEY_SIZE, "noise static key"),
                 signingKey = signing.exactly(KEY_SIZE, "signing key"),
-                announceSeq = seq,
+                announceSeq = seq.fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xFF) },
             )
         }
     }

@@ -6,7 +6,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 
 class AnnounceTest {
 
@@ -51,28 +50,34 @@ class AnnounceTest {
     fun aMissingCriticalKeyIsMalformed() {
         val noSigning = Tlv.Writer().put(Announce.NICKNAME, "A".encodeToByteArray())
             .put(Announce.NOISE_STATIC_KEY, noise).put(Announce.ANNOUNCE_SEQ, ByteArray(4)).toByteArray()
-        val noNoise = Tlv.Writer().put(Announce.SIGNING_KEY, signing).toByteArray()
+        val noNoise = Tlv.Writer().put(Announce.NICKNAME, "A".encodeToByteArray())
+            .put(Announce.SIGNING_KEY, signing).put(Announce.ANNOUNCE_SEQ, ByteArray(4)).toByteArray()
 
         assertEquals(Decoded.Malformed("missing signing key"), decode(noSigning))
         assertEquals(Decoded.Malformed("missing noise static key"), decode(noNoise))
     }
 
     @Test
-    fun theOptionalFieldsMayBeAbsent() {
-        val bare = Tlv.Writer().put(Announce.NOISE_STATIC_KEY, noise).put(Announce.SIGNING_KEY, signing).toByteArray()
+    fun theNicknameAndTheSequenceAreRequired() {
+        val noNickname = Tlv.Writer().put(Announce.NOISE_STATIC_KEY, noise).put(Announce.SIGNING_KEY, signing)
+            .put(Announce.ANNOUNCE_SEQ, ByteArray(4)).toByteArray()
+        val noSeq = Tlv.Writer().put(Announce.NICKNAME, "A".encodeToByteArray()).put(Announce.NOISE_STATIC_KEY, noise)
+            .put(Announce.SIGNING_KEY, signing).toByteArray()
+        val emptyNickname = Tlv.Writer().put(Announce.NICKNAME, ByteArray(0)).put(Announce.NOISE_STATIC_KEY, noise)
+            .put(Announce.SIGNING_KEY, signing).put(Announce.ANNOUNCE_SEQ, ByteArray(4)).toByteArray()
 
-        val decoded = (decode(bare) as Decoded.Ok).value
-        assertNull(decoded.nickname)
-        assertNull(decoded.announceSeq)
+        assertEquals(Decoded.Malformed("missing nickname"), decode(noNickname))
+        assertEquals(Decoded.Malformed("missing announce seq"), decode(noSeq))
+        assertEquals(Decoded.Malformed("empty nickname"), decode(emptyNickname))
+        assertFailsWith<IllegalArgumentException> { Announce("", noise, signing, 1) }
     }
 
     @Test
     fun aKeyOfTheWrongSizeIsMalformed() {
-        val shortKey = Tlv.Writer().put(Announce.NOISE_STATIC_KEY, ByteArray(31))
-            .put(Announce.SIGNING_KEY, signing).toByteArray()
+        val shortKey = Tlv.Writer().put(Announce.NICKNAME, "A".encodeToByteArray()).put(Announce.NOISE_STATIC_KEY, ByteArray(31))
+            .put(Announce.SIGNING_KEY, signing).put(Announce.ANNOUNCE_SEQ, ByteArray(4)).toByteArray()
         val longSeq = withTlv(Announce.ANNOUNCE_SEQ, ByteArray(5))
-        val shortSeq = Tlv.Writer().put(Announce.NOISE_STATIC_KEY, noise).put(Announce.SIGNING_KEY, signing)
-            .put(Announce.ANNOUNCE_SEQ, ByteArray(3)).toByteArray()
+        val shortSeq = withTlv(Announce.ANNOUNCE_SEQ, ByteArray(3))
 
         assertIs<Decoded.Malformed>(decode(shortKey))
         assertIs<Decoded.Malformed>(decode(longSeq))
@@ -95,7 +100,11 @@ class AnnounceTest {
         assertIs<Decoded.Malformed>(decode(critical))
     }
 
-    /** The two keys plus one extra TLV of [type] (which is not one of the keys). */
-    private fun withTlv(type: Int, value: ByteArray) = Tlv.Writer().put(Announce.NOISE_STATIC_KEY, noise)
-        .put(Announce.SIGNING_KEY, signing).put(type, value).toByteArray()
+    /** A whole announce with the TLV of [type] (nickname or sequence) set to [value]. */
+    private fun withTlv(type: Int, value: ByteArray) = Tlv.Writer().apply {
+        put(Announce.NICKNAME, if (type == Announce.NICKNAME) value else "A".encodeToByteArray())
+        put(Announce.NOISE_STATIC_KEY, noise)
+        put(Announce.SIGNING_KEY, signing)
+        put(Announce.ANNOUNCE_SEQ, if (type == Announce.ANNOUNCE_SEQ) value else ByteArray(4))
+    }.toByteArray()
 }
