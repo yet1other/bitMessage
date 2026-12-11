@@ -350,7 +350,7 @@ class DefaultMeshRouter(
             return count { copy(badSignatureDrops = badSignatureDrops + 1) }
         }
         // Pinned here when the sender is in range now; the full re-evaluation runs on link changes only (review R7).
-        announced.put(packet.sender, announce, inRange(packet.sender), now)
+        announced.put(packet.sender, announce, inRange(packet.sender), now, ::inRange)
         deliver(packet, now, ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce))
         // ADR-033 §6: live messages held for this sender are checked with the key just accepted.
         val waiting = held.remove(packet.sender) ?: return
