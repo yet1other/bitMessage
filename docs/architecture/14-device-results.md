@@ -756,3 +756,62 @@ On `e449c55` release, 3 m: S1 recovered in 13.4 s (iPhone central); the iPhone r
 4096 bytes and sent 16 TPi rows, all delivered; no link end during T2-T6. I1 was skipped by Ruslan. The Pixel's
 side is read out in block E; the M2 verdict follows it.
 
+### Block E: debug readout of block R, 2026-12-11 10:54-11:56
+
+| | |
+|---|---|
+| Runs read out | block R (T1-T6) on **release `e449c55`**, 3 m |
+| Readout build | **debug `e449c55`** from the worktree (HEAD `e449c55`, no app source changes), installed over release with `dt.sh install a` (10:55:59) and `dt.sh install i` (10:55:59-10:57:01), no uninstall, no prompt |
+| Identity | kept on both phones: 1 identity, 1 chat, 7 726 messages in each database; the Pixel's first install date (2026-12-06) unchanged. The Pixel app was relaunched with `dt.sh launch a` at 11:54:55; link up (1 connected device) at 11:55:01 |
+| Databases | `build/device-test/runs/E/db/{a,i}/` pulled at 11:55:47 (not committed); `report.py throughput <sender db> <prefix> --receiver <receiver db> --per-burst 5` |
+
+Clocks: every figure is on the sender's clock (T1-T3 the Pixel, T4-T6 the iPhone). kB/s = bytes / (last
+delivered_at - first sent_at): **operator paste pace + radio**, because Ruslan pasted each text by hand (send spread
+22-115 s per burst). These are not radio throughput figures; send to ack is the radio-side figure.
+
+| Run | Build (run / readout) | Sender | Distance | Per burst: sent, delivered, kB/s over span (send spread) | Send to ack, ms | Delivered / dup / lost |
+|---|---|---|---|---|---|---|
+| T1 (TPa1) | release `e449c55` / debug `e449c55` | Pixel | 3 m | 5, 5, 0.19 kB/s over 109.69 s (109.14 s) | 1 876, 797, 1 029, 698, 557 | 5 / 0 / 0 |
+| T2 (TPa2) | release `e449c55` / debug `e449c55` | Pixel | 3 m | 5, 5, 0.18 kB/s over 115.00 s (114.22 s) | 699, 697, 655, 649, 778 | 5 / 0 / 0 |
+| T3 (TPa3) | release `e449c55` / debug `e449c55` | Pixel | 3 m | 5, 5, 0.36 kB/s over 56.12 s (55.60 s) | 713, 696, 723, 773, 520 | 5 / 0 / 0 |
+| T4 (TPi1) | release `e449c55` / debug `e449c55` | iPhone | 3 m | 5, 5, 0.76 kB/s over 27.09 s (26.03 s) | 995, 1 050, 934, 1 075, 1 061 | 5 / 0 / 0 |
+| T5 (TPi2) | release `e449c55` / debug `e449c55` | iPhone | 3 m | 5, 5, 0.88 kB/s over 23.21 s (22.25 s) | 1 044, 987, 911, 1 022, 965 | 5 / 0 / 0 |
+| T6 (TPi3) | release `e449c55` / debug `e449c55` | iPhone | 3 m | 6 (TPi3-5 sent twice), 6, 0.98 kB/s over 25.00 s for 24 576 B (23.97 s); 0.95 kB/s for the 5 planned texts | 1 063, 976, 982, 1 092, 998, 1 036 | 6 / 0 / 0 |
+
+- p95 send to ack (nearest rank, every message of the direction): **Pixel to iPhone 1 876 ms** (15 messages; the
+  largest is TPa1-1, sent during the link churn at the start of T1, see block R); **iPhone to Pixel 1 092 ms** (16).
+- T6's kB/s is computed by hand from the same database: `report.py` prints "n/a" for a burst with 6 texts (it
+  expects 5) and counts "dup 1" for the two TPi3-5 rows. These are two user sends with two message ids, not a
+  repeat.
+- The Pixel stored all 16 TPi rows: 15 tags, TPi3-5 twice, 16 distinct message ids, the same 16 ids the iPhone
+  sent, every body 4 096 bytes; nothing stored twice. The iPhone stored the 15 TPa texts once each (block R).
+- The Universal Clipboard text is stored once on the Pixel.
+
+### M2 exit criteria (12-milestones.md) against V3
+
+| Criterion | Result |
+|---|---|
+| Vectors pass on JDK+BC and CryptoKit | pass: `:core:crypto` 7 tests, `testAndroidHostTest` and `iosSimulatorArm64Test`, 0 failures, at `e449c55` (2026-12-11) |
+| Cross-provider transcripts | pass: `:core:protocol` 40 tests incl. `CrossProviderTranscriptTest`, both targets, 0 failures, at `e449c55` |
+| Lock icon | pass: shows on both phones (block 1) |
+| Raw mode removed from all builds | pass: no raw-mode code in the app sources at `e449c55` (one comment in `MeshPacket.kt` names it); the release builds of block R ran end to end with Noise |
+| Device kill and Bluetooth runs recover in < 30 s | pass: K2b, K3, K7, K8 and B1-B6 (block D), R1 21.7 s and R2 16.0 s (block M), all 100 / 0 / 0 |
+
+### Not run (block E and the M2 plan)
+
+| Item | Reason |
+|---|---|
+| I1: 10 min idle on the release builds | not run (skipped by Ruslan) |
+| R5 as planned (the Pixel restarts while it is the central) | not run, moved to M3 (the iPhone always wins central; the role logic is rewritten in M3) |
+| Pixel scan while locked (S1) | not exercised: the iPhone reconnected as the central |
+| Priority on send with the Pixel as the central | not exercised (Pixel not central) |
+
+### M2 verdict
+
+**M2 is done** on `e449c55` (debug for blocks 1, D and M; release for block R), Blue Falcon 3.8.2, 3 m. Every exit
+criterion in 12-milestones.md passed: the vectors and cross-provider transcripts on both providers, the lock icon on
+both phones, no raw mode, and every device kill and Bluetooth run recovered in under 30 s with nothing lost. The
+release builds delivered 31 texts of 4 096 bytes plus one short text, 0 lost and 0 stored twice; p95 send to ack 1 876 ms
+(Pixel) and 1 092 ms (iPhone). Not part of the exit criteria and not run or not exercised: I1 (skipped by Ruslan), R5
+as planned (moved to M3), the Pixel's scan while locked and priority with the Pixel as the central. The M3 notes in
+12-milestones.md and the block R link churn (00:23:58 and 00:34:22) go to M3's `LinkManager` work.

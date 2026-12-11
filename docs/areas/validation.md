@@ -143,6 +143,12 @@
 - The clipboard keeps the last text after a feed ends, and an operator can paste and send it again (V3 T6: TPi3-5
   sent twice, two message ids). Tell the operator to stop after the last text, and count by tag and message id.
 - Universal Clipboard check: tell the operator to delete the test text, or it is sent into the chat (V3: sent).
+- `report.py throughput` expects exactly `--per-burst` texts per burst. With an extra send it prints "n/a" for the
+  burst's kB/s and counts the second row as "dup". Compute that burst by hand and check message ids before calling it a duplicate.
+- `dt.sh install a` (Gradle `installDebug`) stops the app and does not start it again. Run `dt.sh launch a` before
+  any link check or pull that needs the link.
+- A sleeping Mac stops background waits and loops without an error line. After a break, check each phone's
+  installed build (`dumpsys package` flags and install time, `devicectl` apps) before you continue.
 
 ## Open items
 - 2026-12-08 (V1, superseded): matrix at `6c6fee7`; K3 failed (36 s).
