@@ -10,7 +10,8 @@ package com.yet1other.bit.domain.chat
  * - a flag: two regional indicators that spell one of Unicode's recommended region flags (no "🇦🇦");
  * - a subdivision flag: U+1F3F4, the tag letters of England, Scotland or Wales, then the cancel tag U+E007F (the only
  *   tag sequences Unicode recommends, so tags cannot carry hidden text);
- * - one element: an Extended_Pictographic code point with at most one U+FE0F or one skin tone U+1F3FB-1F3FF after it;
+ * - one element: an Extended_Pictographic code point with at most one U+FE0F after it, or one skin tone U+1F3FB-1F3FF
+ *   when Unicode gives that emoji tones ([ReactionEmojiData.MODIFIER_BASES]);
  * - two to [MAX_ZWJ_ELEMENTS] such elements joined by ZWJ U+200D that are one of Unicode's recommended ZWJ sequences,
  *   with skin tones only where Unicode has them ([ReactionEmojiData.ZWJ_SEQUENCES]); U+FE0F may be there or not.
  *
@@ -61,7 +62,7 @@ object ReactionEmoji {
             if (points[i] != ZWJ) return false
             i++
         }
-        if (bases.size == 1) return true
+        if (bases.size == 1) return tones[0] == null || inRanges(bases[0], ReactionEmojiData.MODIFIER_BASES)
         val sequence = ZWJ_SEQUENCES[bases] ?: return false
         val toned = tones.indices.filter { tones[it] != null }
         if (toned.isEmpty()) return !sequence.tonedOnly
@@ -101,14 +102,17 @@ object ReactionEmoji {
         return points.takeIf { it.isNotEmpty() }
     }
 
-    private fun isPictographic(point: Int): Boolean {
+    private fun isPictographic(point: Int): Boolean = inRanges(point, PICTOGRAPHIC)
+
+    /** [ranges] is sorted inclusive ranges (start, end, start, end, ...). */
+    private fun inRanges(point: Int, ranges: IntArray): Boolean {
         var low = 0
-        var high = PICTOGRAPHIC.size / 2 - 1
+        var high = ranges.size / 2 - 1
         while (low <= high) {
             val mid = (low + high) ushr 1
             when {
-                point < PICTOGRAPHIC[2 * mid] -> high = mid - 1
-                point > PICTOGRAPHIC[2 * mid + 1] -> low = mid + 1
+                point < ranges[2 * mid] -> high = mid - 1
+                point > ranges[2 * mid + 1] -> low = mid + 1
                 else -> return true
             }
         }

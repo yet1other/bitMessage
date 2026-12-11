@@ -72,6 +72,7 @@ class ReactionEmojiTest {
             "🇦🇦", "🇽🇽", "🇿🇿", // regional indicators that are no recommended flag
             "👍‍👍", "👍‍👎‍👍", "😂‍🔥‍😂‍🔥", "🇬🇪‍🔥", // made-up ZWJ chains: several emoji on a phone
             "👩‍❤️🏻‍👨", // a tone on an element that takes none
+            "😀🏻", "❤🏿", "🔥🏽", // a tone on an emoji that takes none: two glyphs on a phone
             "🧑🏻‍🤝‍🧑", // a tone on one person of two
             "👨‍🤝‍👨", "👨🏼‍🤝‍👨🏼", // exists only with two different tones (one tone is 👬🏼)
         ).forEach { assertFalse(ReactionEmoji.isValid(it), "invalid: ${it.map { c -> c.code.toString(16) }}") }
@@ -105,6 +106,18 @@ class ReactionEmojiTest {
             assertEquals(!tonedOnly || elements.none { it.endsWith('*') }, ReactionEmoji.isValid(untoned), line)
             if (elements.any { it.endsWith('*') }) {
                 assertTrue(ReactionEmoji.isValid(sequence { 0x1F3FB + it % 5 }), "toned $line")
+            }
+        }
+    }
+
+    @Test
+    fun everyEmojiThatTakesASkinToneTakesEachOfTheFive() {
+        val ranges = ReactionEmojiData.MODIFIER_BASES
+        val bases = (0 until ranges.size / 2).flatMap { ranges[2 * it]..ranges[2 * it + 1] }
+        assertEquals(131, bases.size)
+        bases.forEach { base ->
+            (0x1F3FB..0x1F3FF).forEach { tone ->
+                assertTrue(ReactionEmoji.isValid(buildString { appendPoint(base); appendPoint(tone) }), base.toString(16))
             }
         }
     }
