@@ -196,6 +196,8 @@ class MessageDaoTest {
         migrated.outboxQueries.insertEvent(id(9), peer, "REACTION", 999, byteArrayOf(4))
         migrated.reactionQueries.putSet(id(1), ByteArray(0), 5, id(9))
         assertEquals(2, migrated.outboxQueries.openEntries().executeAsList().size)
+        migrated.deletedMessageQueries.insertTombstone(id(2), peer, 5)
+        assertEquals(1, migrated.deletedMessageQueries.countTombstones(id(2), peer).executeAsOne())
     }
 
     @Test
@@ -270,5 +272,125 @@ class MessageDaoTest {
 
         assertTrue(messages.applyPeerReactions(PeerReactions(id(33), id(1), peer, version = 6, emoji = emptyList(), receivedAtMs = 23)))
         assertEquals(emptyList(), messages.reactions(chat).first(), "an empty set removes them")
+    }
+
+    private fun NewIncomingFrom(sender: ByteArray, chat: Long, n: Int, seq: Long = n.toLong()) =
+        NewIncoming(id(n), chat, sender, seq, sentAtMs = 10L + n, receivedAtMs = 10L + n, body = "in $n", hops = 0)
+
+    private fun List<ByteArray>.asLists() = map { it.toList() }.toSet()
+
+    @Test
+    fun deleteForEveryoneRemovesOwnMessagesAndQueuesOneEventForWhatMayHaveLeft() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "sent", 10, 999, MessageStatus.SENDING))
+        messages.markInFlight(id(1), packetId = 5)
+        messages.insertOutgoing(NewOutgoing(id(2), chat, peer, "never left", 11, 999, MessageStatus.QUEUED))
+        messages.insertOutgoing(NewOutgoing(id(3), chat, peer, "delivered", 12, 999, MessageStatus.SENDING))
+        messages.markDelivered(id(3), atMs = 13)
+        messages.insertOutgoing(NewOutgoing(id(4), chat, peer, "kept", 14, 999, MessageStatus.QUEUED))
+        messages.setOwnReactions(OwnReactions(id(20), id(1), listOf("👍"), 100, 999)) { byteArrayOf(4) }
+        val named = mutableListOf<ByteArray>()
+
+        val result = messages.deleteForEveryone(OwnDelete(listOf(id(1), id(2), id(3), id(9)), 200, 999) { id(40) }) { event, targets ->
+            assertContentEquals(id(40), event)
+            named += targets
+            byteArrayOf(9, targets.size.toByte())
+        }
+
+        assertIs<DeleteResult.Committed>(result)
+        assertEquals(3, result.deleted, "the unknown id is skipped")
+        assertContentEquals(peer, result.recipient)
+        assertEquals(listOf(id(40)).asLists(), result.events.asLists())
+        assertEquals(setOf(id(1), id(3)).toList().asLists(), named.asLists(), "the never-sent message needs no DELETE")
+        assertEquals(listOf(id(1), id(2), id(20)).asLists(), result.cancelled.asLists(), "open entries, the reaction's too")
+        assertContentEquals(byteArrayOf(9, 2), messages.eventToSend(id(40))?.payload)
+        assertEquals(listOf("kept"), messages.messages(chat).first().map { it.body })
+        assertEquals(emptyList(), messages.reactions(chat).first())
+        assertEquals(listOf(id(4), id(40)).asLists(), messages.openOutbox().map { it.message_id }.asLists())
+    }
+
+    @Test
+    fun deleteForEveryoneOnlyTakesThisPhonesOwnMessagesOfOneChat() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        val other = chats.ensurePrivateChat(ByteArray(8) { 9 }, 1)
+        messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "mine", 10, 999, MessageStatus.QUEUED))
+        messages.insertOutgoing(NewOutgoing(id(2), other, ByteArray(8) { 9 }, "mine elsewhere", 10, 999, MessageStatus.QUEUED))
+        messages.insertIncoming(NewIncomingFrom(peer, chat, 3))
+
+        assertEquals(DeleteResult.NotOwn, messages.deleteForEveryone(OwnDelete(listOf(id(1), id(3)), 20, 999) { id(40) }) { _, _ -> ByteArray(0) })
+        assertEquals(DeleteResult.NotOwn, messages.deleteForEveryone(OwnDelete(listOf(id(1), id(2)), 20, 999) { id(41) }) { _, _ -> ByteArray(0) })
+        assertEquals(2, messages.messages(chat).first().size, "nothing removed")
+
+        val nothingLeft = messages.deleteForEveryone(OwnDelete(listOf(id(1)), 20, 999) { error("no event") }) { _, _ -> error("no event") }
+        assertIs<DeleteResult.Committed>(nothingLeft)
+        assertEquals(null, nothingLeft.recipient, "a queued message is just cancelled")
+        assertEquals(emptyList(), nothingLeft.events)
+    }
+
+    @Test
+    fun deleteForEveryoneSplitsMoreThan32TargetsIntoSeveralEvents() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        val ids = (1..40).map { n -> ByteArray(16) { if (it == 0) n.toByte() else 1 } }
+        ids.forEach { messages.insertOutgoing(NewOutgoing(it, chat, peer, "m", 10, 999, MessageStatus.SENDING)); messages.markInFlight(it, 1) }
+        var next = 100
+        val sizes = mutableListOf<Int>()
+
+        val result = messages.deleteForEveryone(OwnDelete(ids, 20, 999) { id(next++) }) { _, targets -> sizes += targets.size; byteArrayOf(9) }
+
+        assertIs<DeleteResult.Committed>(result)
+        assertEquals(40, result.deleted)
+        assertEquals(listOf(32, 8), sizes)
+        assertEquals(listOf(id(100), id(101)).asLists(), result.events.asLists())
+    }
+
+    @Test
+    fun aPeersDeleteRemovesOnlyItsOwnMessagesAndKeepsThemFromComingBack() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        val stranger = ByteArray(8) { 9 }
+        val strangerChat = chats.ensurePrivateChat(stranger, 1)
+        assertTrue(messages.insertIncoming(NewIncomingFrom(peer, chat, 1)))
+        messages.insertOutgoing(NewOutgoing(id(2), chat, peer, "mine", 10, 999, MessageStatus.SENDING))
+        messages.setOwnReactions(OwnReactions(id(20), id(1), listOf("👍"), 100, 999)) { byteArrayOf(4) }
+
+        val result = messages.applyPeerDelete(PeerDelete(id(50), peer, listOf(id(1), id(2), id(3)), receivedAtMs = 30))
+
+        assertEquals(1, result.deleted, "this phone's own message stays")
+        assertEquals(listOf(id(20)).asLists(), result.cancelled.asLists(), "no point sending a reaction to a deleted message")
+        assertEquals(listOf("mine"), messages.messages(chat).first().map { it.body })
+        assertTrue(id(50).toList() in messages.pendingAcks(peer).map { it.toList() }, "the DELETE is acked")
+
+        assertFalse(messages.insertIncoming(NewIncomingFrom(peer, chat, 3)), "deleted before it arrived")
+        assertFalse(messages.insertIncoming(NewIncomingFrom(peer, chat, 1)), "a resend of a deleted message")
+        assertEquals(listOf("mine"), messages.messages(chat).first().map { it.body })
+        assertTrue(id(3).toList() in messages.pendingAcks(peer).map { it.toList() }, "acked so the sender stops")
+        assertTrue(messages.insertIncoming(NewIncomingFrom(stranger, strangerChat, 3)), "a delete names only its sender's messages")
+
+        messages.applyPeerDelete(PeerDelete(id(51), stranger, listOf(id(2)), receivedAtMs = 31))
+        assertEquals(listOf("mine"), messages.messages(chat).first().map { it.body })
+    }
+
+    @Test
+    fun deleteOnThisPhoneCancelsOwnSendsAndRemembersPeersMessagesUntilPurged() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        messages.insertIncoming(NewIncomingFrom(peer, chat, 1))
+        messages.insertOutgoing(NewOutgoing(id(2), chat, peer, "mine", 10, 999, MessageStatus.QUEUED))
+
+        val result = messages.deleteOnThisPhone(listOf(id(1), id(2)), nowMs = 100)
+
+        assertIs<DeleteResult.Committed>(result)
+        assertEquals(2, result.deleted)
+        assertEquals(null, result.recipient)
+        assertEquals(emptyList(), result.events)
+        assertEquals(listOf(id(2)).asLists(), result.cancelled.asLists())
+        assertEquals(emptyList(), messages.openOutbox())
+        assertFalse(messages.insertIncoming(NewIncomingFrom(peer, chat, 1)), "the peer resent it")
+
+        messages.purgeDeleted(beforeMs = 101)
+        assertTrue(messages.insertIncoming(NewIncomingFrom(peer, chat, 1)), "forgotten after the purge")
     }
 }

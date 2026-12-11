@@ -58,3 +58,12 @@ UPDATE message SET status = ? WHERE message_id = ? AND sender IS NULL AND status
 
 setDelivered:
 UPDATE message SET status = 'DELIVERED', delivered_at = ? WHERE message_id = ? AND sender IS NULL AND status <> 'DELIVERED';
+
+-- A message to delete: who wrote it (null: this phone), its chat's peer and its Outbox entry if it has one.
+messageForDelete:
+SELECT m.message_id, m.sender, m.chat_id, c.peer_id, o.state AS outbox_state, o.attempts AS outbox_attempts
+FROM message m JOIN chat c ON c.chat_id = m.chat_id LEFT JOIN outbox o ON o.message_id = m.message_id
+WHERE m.message_id = ?;
+
+deleteMessage:
+DELETE FROM message WHERE message_id = ?;

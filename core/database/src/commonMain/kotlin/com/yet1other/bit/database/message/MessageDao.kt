@@ -87,6 +87,45 @@ class PeerReactions(
 )
 
 /**
+ * Delete for everyone: this phone's own messages in one private chat. [newEventId] gives the id of each DELETE event
+ * queued (one per [MAX_DELETE_TARGETS] targets).
+ */
+class OwnDelete(
+    val targets: List<ByteArray>,
+    val nowMs: Long,
+    val expiresAtMs: Long,
+    val newEventId: () -> ByteArray,
+)
+
+/** Targets per DELETE event (the inner payload's limit). */
+const val MAX_DELETE_TARGETS = 32
+
+sealed interface DeleteResult {
+    /**
+     * [deleted] message rows were removed. [cancelled]: Outbox entries closed by the delete (the messages' own
+     * entries and this phone's reaction events on them) that were still open; delivery must drop them. [events]: the
+     * DELETE events queued for [recipient], none when nothing had left this phone.
+     */
+    class Committed(
+        val deleted: Int,
+        val cancelled: List<ByteArray>,
+        val recipient: ByteArray? = null,
+        val events: List<ByteArray> = emptyList(),
+    ) : DeleteResult
+
+    /** Delete for everyone named a message that is not this phone's own, or messages of more than one chat. */
+    data object NotOwn : DeleteResult
+}
+
+/** A peer's DELETE, as received. */
+class PeerDelete(
+    val eventId: ByteArray,
+    val sender: ByteArray,
+    val targets: List<ByteArray>,
+    val receivedAtMs: Long,
+)
+
+/**
  * Messages, the Outbox and owed acks. Every write that the crash table of architecture §8.3 names is one
  * transaction here: message + Outbox entry, message + pending ack, Outbox state + message status.
  */
@@ -139,6 +178,30 @@ interface MessageDao {
      * whether it was used.
      */
     suspend fun applyPeerReactions(set: PeerReactions): Boolean
+
+    /**
+     * Deletes this phone's own messages on both phones, atomically: the rows and their reactions go, open Outbox
+     * entries close, and DELETE events naming every target that may have left this phone are queued. [encode]
+     * builds an event's payload from its id and targets (at most [MAX_DELETE_TARGETS]). A target already gone is
+     * skipped.
+     */
+    suspend fun deleteForEveryone(delete: OwnDelete, encode: (eventId: ByteArray, targets: List<ByteArray>) -> ByteArray): DeleteResult
+
+    /**
+     * Deletes messages on this phone only. An own message's open Outbox entry closes (it is not sent); a peer's
+     * message is remembered so a resend of it is not shown again. Never queues an event.
+     */
+    suspend fun deleteOnThisPhone(messageIds: List<ByteArray>, nowMs: Long): DeleteResult
+
+    /**
+     * A peer's DELETE, atomically with the ack it is owed. Only messages that peer wrote are removed; every target
+     * is remembered as deleted, so one that arrives later is acked and not shown. [DeleteResult.Committed.cancelled]
+     * holds this phone's reaction events on them that were still open.
+     */
+    suspend fun applyPeerDelete(delete: PeerDelete): DeleteResult.Committed
+
+    /** Forgets deletions made before [beforeMs]. */
+    suspend fun purgeDeleted(beforeMs: Long)
 }
 
 @Inject
@@ -150,6 +213,7 @@ internal class DefaultMessageDao(
     private val messages get() = database.messageQueries
     private val outbox get() = database.outboxQueries
     private val reactions get() = database.reactionQueries
+    private val deleted get() = database.deletedMessageQueries
 
     override fun messages(chatId: Long): Flow<List<MessagesOfChat>> =
         messages.messagesOfChat(chatId).asFlow().mapToList(dispatchers.io)
@@ -177,6 +241,8 @@ internal class DefaultMessageDao(
         database.transactionWithResult {
             outbox.insertPendingAck(message.messageId, message.sender, message.receivedAtMs)
             if (messages.countById(message.messageId).awaitAsOne() > 0) return@transactionWithResult false
+            // Deleted by its sender before it got here, or deleted here and resent: acked, not shown.
+            if (deleted.countTombstones(message.messageId, message.sender).awaitAsOne() > 0) return@transactionWithResult false
             // §6.3: min(sent_at, received_at), never before an earlier message of the same sender.
             val previous = messages.maxSortKeyBefore(message.chatId, message.sender, message.senderSeq)
                 .awaitAsOneOrNull()?.max_key ?: Long.MIN_VALUE
@@ -280,6 +346,68 @@ internal class DefaultMessageDao(
         }
     }
 
+    override suspend fun deleteForEveryone(delete: OwnDelete, encode: (eventId: ByteArray, targets: List<ByteArray>) -> ByteArray): DeleteResult =
+        withContext(dispatchers.io) {
+            database.transactionWithResult {
+                val rows = delete.targets.mapNotNull { messages.messageForDelete(it).awaitAsOneOrNull() }
+                if (rows.any { it.sender != null } || rows.map { it.chat_id }.distinct().size > 1) {
+                    return@transactionWithResult DeleteResult.NotOwn
+                }
+                val recipient = rows.firstOrNull()?.peer_id
+                // Never written to a link: it cannot be on the peer's phone, so it needs no DELETE.
+                val left = rows.filter { it.outbox_state == null || it.outbox_state == "DONE" || (it.outbox_attempts ?: 0) > 0 }
+                val cancelled = rows.flatMap { remove(it.message_id) }
+                val events = if (recipient == null) emptyList() else left.chunked(MAX_DELETE_TARGETS).map { chunk ->
+                    val event = delete.newEventId()
+                    outbox.insertEvent(event, recipient, KIND_DELETE, delete.expiresAtMs, encode(event, chunk.map { it.message_id }))
+                    event
+                }
+                DeleteResult.Committed(rows.size, cancelled, recipient.takeIf { events.isNotEmpty() }, events)
+            }
+        }
+
+    override suspend fun deleteOnThisPhone(messageIds: List<ByteArray>, nowMs: Long): DeleteResult =
+        withContext(dispatchers.io) {
+            database.transactionWithResult {
+                val rows = messageIds.mapNotNull { messages.messageForDelete(it).awaitAsOneOrNull() }
+                rows.forEach { row -> row.sender?.let { deleted.insertTombstone(row.message_id, it, nowMs) } }
+                DeleteResult.Committed(rows.size, rows.flatMap { remove(it.message_id) })
+            }
+        }
+
+    override suspend fun applyPeerDelete(delete: PeerDelete): DeleteResult.Committed = withContext(dispatchers.io) {
+        database.transactionWithResult {
+            outbox.insertPendingAck(delete.eventId, delete.sender, delete.receivedAtMs)
+            var count = 0
+            val cancelled = mutableListOf<ByteArray>()
+            for (target in delete.targets) {
+                deleted.insertTombstone(target, delete.sender, delete.receivedAtMs)
+                val row = messages.messageForDelete(target).awaitAsOneOrNull() ?: continue
+                // Only the sender's own message, and only in its chat with that sender.
+                if (row.sender?.contentEquals(delete.sender) != true || row.peer_id?.contentEquals(delete.sender) != true) continue
+                cancelled += remove(target)
+                count++
+            }
+            DeleteResult.Committed(count, cancelled)
+        }
+    }
+
+    override suspend fun purgeDeleted(beforeMs: Long) = withContext(dispatchers.io) {
+        deleted.purgeTombstones(beforeMs)
+        Unit
+    }
+
+    /** Removes one message, its reactions and its open Outbox entries; returns the entries it closed. */
+    private suspend fun remove(messageId: ByteArray): List<ByteArray> {
+        val entries = listOfNotNull(messageId, reactions.ownEventOf(messageId).awaitAsOneOrNull())
+        val open = entries.filter { (outbox.stateOf(it).awaitAsOneOrNull() ?: "DONE") != "DONE" }
+        open.forEach { outbox.markDone(it) }
+        reactions.deleteReactionsOfMessage(messageId)
+        reactions.deleteSetsOfMessage(messageId)
+        messages.deleteMessage(messageId)
+        return open
+    }
+
     private suspend fun current(target: ByteArray, reactor: ByteArray): List<String> =
         reactions.reactionsOf(target, reactor).awaitAsList()
 
@@ -291,5 +419,6 @@ internal class DefaultMessageDao(
 
     private companion object {
         const val KIND_REACTION = "REACTION"
+        const val KIND_DELETE = "DELETE"
     }
 }

@@ -52,3 +52,13 @@ ORDER BY r.message_id, length(r.reactor) = 0 DESC, r.reactor, r.position;
 
 reactionsOf:
 SELECT emoji FROM reaction WHERE message_id = ? AND reactor = ? ORDER BY position;
+
+-- This phone's reaction event on a message, to close its Outbox entry when the message is deleted.
+ownEventOf:
+SELECT event_id FROM reaction_set WHERE message_id = ? AND length(reactor) = 0;
+
+deleteReactionsOfMessage:
+DELETE FROM reaction WHERE message_id = ?;
+
+deleteSetsOfMessage:
+DELETE FROM reaction_set WHERE message_id = ?;
