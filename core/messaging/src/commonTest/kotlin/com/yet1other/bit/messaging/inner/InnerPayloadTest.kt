@@ -149,11 +149,44 @@ class InnerPayloadTest {
     @Test
     fun randomBytesNeverThrow() {
         val random = Random(5)
-        repeat(20_000) {
-            val bytes = random.nextBytes(random.nextInt(0, 60))
-            if (bytes.isNotEmpty()) bytes[0] = (1 + random.nextInt(2)).toByte()
-            InnerPayload.decode(bytes)
+        val codes = listOf(0x01, 0x02, 0x03, 0x04, 0x09, 0x0A)
+        repeat(30_000) {
+            val bytes = random.nextBytes(random.nextInt(0, 301))
+            if (bytes.isNotEmpty()) bytes[0] = codes[random.nextInt(codes.size)].toByte()
+            roundTripIfDecoded(bytes)
         }
+    }
+
+    @Test
+    fun damagedPayloadsOfEveryCodeNeverThrow() {
+        val random = Random(6)
+        val other = MessageId(9, 9)
+        val valid = listOf(
+            InnerPayload.PrivateMessage(id, 3, 0x0102, "hi ".repeat(60), replyTo = other, readUpTo = other),
+            InnerPayload.DeliveryAck(List(32) { MessageId(it.toLong(), 1) }, readUpTo = other),
+            InnerPayload.Read(id),
+            InnerPayload.Reactions(id, other, 7, listOf("👍", "🔥", "👨‍👩‍👧", "🇬🇪", "1️⃣")),
+            InnerPayload.Delete(id, List(32) { MessageId(it.toLong(), 2) }),
+            InnerPayload.Typing(true),
+        ).map(InnerPayload::encode)
+        assertEquals(listOf(0x01, 0x02, 0x03, 0x04, 0x09, 0x0A), valid.map { it[0].toInt() })
+        for (bytes in valid) {
+            for (cut in 0..bytes.size) roundTripIfDecoded(bytes.copyOf(cut))
+            repeat(3_000) {
+                val damaged = bytes.copyOf()
+                repeat(1 + random.nextInt(4)) {
+                    val at = 1 + random.nextInt(damaged.size - 1)
+                    damaged[at] = random.nextInt(256).toByte()
+                }
+                roundTripIfDecoded(if (random.nextBoolean()) damaged else damaged + random.nextBytes(random.nextInt(1, 301)))
+            }
+        }
+    }
+
+    /** Whatever decodes is a value the encoder takes back (no invariant broken by a hostile peer). */
+    private fun roundTripIfDecoded(bytes: ByteArray) {
+        val decoded = InnerPayload.decode(bytes)
+        if (decoded is Decoded.Ok) InnerPayload.encode(decoded.value)
     }
 
     @Test
