@@ -162,6 +162,13 @@ class MessageDaoTest {
             """.trimIndent(),
             0,
         )
+        old.execute(
+            null,
+            "CREATE TABLE chat (chat_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, " +
+                "peer_id BLOB UNIQUE, unread INTEGER NOT NULL DEFAULT 0, last_activity INTEGER NOT NULL)",
+            0,
+        )
+        old.execute(null, "INSERT INTO chat VALUES (1, 'PRIVATE', X'07', 0, 10)", 0)
         old.execute(null, "CREATE INDEX outbox_state ON outbox(state, next_attempt_at)", 0)
         old.execute(null, "CREATE INDEX outbox_recipient ON outbox(recipient, state)", 0)
         old.execute(null, "INSERT INTO message VALUES (X'01', 1, NULL, 1, 10, NULL, 10, 'TEXT', 'old', 'SENT', NULL, NULL)", 0)
@@ -198,6 +205,10 @@ class MessageDaoTest {
         assertEquals(2, migrated.outboxQueries.openEntries().executeAsList().size)
         migrated.deletedMessageQueries.insertTombstone(id(2), peer, 5)
         assertEquals(1, migrated.deletedMessageQueries.countTombstones(id(2), peer).executeAsOne())
+        // Schema 5: the chat keeps its row and owes no read mark; the message has no read time.
+        assertEquals(null, migrated.chatQueries.owedReadMark(byteArrayOf(7)).executeAsOneOrNull())
+        assertEquals(1, migrated.chatQueries.setReadMark(id(3), 1))
+        assertContentEquals(id(3), migrated.chatQueries.owedReadMark(byteArrayOf(7)).executeAsOne())
     }
 
     @Test
@@ -392,5 +403,57 @@ class MessageDaoTest {
 
         messages.purgeDeleted(beforeMs = 101)
         assertTrue(messages.insertIncoming(NewIncomingFrom(peer, chat, 1)), "forgotten after the purge")
+    }
+
+    @Test
+    fun readingAChatOwesTheNewestPeerMessageUntilAPacketCarryingItIsAcked() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        assertEquals(null, messages.markChatRead(chat), "nothing from the peer yet")
+        messages.insertOutgoing(NewOutgoing(id(1), chat, peer, "mine", 5, 999, MessageStatus.SENDING))
+        assertEquals(null, messages.markChatRead(chat), "own messages are no mark")
+        messages.insertIncoming(NewIncoming(id(2), chat, peer, 1, 10, 10, "a", 0))
+        messages.insertIncoming(NewIncoming(id(3), chat, peer, 2, 11, 11, "b", 0))
+
+        assertContentEquals(peer, messages.markChatRead(chat))
+        assertContentEquals(id(3), messages.owedReadMark(peer))
+        assertEquals(null, messages.markChatRead(chat), "the same mark again changes nothing")
+
+        messages.insertIncoming(NewIncoming(id(4), chat, peer, 3, 12, 12, "c", 0))
+        messages.readMarkSent(peer, id(3))
+        assertEquals(null, messages.owedReadMark(peer))
+        assertContentEquals(peer, messages.markChatRead(chat))
+        messages.readMarkSent(peer, id(3))
+        assertContentEquals(id(4), messages.owedReadMark(peer), "a newer mark set meanwhile stays owed")
+        messages.readMarkSent(peer, id(4))
+        assertEquals(null, messages.owedReadMark(peer))
+    }
+
+    @Test
+    fun aPeersReadMarkReadsTheMarkedMessageAndTheDeliveredOnesBeforeIt() = runTest {
+        val (chats, messages) = daos()
+        val chat = chats.ensurePrivateChat(peer, 1)
+        val stranger = ByteArray(8) { 9 }
+        listOf(1, 2, 3, 4).forEach {
+            messages.insertOutgoing(NewOutgoing(id(it), chat, peer, "m$it", 10L + it, 999, MessageStatus.SENDING))
+        }
+        messages.markDelivered(id(1), 20)
+        messages.markSent(id(2)) // not confirmed: it may not have arrived
+
+        assertEquals(0, messages.applyPeerRead(stranger, id(3), 30), "only the chat's own peer reads it")
+        assertEquals(0, messages.applyPeerRead(peer, id(9), 30), "unknown mark")
+        assertEquals(2, messages.applyPeerRead(peer, id(3), 30))
+        assertEquals(listOf("READ", "SENT", "READ", "SENDING"), messages.messages(chat).first().map { it.status })
+
+        // The ack of the marked message comes after the mark: it stays READ, the delivery time is kept.
+        messages.markDelivered(id(3), 31)
+        messages.markPending(id(3), MessageStatus.QUEUED)
+        val third = messages.messages(chat).first()[2]
+        assertEquals("READ" to 31L, third.status to third.delivered_at)
+        assertEquals(
+            listOf(id(2), id(4)).map { it.toList() },
+            messages.openOutbox().map { it.message_id.toList() },
+            "a read mark closes no entry by itself",
+        )
     }
 }

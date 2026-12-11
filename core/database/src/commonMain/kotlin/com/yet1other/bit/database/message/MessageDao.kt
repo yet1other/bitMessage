@@ -22,6 +22,9 @@ object MessageStatus {
     const val SENDING = "SENDING"
     const val SENT = "SENT"
     const val DELIVERED = "DELIVERED"
+
+    /** The peer's read mark reached it (schema 5). Never goes back. */
+    const val READ = "READ"
     const val RECEIVED = "RECEIVED"
 }
 
@@ -202,6 +205,24 @@ interface MessageDao {
 
     /** Forgets deletions made before [beforeMs]. */
     suspend fun purgeDeleted(beforeMs: Long)
+
+    /**
+     * The chat is on screen: its newest message from the peer becomes the read mark, owed to the peer until a
+     * packet carrying it is hop-acked. Returns the peer when a new mark is owed, null when nothing changed.
+     */
+    suspend fun markChatRead(chatId: Long): ByteArray?
+
+    /** The read mark still owed to [peer], or null. */
+    suspend fun owedReadMark(peer: ByteArray): ByteArray?
+
+    /** A packet carrying [mark] to [peer] was hop-acked: the mark is no longer owed, unless a newer one was set. */
+    suspend fun readMarkSent(peer: ByteArray, mark: ByteArray)
+
+    /**
+     * [peer] read up to [mark], an own message in its private chat: it and the delivered own messages sent before
+     * it become READ. Returns how many changed; 0 for a mark that is not such a message.
+     */
+    suspend fun applyPeerRead(peer: ByteArray, mark: ByteArray, atMs: Long): Long
 }
 
 @Inject
@@ -214,6 +235,7 @@ internal class DefaultMessageDao(
     private val outbox get() = database.outboxQueries
     private val reactions get() = database.reactionQueries
     private val deleted get() = database.deletedMessageQueries
+    private val chats get() = database.chatQueries
 
     override fun messages(chatId: Long): Flow<List<MessagesOfChat>> =
         messages.messagesOfChat(chatId).asFlow().mapToList(dispatchers.io)
@@ -395,6 +417,30 @@ internal class DefaultMessageDao(
     override suspend fun purgeDeleted(beforeMs: Long) = withContext(dispatchers.io) {
         deleted.purgeTombstones(beforeMs)
         Unit
+    }
+
+    override suspend fun markChatRead(chatId: Long): ByteArray? = withContext(dispatchers.io) {
+        database.transactionWithResult {
+            val mark = chats.newestFromPeer(chatId).awaitAsOneOrNull() ?: return@transactionWithResult null
+            if (chats.setReadMark(mark = mark, chat_id = chatId) == 0L) return@transactionWithResult null
+            chats.peerOfChat(chatId).awaitAsOneOrNull()?.peer_id
+        }
+    }
+
+    override suspend fun owedReadMark(peer: ByteArray): ByteArray? = withContext(dispatchers.io) {
+        chats.owedReadMark(peer).awaitAsOneOrNull()
+    }
+
+    override suspend fun readMarkSent(peer: ByteArray, mark: ByteArray) = withContext(dispatchers.io) {
+        chats.readMarkSent(peer, mark)
+        Unit
+    }
+
+    override suspend fun applyPeerRead(peer: ByteArray, mark: ByteArray, atMs: Long): Long = withContext(dispatchers.io) {
+        database.transactionWithResult {
+            val own = messages.ownMessageForRead(mark, peer).awaitAsOneOrNull() ?: return@transactionWithResult 0L
+            messages.markReadUpTo(at = atMs, chat_id = own.chat_id, mark = mark, seq = own.sender_seq)
+        }
     }
 
     /** Removes one message, its reactions and its open Outbox entries; returns the entries it closed. */
