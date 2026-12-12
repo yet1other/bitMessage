@@ -43,10 +43,15 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * The router: directed packets (M1) and signed broadcasts over direct links (M3 phase 1, no relay yet). One
- * coroutine in [scope] consumes the inbound frames, so the seen-set, the fragment assembler and the announced keys
- * are confined to it (they are never shared or published). [sendDirected] and [broadcast] run on the caller's
- * coroutine and touch only immutable snapshots, the signer and the link manager's non-blocking send.
+ * The router: directed packets (M1) and signed broadcasts over direct links (M3 phase 1, no relay yet).
+ *
+ * **[scope] must run one coroutine at a time** (a serial dispatcher, e.g. `Dispatchers.Default.limitedParallelism(1)`,
+ * as `DefaultMessaging` gives it). Several coroutines in it touch the same plain maps: the inbound collector (seen-sets,
+ * fragment assembler, announce cache, held messages), the link and ANNOUNCE_REQUEST collectors, the hold timers and the
+ * hop-ack flushes. They are safe only because the scope serialises them. On a multi-threaded scope these maps race:
+ * silent corruption on the JVM, a `ConcurrentModificationException` on Kotlin/Native (review 1.2, R6).
+ * [sendDirected], [broadcast], [setAnnounce] and [announceOn] run on the caller's coroutine and touch only immutable
+ * snapshots, the signer, a `MutableStateFlow` and the link manager's non-blocking send.
  */
 class DefaultMeshRouter(
     private val self: PeerId,
@@ -61,6 +66,8 @@ class DefaultMeshRouter(
     private val verifier: PacketVerifier? = null,
     /** The protocol side's announce decision (ADR-033 §3); null = every broadcast is dropped unverified. */
     private val gate: AnnounceGate? = null,
+    /** The dedup set of signed broadcasts; tests pass a small one. */
+    private val broadcastSeen: BroadcastSeenSet = BroadcastSeenSet(),
 ) : MeshRouter {
 
     init {
@@ -68,7 +75,6 @@ class DefaultMeshRouter(
     }
 
     private val seen = SeenSet()
-    private val broadcastSeen = BroadcastSeenSet()
     private val assembler = FragmentAssembler()
     private val receivedFlow = MutableSharedFlow<ReceivedPacket>(extraBufferCapacity = 64)
     private val broadcastFlow = MutableSharedFlow<ReceivedBroadcast>(extraBufferCapacity = 64)
@@ -82,6 +88,11 @@ class DefaultMeshRouter(
     /** Live messages waiting for their sender's announce (ADR-033 §6), and their count. Router coroutine only. */
     private val held = LinkedHashMap<PeerId, MutableList<Held>>()
     private var heldCount = 0
+    /**
+     * (sender, link) pairs asked for an announce in the last [AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS], in time order,
+     * at most [MAX_ASKED]. Kept apart from [held] so a full hold still asks a new link once (review 1.2, S3).
+     */
+    private val asked = LinkedHashMap<Pair<PeerId, LinkId>, Long>()
 
     /** When we last answered an ANNOUNCE_REQUEST, per link (ADR-033 §7). Router coroutine only. */
     private val lastAnswer = HashMap<LinkId, Long>()
@@ -115,11 +126,13 @@ class DefaultMeshRouter(
         scope.launch { links.inbound.collect { onFrame(it) } }
         scope.launch {
             // A link change re-evaluates the pinned announces. A neighbour whose link just went down was in range
-            // until now, so its 24 h start here.
+            // until now, so its 24 h start here, and its broadcast entries move to the shared pool (review 1.2, S2).
             var before = emptySet<PeerId>()
             links.links.collect { ready ->
                 val now = ready.values.mapTo(HashSet()) { it.neighborHint }
-                announced.refresh(clock.nowMs(), ::inRange, wasInRange = before - now)
+                val left = before - now
+                announced.refresh(clock.nowMs(), ::inRange, wasInRange = left)
+                broadcastSeen.leftRange(left.filterTo(HashSet()) { !inRange(it) })
                 before = now
                 lastAnswer.keys.retainAll(ready.keys)
             }
@@ -275,9 +288,10 @@ class DefaultMeshRouter(
     }
 
     /**
-     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, room in the broadcast seen-set, signature,
-     * then the record ([BroadcastSeenSet]: kept 30 min, never evicted early, a budget per sender). The pair
-     * enters the seen-set only once the packet verified, so a forged copy that arrives first (a tampered relay copy,
+     * A broadcast (no recipient). Order: type, our own echo, dedup lookup, evicted-sender mark, room in the broadcast
+     * seen-set (or someone to evict), signature, then the record ([BroadcastSeenSet]: kept 30 min, a budget per
+     * sender, whole senders evicted only with a mark that keeps their replays out). The pair enters the seen-set,
+     * and anyone is evicted for it, only once the packet verified, so a forged copy that arrives first (a tampered relay copy,
      * phase 3) cannot make the genuine packet with the same id a duplicate. A duplicate is dropped before any
      * signature check.
      */
@@ -291,9 +305,16 @@ class DefaultMeshRouter(
             count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             return
         }
-        if (!broadcastSeen.hasRoom(packet.sender, now)) {
-            // Full, or this sender used its budget: refusing is safe, evicting would let a replay through.
-            count { copy(broadcastBudgetDrops = broadcastBudgetDrops + 1) }
+        if (broadcastSeen.evictedReplay(packet.sender, packet.timestampMs, now)) {
+            // Its sender was evicted, and this packet is no newer than the last one we had from it: maybe a replay.
+            count { copy(evictedReplayDrops = evictedReplayDrops + 1) }
+            return
+        }
+        val near = inRange(packet.sender)
+        if (!broadcastSeen.canMakeRoom(packet.sender, near, now, ::isKnownPeer)) {
+            // No room and nobody to evict, or this sender used its budget: refused. The eviction itself waits until
+            // the packet verified ([admit]), so a forged packet evicts nobody.
+            budgetDrop(near, now)
             return
         }
         val signature = packet.signature
@@ -308,10 +329,10 @@ class DefaultMeshRouter(
             return
         }
         if (packet.type == PacketType.Announce) {
-            onAnnounce(packet, signature, ingress, now, verifier, gate)
+            onAnnounce(packet, signature, ingress, now, near, verifier, gate)
         } else {
             val author = announced[packet.sender]
-            if (author == null) hold(packet, ingress) else deliverLive(packet, signature, ingress, author, now, verifier)
+            if (author == null) hold(packet, ingress, now) else deliverLive(packet, signature, ingress, author, now, near, verifier)
         }
     }
 
@@ -320,6 +341,7 @@ class DefaultMeshRouter(
         signature: ByteArray,
         ingress: LinkId,
         now: Long,
+        near: Boolean,
         verifier: PacketVerifier,
         gate: AnnounceGate,
     ) {
@@ -338,8 +360,12 @@ class DefaultMeshRouter(
             return count { copy(badSignatureDrops = badSignatureDrops + 1) }
         }
         if (known != null && announce.announceSeq <= known.announceSeq) {
-            // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate.
-            broadcastSeen.record(packet.sender, packet.packetId, now)
+            // ADR-033 §2: the highest sequence per sender wins. Recorded, so the same packet is a duplicate, but only if
+            // there is room: an announce that changes nothing evicts nobody (re-review 5, U3). Refused, it costs one
+            // more verify if it comes again.
+            if (broadcastSeen.hasRoom(packet.sender, near, now)) {
+                broadcastSeen.record(packet.sender, packet.packetId, near, now, packet.timestampMs)
+            }
             return if (announce.announceSeq == known.announceSeq) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
             } else {
@@ -349,19 +375,24 @@ class DefaultMeshRouter(
         if (!gate.accept(packet.sender, announce.noiseStaticKey, announce.signingKey)) {
             return count { copy(badSignatureDrops = badSignatureDrops + 1) }
         }
-        announced.put(packet.sender, announce, inRange(packet.sender), now)
-        announced.refresh(now, ::inRange)
-        deliver(packet, now, ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce))
+        // Pinned here when the sender is in range now; the full re-evaluation runs on link changes only (review R7).
+        announced.put(packet.sender, announce, near, now, ::inRange)
+        deliver(packet, now, near, ReceivedBroadcast.AnnounceReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, announce))
         // ADR-033 §6: live messages held for this sender are checked with the key just accepted.
         val waiting = held.remove(packet.sender) ?: return
         heldCount -= waiting.size
         for (h in waiting) {
+            // The range now, once per held packet: the emit before it (the announce's, or the previous held
+            // packet's) can suspend, and the sender's last link can go meanwhile (review 1.2, T3).
+            val nearNow = inRange(packet.sender)
             if (broadcastSeen.contains(h.packet.sender, h.packet.packetId, now)) {
                 count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
-            } else if (!broadcastSeen.hasRoom(h.packet.sender, now)) {
-                count { copy(broadcastBudgetDrops = broadcastBudgetDrops + 1) }
+            } else if (broadcastSeen.evictedReplay(h.packet.sender, h.packet.timestampMs, now)) {
+                count { copy(evictedReplayDrops = evictedReplayDrops + 1) }
+            } else if (!broadcastSeen.canMakeRoom(h.packet.sender, nearNow, now, ::isKnownPeer)) {
+                budgetDrop(nearNow, now)
             } else {
-                deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, verifier)
+                deliverLive(h.packet, h.packet.signature!!, h.ingress, announce, now, nearNow, verifier)
             }
         }
     }
@@ -372,6 +403,7 @@ class DefaultMeshRouter(
         ingress: LinkId,
         author: Announce,
         now: Long,
+        near: Boolean,
         verifier: PacketVerifier,
     ) {
         if (!verifier.verify(author.signingKey, PacketCodec.signedBytes(packet), signature)) {
@@ -381,11 +413,39 @@ class DefaultMeshRouter(
             is Decoded.Ok -> decoded.value
             is Decoded.Malformed -> return count { copy(malformedDrops = malformedDrops + 1) }
         }
-        deliver(packet, now, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
+        deliver(packet, now, near, ReceivedBroadcast.LiveReceived(packet.sender, packet.packetId, packet.hops, ingress, packet.timestampMs, message, author))
     }
 
-    private suspend fun deliver(packet: MeshPacket, now: Long, received: ReceivedBroadcast) {
-        broadcastSeen.record(packet.sender, packet.packetId, now)
+    /**
+     * Records a verified broadcast, evicting whole senders if a pool or the set is full ([BroadcastSeenSet.makeRoom]):
+     * the newest first-seen first, never [isKnownPeer]. False (counted) when there is still no room.
+     */
+    private fun admit(packet: MeshPacket, near: Boolean, now: Long): Boolean {
+        val evicted = broadcastSeen.makeRoom(packet.sender, near, now, ::isKnownPeer)
+        if (evicted == BroadcastSeenSet.NO_ROOM) {
+            budgetDrop(near, now)
+            return false
+        }
+        if (evicted > 0) count { copy(broadcastSendersEvicted = broadcastSendersEvicted + evicted) }
+        broadcastSeen.record(packet.sender, packet.packetId, near, now, packet.timestampMs)
+        return true
+    }
+
+    /** Never evicted from the broadcast seen-set ([AnnounceGate.isKnownPeer]). */
+    private fun isKnownPeer(peer: PeerId): Boolean = gate?.isKnownPeer(peer) == true
+
+    private fun budgetDrop(inRange: Boolean, now: Long) {
+        val full = broadcastSeen.isFull(now)
+        count {
+            if (full) copy(broadcastSetFullDrops = broadcastSetFullDrops + 1)
+            else if (inRange) copy(broadcastBudgetDropsInRange = broadcastBudgetDropsInRange + 1)
+            else copy(broadcastBudgetDrops = broadcastBudgetDrops + 1)
+        }
+    }
+
+    /** [near]: the sender was in range when the packet was received, computed once per packet (review 1.2, S2). */
+    private suspend fun deliver(packet: MeshPacket, now: Long, near: Boolean, received: ReceivedBroadcast) {
+        if (!admit(packet, near, now)) return
         count { copy(packetsIn = packetsIn + 1) }
         // M3 phase 1: no relay. A verified broadcast is delivered here and goes no further; this is the one place
         // phase 3 forwards it (hops + 1 while hops < initial TTL, ADR-020 suppression and TTL clamp).
@@ -395,22 +455,28 @@ class DefaultMeshRouter(
     /**
      * ADR-033 §6: a LIVE_MESSAGE from a sender with no accepted announce waits [AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS]
      * (at most [AnnounceTiming.MAX_HELD] in all, [AnnounceTiming.MAX_HELD_PER_SENDER] per sender) and we ask the
-     * link it came on for the announce. It changes no state until verified: not recorded, not counted as received.
+     * link it came on for the announce (once per sender and link). It changes no state until verified: not recorded,
+     * not counted as received.
      */
-    private fun hold(packet: MeshPacket, ingress: LinkId) {
+    private fun hold(packet: MeshPacket, ingress: LinkId, now: Long) {
         val waiting = held[packet.sender]
-        if (waiting != null && waiting.any { it.packet.packetId == packet.packetId }) {
+        // The same packet: every signed byte and the signature equal (hops may differ). A forged copy (same id, other
+        // bytes or another signature) held first must not make the genuine one a duplicate (review 1.2 R1): the
+        // signature is checked only once the announce comes.
+        if (waiting != null && waiting.any { it.samePacket(packet) }) {
             return count { copy(broadcastDedupDrops = broadcastDedupDrops + 1) }
         }
+        // One request per (sender, link) per hold time: the first copy may have come from a forger that never answers
+        // (R1). Sent before the cap check (S3): with the hold full of forged copies, the sender's own link is still
+        // asked, so the loss lasts one request's round trip, not until the sender's next scheduled announce.
+        askOnce(packet.sender, ingress, now)
         if (heldCount >= AnnounceTiming.MAX_HELD || (waiting?.size ?: 0) >= AnnounceTiming.MAX_HELD_PER_SENDER) {
+            // Over the cap the message is lost (Live has no retry); only the held ones wait for the announce.
             return count { copy(unknownSignerDrops = unknownSignerDrops + 1) }
         }
         val entry = Held(packet, ingress)
         held.getOrPut(packet.sender) { mutableListOf() } += entry
         heldCount++
-        if (waiting == null && links.sendAnnounceRequest(ingress, packet.sender) == SendResult.Queued) {
-            count { copy(announceRequestsSent = announceRequestsSent + 1) }
-        }
         scope.launch {
             delay(AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS)
             val list = held[packet.sender] ?: return@launch
@@ -421,7 +487,28 @@ class DefaultMeshRouter(
         }
     }
 
-    private class Held(val packet: MeshPacket, val ingress: LinkId)
+    private fun askOnce(sender: PeerId, link: LinkId, now: Long) {
+        val iterator = asked.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.value < AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS && asked.size < MAX_ASKED) break
+            iterator.remove()
+        }
+        val key = sender to link
+        if (asked.containsKey(key)) return
+        asked[key] = now
+        if (links.sendAnnounceRequest(link, sender) == SendResult.Queued) {
+            count { copy(announceRequestsSent = announceRequestsSent + 1) }
+        }
+    }
+
+    private class Held(val packet: MeshPacket, val ingress: LinkId) {
+        private val signed = PacketCodec.signedBytes(packet)
+
+        fun samePacket(other: MeshPacket): Boolean =
+            packet.packetId == other.packetId && packet.signature.contentEquals(other.signature) &&
+                signed.contentEquals(PacketCodec.signedBytes(other))
+    }
 
     /**
      * ADR-033 §7: the neighbor on [request]'s link asks for an announce. We answer for our own `PeerId` with the
@@ -478,6 +565,9 @@ class DefaultMeshRouter(
     private inline fun count(change: MeshCounters.() -> MeshCounters) = mutableCounters.update(change)
 
     private companion object {
+        /** Recent (sender, link) announce requests remembered; past it the oldest goes and may be asked again. */
+        const val MAX_ASKED = 256
+
         /** Architecture §5.7: packets more than 15 min from local time are dropped. */
         const val MAX_SKEW_MS = 15 * 60_000L
 

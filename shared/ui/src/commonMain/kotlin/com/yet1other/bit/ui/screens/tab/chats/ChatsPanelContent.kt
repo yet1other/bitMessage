@@ -37,6 +37,7 @@ fun ChatsPanelContent(
             ChatsContent(
                 component = it.instance,
                 selected = if (twoPanes) panels.details?.instance?.id else null,
+                search = component.search,
             )
         },
         detailsChild = { ChatContent(component = it.instance.component, showBack = !twoPanes) },

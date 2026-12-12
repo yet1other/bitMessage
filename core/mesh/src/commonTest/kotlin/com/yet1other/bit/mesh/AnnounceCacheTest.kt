@@ -76,4 +76,59 @@ class AnnounceCacheTest {
         assertTrue(cache.isPinned(PeerId(1)))
         assertEquals(0, cache.othersCount)
     }
+
+    @Test
+    fun putAlonePinsASenderInRangeAndMovesItOutOfTheOthers() {
+        val cache = AnnounceCache()
+        cache.put(PeerId(1), announce(1), inRange = false, nowMs = 0)
+        assertFalse(cache.isPinned(PeerId(1)))
+
+        cache.put(PeerId(1), announce(1), inRange = true, nowMs = 1)
+
+        assertTrue(cache.isPinned(PeerId(1)))
+        assertEquals(0, cache.othersCount)
+    }
+
+    @Test
+    fun atThePinCapTheOldestPinOutOfRangeMakesRoomForANewNeighbour() {
+        val cache = AnnounceCache()
+        // 1 024 pins whose links are gone (they cycled links: connect, announce, disconnect).
+        for (n in 1..1_024) cache.put(PeerId(n.toLong()), announce(n), inRange = true, nowMs = n.toLong())
+        val neighbour = PeerId(5_000)
+        val inRangeNow: (PeerId) -> Boolean = { it == neighbour }
+
+        cache.put(neighbour, announce(5_000), inRange = true, nowMs = 2_000, inRangeNow = inRangeNow)
+        assertTrue(cache.isPinned(neighbour))
+        assertEquals(1_024, cache.pinnedCount)
+        assertFalse(cache.isPinned(PeerId(1)), "the oldest pin out of range made room")
+
+        for (n in 10_000 until 11_024) cache.put(PeerId(n.toLong()), announce(n), inRange = false, nowMs = 3_000, inRangeNow = inRangeNow)
+        assertNotNull(cache[neighbour], "1 024 throwaway announces later")
+    }
+
+    @Test
+    fun atThePinCapWithEveryPinInRangeANewPeerGoesToTheOthers() {
+        val cache = AnnounceCache(pinnedCapacity = 2)
+        cache.put(PeerId(1), announce(1), inRange = true, nowMs = 0)
+        cache.put(PeerId(2), announce(2), inRange = true, nowMs = 0)
+
+        cache.put(PeerId(3), announce(3), inRange = true, nowMs = 1, inRangeNow = { true })
+
+        assertFalse(cache.isPinned(PeerId(3)))
+        assertNotNull(cache[PeerId(3)])
+        assertEquals(2, cache.pinnedCount)
+    }
+
+    @Test
+    fun aRefreshPromotionRespectsTheCapToo() {
+        val cache = AnnounceCache(pinnedCapacity = 1)
+        cache.put(PeerId(1), announce(1), inRange = true, nowMs = 0)
+        cache.put(PeerId(2), announce(2), inRange = false, nowMs = 0)
+
+        cache.refresh(5, { it == PeerId(2) })
+
+        assertTrue(cache.isPinned(PeerId(2)))
+        assertFalse(cache.isPinned(PeerId(1)))
+        assertEquals(1, cache.pinnedCount)
+    }
 }

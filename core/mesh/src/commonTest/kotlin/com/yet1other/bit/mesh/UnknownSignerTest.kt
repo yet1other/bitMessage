@@ -48,6 +48,7 @@ class UnknownSignerTest {
         return Phone(router, links, link, got)
     }
 
+    private fun decode(bytes: ByteArray) = (PacketCodec.decode(bytes) as Decoded.Ok).value
     private fun announce(id: FakeIdentity, seq: Long = 1) = Announce("n${id.self.value and 0xFF}", id.noiseStaticKey, id.signingKey, seq)
     private fun live(n: Int) = LiveMessage(ByteArray(16) { n.toByte() }, "m$n", null)
 
@@ -85,6 +86,95 @@ class UnknownSignerTest {
 
         assertEquals(1, p.router.counters.value.badSignatureDrops)
         assertEquals(1, p.got.size)
+    }
+
+    @Test
+    fun aForgedCopyHeldFirstDoesNotSuppressTheGenuineOne() = runTest(UnconfinedTestDispatcher()) {
+        val p = phone()
+        val (announce, m1) = framesOf(alex, announce(alex), live(1))
+        val forged = m1.copyOf().also { it[m1.size - 70] = (it[m1.size - 70] + 1).toByte() } // same id, bad signature
+
+        p.links.deliver(p.link, forged)
+        p.links.deliver(p.link, m1)
+        p.links.deliver(p.link, announce)
+
+        assertEquals(live(1), assertIs<ReceivedBroadcast.LiveReceived>(p.got.last()).message)
+        assertEquals(1, p.router.counters.value.badSignatureDrops)
+        assertEquals(0, p.router.counters.value.broadcastDedupDrops)
+    }
+
+    @Test
+    fun aHeldCopyThatDiffersOnlyInItsSignatureDoesNotSuppressTheGenuineOne() = runTest(UnconfinedTestDispatcher()) {
+        // Phase 3: a forger relays the genuine packet, every signed byte kept, with another signature (review S1).
+        val p = phone()
+        val (announce, m1) = framesOf(alex, announce(alex), live(1))
+        val forged = m1.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() } // the signature's last byte
+        assertTrue(PacketCodec.signedBytes(decode(forged)).contentEquals(PacketCodec.signedBytes(decode(m1))))
+
+        p.links.deliver(p.link, forged)
+        p.links.deliver(p.link, m1)
+        p.links.deliver(p.link, announce)
+
+        assertEquals(live(1), assertIs<ReceivedBroadcast.LiveReceived>(p.got.last()).message)
+        assertEquals(1, p.router.counters.value.badSignatureDrops)
+        assertEquals(0, p.router.counters.value.broadcastDedupDrops)
+    }
+
+    @Test
+    fun anAnnounceRequestGoesOutOncePerSenderAndLink() = runTest(UnconfinedTestDispatcher()) {
+        val p = phone()
+        val second = p.links.ready(2, FakeIdentity(7).self)
+        val (_, m1, m2) = framesOf(alex, announce(alex), live(1), live(2))
+        val forged = m1.copyOf().also { it[m1.size - 70] = (it[m1.size - 70] + 1).toByte() }
+
+        p.links.deliver(p.link, forged) // the forger's link first
+        p.links.deliver(second, m1)
+        p.links.deliver(second, m2)
+
+        assertEquals(listOf(p.link to alex.self, second to alex.self), p.links.announceRequestsSent)
+    }
+
+    @Test
+    fun withTheHoldFullOfForgedCopiesTheSendersOwnLinkIsStillAskedAtOnce() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, S3: the request for a new (sender, link) goes out before the hold's cap check.
+        val p = phone() // p.link is the forger's link here
+        val alexLink = p.links.ready(2, alex.self)
+        val genuine = framesOf(alex, *Array(10) { live(it) })
+        for (frame in genuine.take(8)) {
+            p.links.deliver(p.link, frame.copyOf().also { it[it.size - 70] = (it[it.size - 70] + 1).toByte() })
+        }
+        p.links.deliver(alexLink, genuine[8])
+        p.links.deliver(alexLink, genuine[9])
+
+        assertEquals(2, p.router.counters.value.unknownSignerDrops, "over the cap: dropped, not waiting")
+        assertEquals(listOf(p.link to alex.self, alexLink to alex.self), p.links.announceRequestsSent)
+    }
+
+    @Test
+    fun theSameSenderAndLinkIsAskedAgainOnlyAfterTheHoldTime() = runTest(UnconfinedTestDispatcher()) {
+        val p = phone()
+        val (m1, m2, m3) = framesOf(alex, live(1), live(2), live(3))
+        p.links.deliver(p.link, m1)
+        mono += AnnounceTiming.UNKNOWN_SIGNER_HOLD_MS - 1
+        p.links.deliver(p.link, m2)
+        mono += 1
+        p.links.deliver(p.link, m3)
+
+        assertEquals(listOf(p.link to alex.self, p.link to alex.self), p.links.announceRequestsSent)
+    }
+
+    @Test
+    fun atMost256AskedPairsAreRemembered() = runTest(UnconfinedTestDispatcher()) {
+        // Review 1.2, T2 (mutant S3d): past 256 pairs within the hold time, the oldest is forgotten and asked again.
+        val p = phone()
+        val first = FakeIdentity(1_000)
+        val (a1, a2) = framesOf(first, live(1), live(2))
+        p.links.deliver(p.link, a1)
+        for (i in 1..256) p.links.deliver(p.link, framesOf(FakeIdentity(1_000 + i), live(1)).single())
+        p.links.deliver(p.link, a2) // still within 5 s (the test clock did not move)
+
+        assertEquals(258, p.links.announceRequestsSent.size)
+        assertEquals(2, p.links.announceRequestsSent.count { it.second == first.self })
     }
 
     @Test

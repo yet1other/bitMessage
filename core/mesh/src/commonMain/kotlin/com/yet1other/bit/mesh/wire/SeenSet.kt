@@ -29,12 +29,6 @@ class SeenSet(
         return true
     }
 
-    /** True if the pair was seen within the lifetime; records nothing (a signed packet is recorded once verified). */
-    fun contains(sender: PeerId, packetId: PacketId, nowMs: Long): Boolean {
-        expire(nowMs)
-        return seenAt.containsKey(Key(sender.value, packetId.value))
-    }
-
     private fun expire(nowMs: Long) {
         val iterator = seenAt.values.iterator()
         while (iterator.hasNext()) {

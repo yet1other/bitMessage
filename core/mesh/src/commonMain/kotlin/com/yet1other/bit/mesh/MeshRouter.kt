@@ -175,10 +175,32 @@ data class MeshCounters(
     /** Duplicate broadcasts (`(sender, packetId)` seen in the last 30 min), and our own broadcasts coming back. */
     val broadcastDedupDrops: Long = 0,
     /**
-     * Broadcasts refused because the broadcast seen-set is full or their sender used its budget (1 024 per 30 min):
-     * a flood, never a replay (review 1.2, finding 1).
+     * Broadcasts from senders not in range refused because the shared pool of the broadcast seen-set is full or their
+     * sender used its budget (1 024 per 30 min): a flood, never a replay (review 1.2, finding 1).
      */
     val broadcastBudgetDrops: Long = 0,
+    /**
+     * The same for senders in range (a Ready link or a session), who have their own pool (review 1.2, R2). Above zero
+     * only if a neighbour itself floods past its 1 024 budget, or 16 senders in range at the same time fill their pool:
+     * the entries of a sender whose link went move to the shared pool (review 1.2, S2).
+     */
+    val broadcastBudgetDropsInRange: Long = 0,
+    /**
+     * Broadcasts refused because the whole broadcast seen-set is at its hard cap (65 536, review 1.2, T1), in either
+     * pool. Above zero means about 48 short links with throwaway hints within 30 min: memory stays bounded, and
+     * every broadcast waits until entries expire. Counted instead of the two budget counters.
+     */
+    val broadcastSetFullDrops: Long = 0,
+    /**
+     * Senders evicted whole from the broadcast seen-set to make room (newest first-seen first, never a known peer).
+     * Above zero means a pool or the set was full: a flood, or limits too tight for real traffic.
+     */
+    val broadcastSendersEvicted: Long = 0,
+    /**
+     * Broadcasts refused because their sender was evicted within 30 min and they are stamped no later than the last
+     * packet we had from it: a replay of an evicted entry, or a stale copy.
+     */
+    val evictedReplayDrops: Long = 0,
     /**
      * `bad_signature_drops`: a broadcast that is unsigned, whose signature fails, or an ANNOUNCE whose keys do not
      * name its sender (ADR-011, ADR-018).
@@ -206,7 +228,11 @@ data class MeshCounters(
     val hopAcksReceived: Long = 0,
 )
 
-/** One router per runtime run, for the identity the vault returned. */
+/**
+ * One router per runtime run, for the identity the vault returned. The `scope` of both methods must run one coroutine
+ * at a time (a serial dispatcher such as `limitedParallelism(1)`): the router's state is plain maps that only that
+ * serialisation protects (see `DefaultMeshRouter`; review 1.2, R6).
+ */
 fun interface MeshRouterFactory {
     /** A router without signing: it cannot [MeshRouter.broadcast] and delivers no broadcast (M1, M2). */
     fun create(self: PeerId, links: LinkManager, scope: CoroutineScope): MeshRouter
