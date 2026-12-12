@@ -77,7 +77,9 @@ internal class DefaultSearchComponent(
     }
 
     private companion object {
-        const val SAVED_KEY = "search"
+        // Not "search": builds up to #7 saved {active, query} there, and Essenty's Json rejects the unknown key, so
+        // reading that entry as Saved(active) would throw on the first start after an update.
+        const val SAVED_KEY = "search.open"
     }
 }
 
