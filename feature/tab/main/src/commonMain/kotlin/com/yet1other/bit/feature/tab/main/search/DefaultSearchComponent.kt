@@ -16,19 +16,25 @@ import dev.zacsweers.metro.Inject
 internal class DefaultSearchComponent(
     componentContext: ComponentContext,
     storeFactory: SearchStoreFactory,
-    origin: SearchComponent.Origin,
+    override val origin: SearchComponent.Origin,
     recents: RecentSearches,
     private val onOutput: (SearchComponent.Output) -> Unit,
 ) : SearchComponent, ComponentContext by componentContext {
 
-    private val store = instanceKeeper.getStore { storeFactory.create(recents) }
+    private val store = instanceKeeper.getStore {
+        storeFactory.create(recents, stateKeeper.consume(SAVED_KEY, SearchStore.Saved.serializer()))
+    }
 
     override val model: Value<SearchComponent.Model> = store.asValue().map { it.toModel(origin) }
 
     override val backProgress = MutableValue(0f)
 
-    /** System back and the back gesture: the progress drives the shrink, letting go closes, cancel springs back. */
+    /**
+     * System back and the back gesture while open: the progress runs the bar's open motion backwards, letting go
+     * closes, cancel springs back. Off while closed, so back goes to the tab as before.
+     */
     private val back = BackCallback(
+        isEnabled = store.state.active,
         onBackStarted = { backProgress.value = it.progress },
         onBackProgressed = { backProgress.value = it.progress },
         onBackCancelled = { backProgress.value = 0f },
@@ -37,7 +43,13 @@ internal class DefaultSearchComponent(
 
     init {
         backHandler.register(back)
+        model.subscribe { back.isEnabled = it.active }
+        stateKeeper.register(SAVED_KEY, SearchStore.Saved.serializer()) {
+            store.state.let { SearchStore.Saved(it.active, it.query) }
+        }
     }
+
+    override fun onOpen() = store.accept(SearchStore.Intent.Open)
 
     override fun onQueryChanged(query: String) = store.accept(SearchStore.Intent.ChangeQuery(query))
 
@@ -49,12 +61,24 @@ internal class DefaultSearchComponent(
 
     override fun onRecentsCleared() = store.accept(SearchStore.Intent.ClearRecents)
 
-    override fun onChatClicked(id: ChatId) {
+    override fun onResultClicked(id: ChatId) {
         store.accept(SearchStore.Intent.SaveQuery)
-        onOutput(SearchComponent.Output.OpenChat(id))
+        onOutput(
+            when (origin) {
+                SearchComponent.Origin.Chats -> SearchComponent.Output.OpenChat(id)
+                SearchComponent.Origin.People -> SearchComponent.Output.OpenPerson(id)
+            },
+        )
     }
 
-    override fun onCloseClicked() = onOutput(SearchComponent.Output.Close)
+    override fun onCloseClicked() {
+        backProgress.value = 0f
+        store.accept(SearchStore.Intent.Close)
+    }
+
+    private companion object {
+        const val SAVED_KEY = "search"
+    }
 }
 
 @Inject

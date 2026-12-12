@@ -2,10 +2,17 @@ package com.yet1other.bit.feature.tab.main.search.store
 
 import com.arkivanov.mvikotlin.core.store.Store
 import com.yet1other.bit.domain.chat.ChatSummary
+import kotlinx.serialization.Serializable
 
 internal interface SearchStore : Store<SearchStore.Intent, SearchStore.State, Nothing> {
 
     sealed interface Intent {
+        /** The search button: the field opens and the list switches to its search state. */
+        data object Open : Intent
+
+        /** Close: back to the list, the query dropped. */
+        data object Close : Intent
+
         data class ChangeQuery(val query: String) : Intent
 
         /** Keeps the current query in Recent (the search key, or opening a result). */
@@ -17,6 +24,7 @@ internal interface SearchStore : Store<SearchStore.Intent, SearchStore.State, No
     }
 
     data class State(
+        val active: Boolean = false,
         val query: String = "",
         /** What the results are for: [query] 150 ms after the last key; blank while nothing is typed. */
         val searched: String = "",
@@ -24,12 +32,20 @@ internal interface SearchStore : Store<SearchStore.Intent, SearchStore.State, No
         val recents: List<String> = emptyList(),
     )
 
+    /** What survives process death: open or not, and the query (results are searched again). */
+    @Serializable
+    data class Saved(val active: Boolean, val query: String)
+
     sealed interface Action {
         data object ObserveChats : Action
         data object ObserveRecents : Action
+
+        /** After process death with a query typed: search it again at once. */
+        data class Restore(val query: String) : Action
     }
 
     sealed interface Msg {
+        data class ActiveChanged(val active: Boolean) : Msg
         data class QueryChanged(val query: String) : Msg
         data class Searched(val query: String) : Msg
         data class ChatsLoaded(val chats: List<ChatSummary>) : Msg

@@ -26,6 +26,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,11 +43,11 @@ class SearchComponentTest {
     private val outputs = mutableListOf<SearchComponent.Output>()
     private val recents = InMemoryRecentSearches()
 
-    private fun search(): SearchComponent {
+    private fun search(origin: SearchComponent.Origin = SearchComponent.Origin.People): SearchComponent {
         val lifecycle = LifecycleRegistry().apply { resume() }
         return DefaultSearchComponentFactory(SearchStoreFactory(DefaultStoreFactory(), repository))(
             componentContext = DefaultComponentContext(lifecycle, backHandler = back),
-            origin = SearchComponent.Origin.People,
+            origin = origin,
             recents = recents,
             onOutput = { outputs += it },
         )
@@ -65,8 +66,16 @@ class SearchComponentTest {
     }
 
     @Test
-    fun theBackGestureDrivesTheShrinkAndCancelSpringsBack() {
+    fun backIsLeftToTheTabWhileSearchIsClosed() {
+        search()
+
+        assertFalse(back.back())
+    }
+
+    @Test
+    fun theBackGestureRunsTheBarBackwardsAndCancelSpringsBack() {
         val search = search()
+        search.onOpen()
 
         back.startPredictiveBack(BackEvent(progress = 0f))
         back.progressPredictiveBack(BackEvent(progress = 0.4f))
@@ -74,40 +83,43 @@ class SearchComponentTest {
 
         back.cancelPredictiveBack()
         assertEquals(0f, search.backProgress.value)
-        assertEquals(emptyList(), outputs)
+        assertTrue(search.model.value.active)
     }
 
     @Test
-    fun systemBackClosesSearch() {
-        search()
+    fun systemBackClosesAnOpenSearchAndDropsTheQuery() {
+        val search = search()
+        search.onOpen()
+        search.onQueryChanged("sa")
 
         assertTrue(back.back())
 
-        assertEquals(listOf<SearchComponent.Output>(SearchComponent.Output.Close), outputs)
+        assertFalse(search.model.value.active)
+        assertEquals("", search.model.value.query)
+        assertFalse(back.back(), "closed again, so the next back is the tab's")
+        assertEquals(emptyList(), outputs)
     }
 
     @Test
     fun openingAResultKeepsTheTypedQueryInRecent() {
         val search = search()
+        search.onOpen()
         search.onQueryChanged("sa")
 
-        search.onChatClicked(ChatId(3))
+        search.onResultClicked(ChatId(3))
 
         assertEquals(listOf("sa"), recents.items.value)
-        assertEquals(listOf<SearchComponent.Output>(SearchComponent.Output.OpenChat(ChatId(3))), outputs)
+        assertEquals(listOf<SearchComponent.Output>(SearchComponent.Output.OpenPerson(ChatId(3))), outputs)
     }
 
     @Test
-    fun aNearbyTapWithNothingTypedSavesNothing() {
-        val search = search()
+    fun aResultFromChatsOpensTheChat() {
+        val search = search(SearchComponent.Origin.Chats)
+        search.onOpen()
 
-        search.onChatClicked(ChatId(1))
+        search.onResultClicked(ChatId(1))
 
-        assertEquals(emptyList(), recents.items.value)
-    }
-
-    @Test
-    fun thePlaceholderFollowsWhereSearchWasOpened() {
-        assertEquals(SearchComponent.Origin.People, search().model.value.origin)
+        assertEquals(listOf<SearchComponent.Output>(SearchComponent.Output.OpenChat(ChatId(1))), outputs)
+        assertEquals(emptyList(), recents.items.value, "nothing typed, nothing saved")
     }
 }

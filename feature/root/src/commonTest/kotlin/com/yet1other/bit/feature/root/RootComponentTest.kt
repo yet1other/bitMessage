@@ -2,7 +2,6 @@ package com.yet1other.bit.feature.root
 
 import com.arkivanov.decompose.DefaultComponentContext
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
-import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
@@ -15,7 +14,6 @@ import com.yet1other.bit.domain.settings.AboutInfo
 import com.yet1other.bit.domain.settings.SettingsRepository
 import com.yet1other.bit.domain.settings.ThemeMode
 import com.yet1other.bit.feature.onboarding.PreviewOnboardingComponent
-import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent
 import com.yet1other.bit.feature.tab.outbox.PreviewOutboxComponent
 import kotlinx.coroutines.Dispatchers
@@ -111,8 +109,7 @@ class RootComponentTest {
         override val childStack = MutableValue(
             ChildStack(configuration = Unit, instance = TabComponent.MainChild.OutboxChild(PreviewOutboxComponent())),
         )
-        override val searchSlot = MutableValue(ChildSlot<Unit, SearchComponent>())
-        override fun openSearch(origin: SearchComponent.Origin) = Unit
+        override val barSearch = MutableValue(TabComponent.BarSearch(null))
         override fun openChats() = Unit
         override fun openPeople() = Unit
         override fun openOutbox() = Unit

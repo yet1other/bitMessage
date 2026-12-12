@@ -24,7 +24,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -56,6 +58,7 @@ class SearchStoreTest {
         isAssertOnMainThreadEnabled = false
         Dispatchers.setMain(dispatcher)
         store = SearchStoreFactory(DefaultStoreFactory(), repository).create(recents)
+        store.accept(SearchStore.Intent.Open)
         dispatcher.scheduler.runCurrent()
     }
 
@@ -66,9 +69,65 @@ class SearchStoreTest {
     }
 
     @Test
-    fun nothingTypedShowsUpToFourPeopleInRangeAndNoResults() {
-        assertEquals(listOf(ChatId(1), ChatId(3), ChatId(4)), model.nearby.map { it.id })
+    fun searchStartsClosedAndTypingWhileClosedDoesNothing() {
+        val closed = SearchStoreFactory(DefaultStoreFactory(), repository).create(recents)
+        dispatcher.scheduler.runCurrent()
+        assertFalse(closed.state.active)
+
+        closed.accept(SearchStore.Intent.ChangeQuery("sa"))
+        dispatcher.scheduler.advanceTimeBy(SearchStore.DEBOUNCE_MILLIS + 1)
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals("", closed.state.query)
+    }
+
+    @Test
+    fun nothingTypedShowsNoResults() {
+        assertTrue(model.active)
         assertNull(model.results)
+    }
+
+    @Test
+    fun closingDropsTheQueryAndItsResults() {
+        search("sa")
+
+        store.accept(SearchStore.Intent.Close)
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse(model.active)
+        assertEquals("", model.query)
+        assertNull(model.results)
+    }
+
+    @Test
+    fun closingCancelsAResultStillWaitingForTheDebounce() {
+        store.accept(SearchStore.Intent.ChangeQuery("sa"))
+        store.accept(SearchStore.Intent.Close)
+        dispatcher.scheduler.advanceTimeBy(SearchStore.DEBOUNCE_MILLIS + 1)
+        dispatcher.scheduler.runCurrent()
+
+        assertNull(model.results)
+    }
+
+    @Test
+    fun aRestoredSearchComesBackOpenWithItsResults() {
+        val restored = SearchStoreFactory(DefaultStoreFactory(), repository)
+            .create(recents, SearchStore.Saved(active = true, query = "sa"))
+        dispatcher.scheduler.advanceTimeBy(SearchStore.DEBOUNCE_MILLIS + 1)
+        dispatcher.scheduler.runCurrent()
+
+        val restoredModel = restored.state.toModel(SearchComponent.Origin.Chats)
+        assertTrue(restoredModel.active)
+        assertEquals("sa", restoredModel.results?.query)
+    }
+
+    @Test
+    fun peopleSearchFindsPeersByNameOnly() {
+        search("sa")
+
+        val people = store.state.toModel(SearchComponent.Origin.People).results!!
+        assertEquals(emptyList(), people.chats)
+        assertEquals(listOf(ChatId(3), ChatId(4)), people.people.map { it.id })
     }
 
     @Test

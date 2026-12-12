@@ -2,7 +2,6 @@ package com.yet1other.bit.feature.tab.main.tab
 
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
-import com.arkivanov.decompose.router.slot.ChildSlot
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.value.Value
 import com.yet1other.bit.domain.chat.ChatId
@@ -19,8 +18,11 @@ import com.yet1other.bit.feature.tab.outbox.OutboxComponent
 interface TabComponent {
     val childStack: Value<ChildStack<*, MainChild>>
 
-    /** N3 search, over every tab while open; the tab bar hides under it. */
-    val searchSlot: Value<ChildSlot<*, SearchComponent>>
+    /**
+     * The shown tab's search, for the field in the tab bar (N3 v3): Chats and People have one, Outbox and Settings
+     * none. Switching tabs closes an open search first, dropping its query.
+     */
+    val barSearch: Value<BarSearch>
 
     /** What the navigation bar shows besides the tabs. */
     val model: Value<Model>
@@ -33,9 +35,6 @@ interface TabComponent {
 
     fun openSettings()
 
-    /** Opens search from the round button on Chats or People. */
-    fun openSearch(origin: SearchComponent.Origin)
-
     /** Shows the Chats tab with this chat open (from a profile in People; later a notification or a share). */
     fun openChat(id: ChatId)
 
@@ -44,6 +43,9 @@ interface TabComponent {
      * details follows it, the ones not shown too, so a tab never opens in the wrong layout.
      */
     fun setPanelsMode(mode: ChildPanelsMode)
+
+    /** [search] is null on a tab without search. */
+    data class BarSearch(val search: SearchComponent?)
 
     data class Model(
         /** The Outbox badge: messages that failed. 0 until the Outbox exists (M4). */

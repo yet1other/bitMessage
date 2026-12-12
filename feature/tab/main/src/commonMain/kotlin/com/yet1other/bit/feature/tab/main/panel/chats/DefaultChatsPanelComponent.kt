@@ -1,6 +1,7 @@
 package com.yet1other.bit.feature.tab.main.panel.chats
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.decompose.childContext
 import com.arkivanov.decompose.router.panels.ChildPanels
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
 import com.arkivanov.decompose.router.panels.Panels
@@ -8,12 +9,15 @@ import com.arkivanov.decompose.router.panels.PanelsNavigation
 import com.arkivanov.decompose.router.panels.childPanels
 import com.arkivanov.decompose.router.panels.setMode
 import com.arkivanov.decompose.value.Value
+import com.arkivanov.essenty.instancekeeper.getOrCreate
 import com.yet1other.bit.domain.chat.ChatId
 import com.yet1other.bit.feature.chat.ChatComponent
 import com.yet1other.bit.feature.profile.ProfileComponent
 import com.yet1other.bit.feature.tab.chats.ChatsComponent
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent.Details
 import com.yet1other.bit.feature.tab.main.panel.chats.ChatsPanelComponent.Extra
+import com.yet1other.bit.feature.tab.main.search.InMemoryRecentSearches
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import dev.zacsweers.metro.Inject
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
@@ -23,7 +27,16 @@ internal class DefaultChatsPanelComponent(
     private val chats: ChatsComponent.Factory,
     private val chat: ChatComponent.Factory,
     private val profile: ProfileComponent.Factory,
+    search: SearchComponent.Factory,
 ) : ChatsPanelComponent, ComponentContext by componentContext {
+
+    /** The tab's search, kept while the tab lives; its recent queries are this tab's own. */
+    override val search: SearchComponent = search(
+        childContext(key = "search"),
+        SearchComponent.Origin.Chats,
+        instanceKeeper.getOrCreate("search.recents") { InMemoryRecentSearches() },
+        ::onSearchOutput,
+    )
 
     private val navigation = PanelsNavigation<Unit, ChatConfig, ProfileConfig>()
 
@@ -47,6 +60,18 @@ internal class DefaultChatsPanelComponent(
     private fun onChatsOutput(output: ChatsComponent.Output) {
         when (output) {
             is ChatsComponent.Output.OpenChat -> openChat(output.id)
+        }
+    }
+
+    private fun onSearchOutput(output: SearchComponent.Output) {
+        when (output) {
+            is SearchComponent.Output.OpenChat -> {
+                // One pane: search closes under the chat, so back from the chat lands on the list. Two panes: the
+                // chat opens beside the results, which stay.
+                if (panels.value.mode == ChildPanelsMode.SINGLE) search.onCloseClicked()
+                openChat(output.id)
+            }
+            is SearchComponent.Output.OpenPerson -> Unit
         }
     }
 
@@ -92,7 +117,8 @@ internal class DefaultChatsPanelComponentFactory(
     private val chats: ChatsComponent.Factory,
     private val chat: ChatComponent.Factory,
     private val profile: ProfileComponent.Factory,
+    private val search: SearchComponent.Factory,
 ) : ChatsPanelComponent.Factory {
     override fun invoke(componentContext: ComponentContext): ChatsPanelComponent =
-        DefaultChatsPanelComponent(componentContext, chats, chat, profile)
+        DefaultChatsPanelComponent(componentContext, chats, chat, profile, search)
 }

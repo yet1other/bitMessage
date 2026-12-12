@@ -17,14 +17,25 @@ internal class SearchStoreFactory(
     private val storeFactory: StoreFactory,
     private val chats: ChatRepository,
 ) {
-    fun create(recents: RecentSearches): SearchStore =
-        object : SearchStore, Store<SearchStore.Intent, SearchStore.State, Nothing> by storeFactory.create(
+    fun create(recents: RecentSearches, saved: SearchStore.Saved? = null): SearchStore {
+        val restored = saved?.takeIf { it.active }
+        val actions = listOfNotNull(
+            SearchStore.Action.ObserveChats,
+            SearchStore.Action.ObserveRecents,
+            restored?.query?.takeIf { it.isNotBlank() }?.let { SearchStore.Action.Restore(it) },
+        )
+        return object : SearchStore, Store<SearchStore.Intent, SearchStore.State, Nothing> by storeFactory.create(
             name = "SearchStore",
-            initialState = SearchStore.State(recents = recents.items.value),
-            bootstrapper = SimpleBootstrapper(SearchStore.Action.ObserveChats, SearchStore.Action.ObserveRecents),
+            initialState = SearchStore.State(
+                active = restored != null,
+                query = restored?.query.orEmpty(),
+                recents = recents.items.value,
+            ),
+            bootstrapper = SimpleBootstrapper(*actions.toTypedArray()),
             executorFactory = { ExecutorImpl(recents) },
             reducer = ReducerImpl,
         ) {}
+    }
 
     private inner class ExecutorImpl(
         private val recents: RecentSearches,
@@ -39,11 +50,15 @@ internal class SearchStoreFactory(
 
                 SearchStore.Action.ObserveRecents ->
                     scope.launch { recents.items.collect { dispatch(SearchStore.Msg.RecentsLoaded(it)) } }
+
+                is SearchStore.Action.Restore -> dispatch(SearchStore.Msg.Searched(action.query.trim()))
             }
         }
 
         override fun executeIntent(intent: SearchStore.Intent) {
             when (intent) {
+                SearchStore.Intent.Open -> if (!state().active) dispatch(SearchStore.Msg.ActiveChanged(true))
+                SearchStore.Intent.Close -> close()
                 is SearchStore.Intent.ChangeQuery -> changeQuery(intent.query)
                 SearchStore.Intent.SaveQuery -> recents.add(state().query)
                 is SearchStore.Intent.RemoveRecent -> recents.remove(intent.query)
@@ -51,8 +66,16 @@ internal class SearchStoreFactory(
             }
         }
 
+        private fun close() {
+            if (!state().active) return
+            pending?.cancel()
+            dispatch(SearchStore.Msg.QueryChanged(""))
+            dispatch(SearchStore.Msg.Searched(""))
+            dispatch(SearchStore.Msg.ActiveChanged(false))
+        }
+
         private fun changeQuery(query: String) {
-            if (query == state().query) return
+            if (!state().active || query == state().query) return
             dispatch(SearchStore.Msg.QueryChanged(query))
             pending?.cancel()
             if (query.isBlank()) {
@@ -69,6 +92,7 @@ internal class SearchStoreFactory(
     private object ReducerImpl : Reducer<SearchStore.State, SearchStore.Msg> {
         override fun SearchStore.State.reduce(msg: SearchStore.Msg): SearchStore.State =
             when (msg) {
+                is SearchStore.Msg.ActiveChanged -> copy(active = msg.active)
                 is SearchStore.Msg.QueryChanged -> copy(query = msg.query)
                 is SearchStore.Msg.Searched -> copy(searched = msg.query)
                 is SearchStore.Msg.ChatsLoaded -> copy(chats = msg.chats)

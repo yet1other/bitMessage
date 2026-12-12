@@ -24,8 +24,8 @@ interface RecentSearches {
 }
 
 /**
- * Phase 1 keeps them in memory for as long as the tabs live, so they are gone after the app is closed and after an
- * Emergency wipe. N3 asks for the app database; that needs a migration (see the PR).
+ * Phase 1 keeps them in memory, one list per searchable tab for as long as the tab lives, so they are gone after the
+ * app is closed and after an Emergency wipe. N3 asks for the app database; that needs a migration (see the PR).
  */
 internal class InMemoryRecentSearches : RecentSearches, InstanceKeeper.Instance {
     override val items = MutableStateFlow(emptyList<String>())
