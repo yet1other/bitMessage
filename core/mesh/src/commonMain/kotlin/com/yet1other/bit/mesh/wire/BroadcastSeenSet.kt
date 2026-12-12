@@ -26,7 +26,7 @@ import com.yet1other.bit.transport.PeerId
  *   48 short links within 30 min, and memory stays bounded (65 536 entries, a few MB).
  * - **Eviction of a whole sender** (Ruslan's rule, after review 1.2 S2/T1): when a pool or the whole set is full,
  *   [makeRoom] evicts every entry of one sender: the newest first-seen identity first, never the incoming sender
- *   itself, never a sender the caller protects (`AnnounceGate.isKnownPeer`: chat history or a protocol-pinned key).
+ *   itself, never a sender the caller protects (`AnnounceGate.isKnownPeer`: a peer the user has a relationship with).
  *   Newest first, because a flood's throwaway identities are newer than the neighbours that were here before it.
  * - **Evicted-up-to marks** keep an evicted sender's replays out: the mark holds the highest packet timestamp
  *   recorded for that sender, and [evictedReplay] refuses its broadcasts stamped at or below it for [lifetimeMs].

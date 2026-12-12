@@ -64,7 +64,7 @@ class FakeGate(var accepts: (PeerId) -> Boolean = { true }) : AnnounceGate {
 
     override fun hasSession(peer: PeerId): Boolean = peer in sessions
 
-    /** Peers with chat history or a protocol-pinned key: never evicted from the broadcast seen-set. */
+    /** Peers the user has a relationship with (sent messages, contact, verified key): never evicted from the broadcast seen-set. */
     var known: Set<PeerId> = emptySet()
 
     override fun isKnownPeer(peer: PeerId): Boolean = peer in known
