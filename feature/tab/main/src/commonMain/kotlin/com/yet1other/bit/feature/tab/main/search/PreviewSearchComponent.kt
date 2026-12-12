@@ -27,6 +27,7 @@ class PreviewSearchComponent(
             active = false,
             query = "",
             recents = emptyList(),
+            everyone = emptyList(),
             results = null,
             searching = false,
         )
@@ -36,6 +37,10 @@ class PreviewSearchComponent(
             active = true,
             query = "",
             recents = listOf("sa", "water", "Levan"),
+            everyone = listOf(
+                SearchComponent.ChatHit(ChatId(1), "Levan · 0D44", "L", 5, nearby = true, nameMatch = null, line = "Sam is with me", lineMatch = null),
+                SearchComponent.ChatHit(ChatId(2), "Nika · 91C0", "N", 1, nearby = false, nameMatch = null, line = "ok", lineMatch = null),
+            ),
             results = null,
             searching = false,
         )
@@ -45,6 +50,7 @@ class PreviewSearchComponent(
             active = true,
             query = "sa",
             recents = emptyList(),
+            everyone = emptyList(),
             results = SearchComponent.Results(
                 query = "sa",
                 chats = listOf(
@@ -61,6 +67,7 @@ class PreviewSearchComponent(
             active = true,
             query = "sa",
             recents = emptyList(),
+            everyone = emptyList(),
             results = SearchComponent.Results(
                 query = "sa",
                 chats = emptyList(),
@@ -77,6 +84,7 @@ class PreviewSearchComponent(
             active = true,
             query = "zebra",
             recents = emptyList(),
+            everyone = emptyList(),
             results = SearchComponent.Results(query = "zebra", chats = emptyList(), people = emptyList()),
             searching = false,
         )

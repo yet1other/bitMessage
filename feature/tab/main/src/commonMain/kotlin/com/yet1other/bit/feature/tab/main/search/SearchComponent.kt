@@ -50,6 +50,11 @@ interface SearchComponent {
         val query: String,
         /** Nothing typed: up to five queries of this tab, newest first. */
         val recents: List<String>,
+        /**
+         * Nothing typed: the whole list under Recent ("All chats" on Chats, "Everyone" on People), most recent
+         * first. Empty while closed or typing.
+         */
+        val everyone: List<ChatHit>,
         /** The results below, or null while nothing is typed or the 150 ms after the last key has not passed. */
         val results: Results?,
         /** A query is typed and its results are not in yet. */

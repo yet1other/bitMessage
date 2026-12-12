@@ -88,6 +88,22 @@ class SearchStoreTest {
     }
 
     @Test
+    fun nothingTypedShowsTheWholeListUnderRecentAndTypingHidesIt() {
+        assertEquals(listOf(ChatId(1), ChatId(2), ChatId(3), ChatId(4)), model.everyone.map { it.id })
+        assertEquals("Sam is with me", model.everyone.first().line)
+
+        search("sa")
+        assertEquals(emptyList(), model.everyone)
+    }
+
+    @Test
+    fun theWholeListOnPeopleHasNoMessageLines() {
+        val people = store.state.toModel(SearchComponent.Origin.People)
+
+        assertEquals(listOf(null, null, null, null), people.everyone.map { it.line })
+    }
+
+    @Test
     fun closingDropsTheQueryAndItsResults() {
         search("sa")
 

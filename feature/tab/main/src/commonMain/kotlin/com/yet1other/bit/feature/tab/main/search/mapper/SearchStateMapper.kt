@@ -15,10 +15,17 @@ internal fun SearchStore.State.toModel(origin: SearchComponent.Origin): SearchCo
                 SearchComponent.Results(query = searched, chats = emptyList(), people = chats.search(searched, byLine = false))
         }
     }
+    // Nothing typed: the tab's whole list under Recent, so a tap there opens it the same way as a result.
+    val everyone = if (active && !typed) {
+        chats.map { it.toHit(nameMatch = null, line = it.lastMessage?.text?.takeIf { origin == SearchComponent.Origin.Chats }, lineMatch = null) }
+    } else {
+        emptyList()
+    }
     return SearchComponent.Model(
         active = active,
         query = query,
         recents = recents,
+        everyone = everyone,
         results = results,
         searching = typed && searched != query.trim(),
     )
