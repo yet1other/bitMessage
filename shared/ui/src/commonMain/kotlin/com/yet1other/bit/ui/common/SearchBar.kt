@@ -36,7 +36,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yet1other.bit.resources.AppTokens
 import com.yet1other.bit.resources.Res
@@ -56,8 +55,7 @@ internal object AppSearchBarDefaults {
 /**
  * The tab screens' search app bar (M3 baseline search bar): 56 dp pill on surface-container-high, search
  * icon, the field, a clear button while there is a query, then [trailing] (usually a [NetworkChip]).
- * Grows with large text. [placeholder] ("Search chats") is the visible and spoken hint. The search page (N3) uses it at
- * 48 dp ([minHeight]).
+ * Grows with large text. [placeholder] ("Search chats") is the visible and spoken hint.
  */
 @Composable
 internal fun AppSearchBar(
@@ -70,7 +68,6 @@ internal fun AppSearchBar(
     trailing: (@Composable () -> Unit)? = null,
     textFieldModifier: Modifier = Modifier,
     interactionSource: MutableInteractionSource? = null,
-    minHeight: Dp = AppTokens.Size.searchBar,
 ) {
     val interactions = interactionSource ?: remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
@@ -78,7 +75,7 @@ internal fun AppSearchBar(
     val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
     Row(
         modifier = modifier
-            .heightIn(min = minHeight)
+            .heightIn(min = AppTokens.Size.searchBar)
             .focusRing(focused, CircleShape, colors.primary)
             .clip(CircleShape)
             .background(colors.surfaceContainerHigh)

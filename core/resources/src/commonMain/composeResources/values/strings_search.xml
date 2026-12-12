@@ -1,11 +1,8 @@
 <resources>
     <!-- N3 Search. shared/ui screens/tab/main/search and the search button on Chats and People. -->
     <string name="search_open">Search</string>
-    <string name="search_field_all">Search chats and people</string>
     <string name="search_close">Close search</string>
     <string name="search_close_to_tab">Close search, back to %1$s</string>
-    <string name="search_nearby_now">Nearby now</string>
-    <string name="search_nearby_person">%1$s, in range</string>
     <string name="tab_search_chats">Search chats</string>
     <string name="tab_search_people">Search people</string>
     <string name="search_all_chats">All chats</string>
