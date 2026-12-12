@@ -42,8 +42,6 @@ internal interface SearchStore : Store<SearchStore.Intent, SearchStore.State, No
     sealed interface Action {
         data object ObserveChats : Action
         data object ObserveRecents : Action
-
-        /** After process death with a query typed: search it again at once. */
     }
 
     sealed interface Msg {
