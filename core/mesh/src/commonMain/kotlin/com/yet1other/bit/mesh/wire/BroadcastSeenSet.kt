@@ -173,7 +173,10 @@ class BroadcastSeenSet(
         return best
     }
 
-    /** One pass over the set. Called at most [maxMarks] times per [lifetimeMs]: each eviction takes a mark. */
+    /**
+     * One pass over the set. Each eviction takes a mark, and at most [maxMarks] are held at a time, so in any
+     * [lifetimeMs] window it runs at most [maxMarks] times plus the marks that expire within it: about 2 x [maxMarks].
+     */
     private fun evict(sender: Long, nowMs: Long) {
         val info = bySender.remove(sender) ?: return
         val iterator = seenAt.entries.iterator()
