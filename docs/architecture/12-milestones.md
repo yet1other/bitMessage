@@ -13,7 +13,7 @@ test. A module, table or packet type appears only in the milestone that needs it
 | M5 | **Verification and trust.** C7 profile, QR every 30 s, check code, safety number, favorite (mutual), block, LINK_BIND | `:feature:profile` | Mutual scan flow on devices; 2-hop confirm ignored; camera-refused path |
 | M6 | **Groups.** C4, C8 New group, epoch key, signed roster, sender ratchet, Group Outbox with per-member acks, ciphertext sync | `outbox_member`, `group`, `group_member`, `group_cache` | 16-member sim, half out of range; removal → new epoch; old epoch 72 h |
 | M7 | **Files and media over BLE (direct link only, ADR-023).** MediaPipeline, metadata strip + Kim check, blurhash offer, accept, chunks, pause/resume, hash confirm, albums, attachment sheet, avatar sharing; L2CAP multiplexer (ADR-021) | `:core:media`, `:feature:media`; `transfer` | 1 MB photo direct with a pause; metadata CI test; no ATT timeouts in 30 min of streaming |
-| M8 | **Background.** Android FGS, iOS background modes and restoration, `Locked` mode before first unlock, duty cycles, local notifications | — | Device matrix rows for background, locked, force-quit; battery budgets (§8.6) |
+| M8 | **Background.** Android FGS beyond the minimal service of M3 phase 2 (restarts), iOS background modes and restoration, `Locked` mode before first unlock, duty cycles, local notifications | — | Device matrix rows for background, locked, force-quit; battery budgets (§8.6) |
 | M9 | **Emergency wipe.** C11, hold 3 s, app shortcut / quick action, resume marker | `:core:wipe`, `:feature:wipe` | Wipe in < 3 s on the matrix devices; kill during wipe resumes; C1 shows no trace |
 | M10 | **Fast transfer** behind a flag: Wi-Fi Aware A-A and i-i, hotspot A-i; C13 after the technical test | `:feature:pairing` | 18 MB photo by fast transfer; BLE fallback; Android-iPhone Wi-Fi Aware stays off |
 | M11 | **Database encryption** (ADR-006): SQLCipher driver behind `DatabaseDriverFactory`, `sqlcipher_export` migration, remove `-lsqlite3` | — | header check test; migration kill test; `cipher_version` check on iOS |
@@ -30,6 +30,8 @@ Due before the first store upload (TestFlight or Play). Not started yet:
 2. **An open-source licences screen or notices file in both apps.** It is generated from
    [the dependency audit](../licenses/dependency-audit.md): the Apache NOTICE files, the MIT, Bouncy Castle and
    BSD notices, and on iOS the notices of the libraries skiko links (Skia, HarfBuzz, ICU and others).
+3. **Play Console: the foreground service type declaration** for `connectedDevice` (App content), with what the
+   service does and the demo material Play asks for. Due before the first Play upload that contains the service.
 
 ## M3 decisions (Ruslan, 2026-12-11)
 
@@ -43,6 +45,18 @@ and R5 as planned, moved here from M2), phase 3 relay over hops.
    these two identities the iPhone is always the central. A switch in `core:debugtools` that stops one phone
    connecting as central lets the other-role paths (R5 as planned, priority on send with the Pixel central, the
    Pixel's scan while locked) be tested. Release builds cannot use it (the release checks guard debugtools).
+3. **A minimal Android foreground service moves from M8 to phase 2, as its first item** (Ruslan, 2026-12-12),
+   before the link tests. Without one, Android froze the app in the background and killed it ("Async binder space
+   running out while frozen", Pixel 6a, 2026-12-11 21:49:53).
+   - **Scope:** `MeshService` (§7.3), type `connectedDevice`; permissions `FOREGROUND_SERVICE` and
+     `FOREGROUND_SERVICE_CONNECTED_DEVICE`; an ongoing notification.
+   - **Start:** only when the mesh starts while the app is in the foreground and the BLE runtime permissions are
+     granted (Android 14 throws `SecurityException` otherwise). **Stop:** mesh off or wipe.
+   - A missing `POST_NOTIFICATIONS` permission must not crash it.
+   - Not in this step: a restart after a kill or at boot. The rest of M8 stays in M8.
+4. **Liveness** (Ruslan, 2026-12-12): while a hop ack is outstanding, a link closes after 10 s without an inbound
+   frame, counted from the end of the write. An idle link keeps the 45 s limit until the battery profiles of phase 3.
+   §4 and §8 change with the code.
 
 ## M3 notes from the M2 rerun (V3, block D, 2026-12-10)
 
