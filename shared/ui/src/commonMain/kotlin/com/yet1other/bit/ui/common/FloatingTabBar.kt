@@ -165,7 +165,9 @@ internal object FloatingTabBarDefaults {
  * Hides the [FloatingTabBar] on downward scroll and shows it again (design N6, "Scroll"): it hides after 24 dp of
  * downward scroll and shows on any upward scroll, at the top of the list, on tab change and when focus enters the
  * bar. A list that fits the screen never scrolls, so the bar stays. Attach [nestedScroll] above the tab content.
- * [keepVisible] (screen reader on) overrides everything.
+ * [keepVisible] (screen reader on) overrides everything. While [pinned] (search open, the bar holds the field and
+ * its Close button) scrolling never hides the bar, and unpinning shows it again, so closing search over a short
+ * list that cannot scroll never leaves the tabs off screen.
  */
 @Stable
 internal class FloatingTabBarState(private val hideAfterPx: Float) {
@@ -175,7 +177,18 @@ internal class FloatingTabBarState(private val hideAfterPx: Float) {
     /** Set while a screen reader runs: the bar never hides then. */
     var keepVisible by mutableStateOf(false)
 
-    val visible: Boolean get() = keepVisible || !scrolledAway
+    private var pinnedState by mutableStateOf(false)
+
+    /** Set while search is open in the bar: scrolling the results leaves the bar where it is. */
+    var pinned: Boolean
+        get() = pinnedState
+        set(value) {
+            if (pinnedState == value) return
+            pinnedState = value
+            show()
+        }
+
+    val visible: Boolean get() = keepVisible || pinnedState || !scrolledAway
 
     fun show() {
         downward = 0f
@@ -188,6 +201,7 @@ internal class FloatingTabBarState(private val hideAfterPx: Float) {
 
     val nestedScroll: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (pinnedState) return Offset.Zero
             when {
                 consumed.y < 0f -> {
                     downward += -consumed.y
@@ -249,7 +263,7 @@ internal fun FloatingTabBar(
     val keyboardUp = WindowInsets.ime.getBottom(density) > 0
     // Open search rides on the keyboard; otherwise the keyboard hides the bar.
     val shown = state.visible && (searchOpen || !keyboardUp)
-    LaunchedEffect(searchOpen) { if (searchOpen) state.show() }
+    LaunchedEffect(searchOpen) { state.pinned = searchOpen }
 
     val navInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     val bottomInset = if (searchOpen) navInset.union(WindowInsets.ime.only(WindowInsetsSides.Bottom)) else navInset
