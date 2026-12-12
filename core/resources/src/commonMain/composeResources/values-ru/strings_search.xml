@@ -3,6 +3,7 @@
     <string name="search_open">Поиск</string>
     <string name="search_field_all">Поиск по чатам и людям</string>
     <string name="search_close">Закрыть поиск</string>
+    <string name="search_close_to_tab">Закрыть поиск, вернуться в «%1$s»</string>
     <string name="search_nearby_now">Рядом сейчас</string>
     <string name="search_nearby_person">%1$s, рядом</string>
     <string name="search_recent">Недавние</string>
