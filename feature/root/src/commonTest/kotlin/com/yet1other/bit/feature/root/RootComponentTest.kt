@@ -109,6 +109,7 @@ class RootComponentTest {
         override val childStack = MutableValue(
             ChildStack(configuration = Unit, instance = TabComponent.MainChild.OutboxChild(PreviewOutboxComponent())),
         )
+        override val barSearch = MutableValue(TabComponent.BarSearch(null))
         override fun openChats() = Unit
         override fun openPeople() = Unit
         override fun openOutbox() = Unit
