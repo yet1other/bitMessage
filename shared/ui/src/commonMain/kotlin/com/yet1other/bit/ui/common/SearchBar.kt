@@ -183,12 +183,16 @@ internal fun NetworkChip(
 }
 
 /**
- * N3: the closed search, a 40 dp circle with the search icon (48 dp touch target) at the top right of Chats and
- * People, in the same glass as the tab bar's pill (N6 changelog, Dec 11). Tapping it opens the search page, which
- * grows out of it.
+ * The closed search on the rail (N4), a 40 dp circle with the search icon (48 dp touch target) at the top right of
+ * Chats and People, in the same glass as the tab bar's pill. Tapping it widens it into the field in place.
+ * [contentDescription] is "Search chats" or "Search people".
  */
 @Composable
-internal fun SearchButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = stringResource(Res.string.search_open),
+) {
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
@@ -213,7 +217,7 @@ internal fun SearchButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         ) {
             Icon(
                 painter = painterResource(Res.drawable.ic_search),
-                contentDescription = stringResource(Res.string.search_open),
+                contentDescription = contentDescription,
                 tint = colors.onSurface,
                 modifier = Modifier.size(AppTokens.Size.icon),
             )

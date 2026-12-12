@@ -2,9 +2,12 @@ package com.yet1other.bit.ui.screens.tab.chats
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -171,7 +174,6 @@ import com.yet1other.bit.ui.common.EmptyState
 import com.yet1other.bit.ui.common.EmptyStateDefaults
 import com.yet1other.bit.ui.common.LocalFloatingBarInsets
 import com.yet1other.bit.ui.common.NetworkChip
-import com.yet1other.bit.ui.common.SearchButton
 import com.yet1other.bit.ui.common.SectionHeader
 import com.yet1other.bit.ui.common.frostedBar
 import com.yet1other.bit.ui.common.rememberAppMotion
@@ -181,7 +183,9 @@ import com.yet1other.bit.ui.screens.tab.chats.component.rowAnimation
 import com.yet1other.bit.ui.screens.tab.chats.page.archive.ArchiveContent
 import com.yet1other.bit.ui.screens.tab.chats.sheet.network.NetworkSheet
 import com.yet1other.bit.ui.screens.tab.main.TabHeading
-import com.yet1other.bit.ui.screens.tab.main.search.LocalOpenSearch
+import com.yet1other.bit.ui.screens.tab.main.search.LocalSearchInTopRow
+import com.yet1other.bit.ui.screens.tab.main.search.SearchList
+import com.yet1other.bit.ui.screens.tab.main.search.TopRowSearch
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import org.jetbrains.compose.resources.DrawableResource
@@ -198,12 +202,17 @@ import org.jetbrains.compose.resources.stringResource
  * X; a short fade with reduce motion) and the network details open as a sheet.
  *
  * [selected] is the chat open in the other pane (two panes): its row is marked and shows no unread badge.
+ *
+ * [search] (N3 v3) is this tab's search. While it is open the list switches to its search state in place
+ * ([SearchList]), the network chip and the New chat button fade out and, with the floating bar, the top row goes
+ * and the list starts 8 dp under the status bar. On the rail the top row keeps the search, which widens there.
  */
 @Composable
 fun ChatsContent(
     component: ChatsComponent,
     modifier: Modifier = Modifier,
     selected: ChatId? = null,
+    search: SearchComponent? = null,
 ) {
     val pageSlot by component.pageSlot.subscribeAsState()
     val sheetSlot by component.sheetSlot.subscribeAsState()
@@ -219,7 +228,7 @@ fun ChatsContent(
         label = "home-page",
     ) { page ->
         when (page) {
-            null -> HomeScreen(component = component, selected = selected, listState = listState)
+            null -> HomeScreen(component = component, selected = selected, listState = listState, search = search)
             is ChatsComponent.Page.Archive -> ArchiveContent(page.component, selected = selected)
         }
     }
@@ -253,8 +262,12 @@ private fun HomeScreen(
     component: ChatsComponent,
     selected: ChatId?,
     listState: LazyListState,
+    search: SearchComponent?,
 ) {
     val model by component.model.subscribeAsState()
+    val searching = search?.model?.subscribeAsState()?.value?.active == true
+    val searchInTopRow = LocalSearchInTopRow.current
+    val motion = rememberAppMotion()
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -262,7 +275,7 @@ private fun HomeScreen(
     SnackbarEffect(model.snackbar, snackbarHostState, component)
 
     val selecting = model.selection != null
-    val showFab = model.fab.isNotEmpty() && !selecting
+    val showFab = model.fab.isNotEmpty() && !selecting && !searching
     var fabExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(showFab) { if (!showFab) fabExpanded = false }
 
@@ -290,17 +303,35 @@ private fun HomeScreen(
                 ),
         ) {
             TabHeading(stringResource(Res.string.tab_chats))
-            HomeList(
-                model = model,
-                component = component,
-                selected = selected,
-                state = listState,
-                contentPadding = PaddingValues(
-                    top = top + barHeightDp,
-                    bottom = bottom + barInsets.room + if (showFab) FabRoom else AppTokens.Spacing.space200,
-                ),
-                modifier = Modifier.fillMaxSize().hazeSource(hazeState),
-            )
+            AnimatedContent(
+                targetState = searching,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { motion.fadeEnter() togetherWith motion.fadeExit() },
+                label = "home-search",
+            ) { inSearch ->
+                if (inSearch && search != null) {
+                    SearchList(
+                        component = search,
+                        contentPadding = PaddingValues(
+                            top = top + barHeightDp + if (searchInTopRow) 0.dp else AppTokens.Spacing.space100,
+                            bottom = bottom + barInsets.room + AppTokens.Spacing.space200,
+                        ),
+                        modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    )
+                } else {
+                    HomeList(
+                        model = model,
+                        component = component,
+                        selected = selected,
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            top = top + barHeightDp,
+                            bottom = bottom + barInsets.room + if (showFab) FabRoom else AppTokens.Spacing.space200,
+                        ),
+                        modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    )
+                }
+            }
             // The frosted band covers the status bar and the top row; the list scrolls under both.
             Box(
                 Modifier
@@ -322,7 +353,14 @@ private fun HomeScreen(
                 if (selection != null) {
                     SelectionBar(model, selection, component)
                 } else {
-                    HomeTopRow(model, component)
+                    // With the floating bar, search lives there: the top row (the chip) goes while it is open.
+                    AnimatedVisibility(
+                        visible = !searching || searchInTopRow,
+                        enter = fadeIn(motion.fastEffects()) + expandVertically(motion.defaultSpatial()),
+                        exit = fadeOut(motion.fastEffects()) + shrinkVertically(motion.defaultSpatial()),
+                    ) {
+                        HomeTopRow(model, component, search.takeIf { searchInTopRow }, searching)
+                    }
                 }
             }
             if (fabExpanded) {
@@ -412,11 +450,11 @@ private fun HomeList(
 private const val EmptyHeightFraction = 0.7f
 
 /**
- * N3 top row: the network chip on the left, the round search button on the right. Search used to be a bar here;
- * it now opens its own page over the tabs.
+ * N3 top row: the network chip on the left. With the floating bar that is all, since search is in the bar; on the
+ * rail the search circle sits on the right and widens across the row while open, the chip gone.
  */
 @Composable
-private fun HomeTopRow(model: Model, component: ChatsComponent) {
+private fun HomeTopRow(model: Model, component: ChatsComponent, search: SearchComponent?, searching: Boolean) {
     val chip = model.network
     val colors = MaterialTheme.colorScheme
     val error = chip.bluetooth != Bluetooth.On
@@ -425,21 +463,23 @@ private fun HomeTopRow(model: Model, component: ChatsComponent) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NetworkChip(
-            icon = painterResource(
-                when (chip.bluetooth) {
-                    Bluetooth.On -> Res.drawable.ic_radar
-                    Bluetooth.Off, Bluetooth.NotAllowed -> Res.drawable.ic_bluetooth_disabled
-                    Bluetooth.LocationOff -> Res.drawable.ic_location_off
-                },
-            ),
-            contentDescription = chipLabel(chip),
-            onClick = component::onNetworkClicked,
-            count = if (error) null else chip.inArea?.toString(),
-            iconTint = if (error) colors.error else colors.onSurfaceVariant,
-            glass = true,
-        )
-        LocalOpenSearch.current?.let { open -> SearchButton(onClick = { open(SearchComponent.Origin.Chats) }) }
+        if (!searching) {
+            NetworkChip(
+                icon = painterResource(
+                    when (chip.bluetooth) {
+                        Bluetooth.On -> Res.drawable.ic_radar
+                        Bluetooth.Off, Bluetooth.NotAllowed -> Res.drawable.ic_bluetooth_disabled
+                        Bluetooth.LocationOff -> Res.drawable.ic_location_off
+                    },
+                ),
+                contentDescription = chipLabel(chip),
+                onClick = component::onNetworkClicked,
+                count = if (error) null else chip.inArea?.toString(),
+                iconTint = if (error) colors.error else colors.onSurfaceVariant,
+                glass = true,
+            )
+        }
+        if (search != null) TopRowSearch(search, Modifier.weight(1f))
     }
 }
 

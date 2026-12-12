@@ -27,6 +27,7 @@ import com.arkivanov.decompose.extensions.compose.stack.Children
 import com.arkivanov.decompose.extensions.compose.subscribeAsState
 import com.arkivanov.decompose.router.panels.ChildPanels
 import com.arkivanov.decompose.router.panels.ChildPanelsMode
+import com.yet1other.bit.feature.tab.main.search.SearchComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent
 import com.yet1other.bit.feature.tab.main.tab.TabComponent.MainChild
 import com.yet1other.bit.resources.Res
@@ -44,6 +45,7 @@ import com.yet1other.bit.resources.tab_settings
 import com.yet1other.bit.ui.common.AnimatedTabIcon
 import com.yet1other.bit.ui.common.AppNavigationSuiteScaffold
 import com.yet1other.bit.ui.common.AppNavigationType
+import com.yet1other.bit.ui.common.BarSearch
 import com.yet1other.bit.ui.common.FloatingBarInsets
 import com.yet1other.bit.ui.common.FloatingTabBar
 import com.yet1other.bit.ui.common.FloatingTabBarDefaults
@@ -54,8 +56,8 @@ import com.yet1other.bit.ui.common.rememberAppMotion
 import com.yet1other.bit.ui.common.rememberAppNavigationType
 import com.yet1other.bit.ui.common.rememberFloatingTabBarState
 import com.yet1other.bit.ui.screens.tab.chats.ChatsPanelContent
-import com.yet1other.bit.ui.screens.tab.main.search.LocalOpenSearch
-import com.yet1other.bit.ui.screens.tab.main.search.SearchOverlay
+import com.yet1other.bit.ui.screens.tab.main.search.LocalSearchInTopRow
+import com.yet1other.bit.ui.screens.tab.main.search.searchPlaceholder
 import com.yet1other.bit.ui.screens.tab.outbox.OutboxContent
 import com.yet1other.bit.ui.screens.tab.people.PeoplePanelContent
 import com.yet1other.bit.ui.screens.tab.settings.SettingsPanelContent
@@ -76,8 +78,11 @@ import org.jetbrains.compose.resources.stringResource
  * growing at 150 % so the rail keeps its shape.
  *
  * On one pane an open chat, profile or subpage (and the Archived page) takes the whole screen, so the navigation
- * hides while it is shown. The bar also hides on downward scroll, while the keyboard is up and while search (N3) is
- * open; search draws over the tab ([SearchOverlay]).
+ * hides while it is shown. The bar also hides on downward scroll and while the keyboard is up.
+ *
+ * Search (N3 v3) is a state of Chats and People, opened from the bar: its button widens into the field there and
+ * the tab's own list switches to its search state. Outbox and Settings keep the slot empty, so the bar keeps its
+ * width. On the rail the tabs show the search in their own top row instead ([LocalSearchInTopRow]).
  */
 @Composable
 fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
@@ -95,12 +100,10 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
 
     val navigation = rememberNavigationSuiteScaffoldState()
     val detailsOnly = active.showsDetailsOnly()
-    // Search covers the tab and the floating bar slides away under it (N3); the rail stays beside it.
-    val searchOpen = component.searchSlot.subscribeAsState().value.child != null
-    val hideNavigation = detailsOnly || (searchOpen && type == AppNavigationType.FloatingBar)
-    LaunchedEffect(navigation, hideNavigation) {
-        if (hideNavigation) navigation.hide() else navigation.show()
+    LaunchedEffect(navigation, detailsOnly) {
+        if (detailsOnly) navigation.hide() else navigation.show()
     }
+    val barSearch by component.barSearch.subscribeAsState()
     val barState = rememberFloatingTabBarState()
     LaunchedEffect(selected) { barState.show() }
 
@@ -149,6 +152,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
                 onSelect = { component.open(Tab.entries[it]) },
                 state = barState,
                 hazeState = hazeState,
+                search = rememberBarSearch(barSearch.search),
                 // Settings sits on a surface-container page, so its band takes that wash (N6).
                 bandColor = if (selected == Tab.Settings) {
                     MaterialTheme.colorScheme.surfaceContainer
@@ -160,7 +164,7 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
     ) {
         CompositionLocalProvider(
             LocalFloatingBarInsets provides barInsets,
-            LocalOpenSearch provides component::openSearch,
+            LocalSearchInTopRow provides (type != AppNavigationType.FloatingBar),
         ) {
             Box(
                 Modifier
@@ -176,10 +180,27 @@ fun MainTabContent(component: TabComponent, modifier: Modifier = Modifier) {
                         is MainChild.SettingsChild -> SettingsPanelContent(instance.component)
                     }
                 }
-                SearchOverlay(component.searchSlot)
             }
         }
     }
+}
+
+/** The shown tab's search for the bar: [BarSearch.Hidden] on Outbox and Settings, which have none. */
+@Composable
+private fun rememberBarSearch(search: SearchComponent?): BarSearch {
+    if (search == null) return BarSearch.Hidden
+    val model by search.model.subscribeAsState()
+    val backProgress by search.backProgress.subscribeAsState()
+    return BarSearch.Available(
+        open = model.active,
+        query = model.query,
+        placeholder = searchPlaceholder(search.origin),
+        backProgress = backProgress,
+        onOpen = search::onOpen,
+        onQueryChange = search::onQueryChanged,
+        onClose = search::onCloseClicked,
+        onSubmit = search::onSearchSubmitted,
+    )
 }
 
 /** The rail's items: Material's NavigationSuiteItem with the animated icons and labels. */
