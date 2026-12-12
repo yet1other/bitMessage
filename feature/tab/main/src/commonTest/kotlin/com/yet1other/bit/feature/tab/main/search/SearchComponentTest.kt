@@ -5,6 +5,7 @@ import com.arkivanov.essenty.backhandler.BackDispatcher
 import com.arkivanov.essenty.backhandler.BackEvent
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
 import com.arkivanov.essenty.lifecycle.resume
+import com.arkivanov.essenty.statekeeper.StateKeeperDispatcher
 import com.arkivanov.mvikotlin.core.utils.isAssertOnMainThreadEnabled
 import com.arkivanov.mvikotlin.main.store.DefaultStoreFactory
 import com.yet1other.bit.domain.chat.ChatHeader
@@ -43,10 +44,13 @@ class SearchComponentTest {
     private val outputs = mutableListOf<SearchComponent.Output>()
     private val recents = InMemoryRecentSearches()
 
-    private fun search(origin: SearchComponent.Origin = SearchComponent.Origin.People): SearchComponent {
+    private fun search(
+        origin: SearchComponent.Origin = SearchComponent.Origin.People,
+        stateKeeper: StateKeeperDispatcher = StateKeeperDispatcher(),
+    ): SearchComponent {
         val lifecycle = LifecycleRegistry().apply { resume() }
         return DefaultSearchComponentFactory(SearchStoreFactory(DefaultStoreFactory(), repository))(
-            componentContext = DefaultComponentContext(lifecycle, backHandler = back),
+            componentContext = DefaultComponentContext(lifecycle, stateKeeper = stateKeeper, backHandler = back),
             origin = origin,
             recents = recents,
             onOutput = { outputs += it },
@@ -63,6 +67,19 @@ class SearchComponentTest {
     fun tearDown() {
         Dispatchers.resetMain()
         isAssertOnMainThreadEnabled = true
+    }
+
+    @Test
+    fun theQueryIsNotKeptInSavedStateOnlyThatSearchIsOpen() {
+        val saving = StateKeeperDispatcher()
+        val search = search(stateKeeper = saving)
+        search.onOpen()
+        search.onQueryChanged("private name")
+
+        val restored = search(stateKeeper = StateKeeperDispatcher(saving.save()))
+
+        assertTrue(restored.model.value.active)
+        assertEquals("", restored.model.value.query)
     }
 
     @Test

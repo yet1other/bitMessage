@@ -45,7 +45,7 @@ internal class DefaultSearchComponent(
         backHandler.register(back)
         model.subscribe { back.isEnabled = it.active }
         stateKeeper.register(SAVED_KEY, SearchStore.Saved.serializer()) {
-            store.state.let { SearchStore.Saved(it.active, it.query) }
+            store.state.let { SearchStore.Saved(it.active) }
         }
     }
 
